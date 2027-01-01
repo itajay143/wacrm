@@ -16,14 +16,15 @@
  *   - Pure decision logic (which button matched, where to advance to,
  *     when to fallback) — here.
  *   - DB shape (table reads/writes) — here.
- *   - Meta API calls — `meta-send.ts` (engineSendInteractive*).
+ *   - Transport calls — `engine-send.ts` (engineSendInteractive*).
  *   - Policy resolution (reprompt vs handoff vs end) — `fallback.ts`.
  *   - Type definitions — `types.ts`.
  *
  * Concurrency model:
- *   - Idempotency on `meta_message_id`: the runner refuses to advance
- *     an active run twice for the same Meta message — protects against
- *     Meta's retries.
+ *   - Idempotency on the inbound provider message id (`provider_message_id`,
+ *     falling back to the legacy `meta_message_id` key): the runner refuses
+ *     to advance an active run twice for the same message — protects
+ *     against provider retries.
  *   - Optimistic UPDATE with `current_node_key` precondition: two
  *     simultaneous taps for the same run collide at the DB layer; the
  *     second is a no-op.
@@ -38,7 +39,7 @@ import {
   engineSendInteractiveList,
   engineSendMedia,
   engineSendText,
-} from "./meta-send";
+} from "./engine-send";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
 import { runAutomationsForTrigger } from "@/lib/automations/engine";
 import { addContactTagAndDispatch } from "@/lib/contacts/tag-events";
@@ -323,11 +324,31 @@ async function logEvent(
  * so the lookup is cheap (the index on flow_run_events(flow_run_id,
  * event_type) plus the small set of runs per contact).
  */
+/** Provider-neutral inbound message id, falling back to the legacy key. */
+function inboundMessageId(message: ParsedInbound): string {
+  return message.provider_message_id ?? message.meta_message_id;
+}
+
+async function countReplyEventsByMessageId(
+  db: AdminClient,
+  runIds: string[],
+  key: "meta_message_id" | "provider_message_id",
+  messageId: string,
+): Promise<number> {
+  const { count } = await db
+    .from("flow_run_events")
+    .select("id", { count: "exact", head: true })
+    .in("flow_run_id", runIds)
+    .eq("event_type", "reply_received")
+    .filter(`payload->>${key}`, "eq", messageId);
+  return count ?? 0;
+}
+
 async function isDuplicateInbound(
   db: AdminClient,
   accountId: string,
   contactId: string,
-  metaMessageId: string,
+  messageId: string,
 ): Promise<boolean> {
   // Fetch ALL run ids for this contact in this account (active +
   // historical). Bounded by how many flows the customer has been
@@ -340,13 +361,14 @@ async function isDuplicateInbound(
   if (!runs?.length) return false;
   const runIds = runs.map((r) => (r as { id: string }).id);
 
-  const { count } = await db
-    .from("flow_run_events")
-    .select("id", { count: "exact", head: true })
-    .in("flow_run_id", runIds)
-    .eq("event_type", "reply_received")
-    .filter("payload->>meta_message_id", "eq", metaMessageId);
-  return (count ?? 0) > 0;
+  // Dual-read: rows written before the provider-neutral key carry only
+  // `meta_message_id`; new rows carry both keys.
+  if ((await countReplyEventsByMessageId(db, runIds, "meta_message_id", messageId)) > 0) {
+    return true;
+  }
+  return (
+    (await countReplyEventsByMessageId(db, runIds, "provider_message_id", messageId)) > 0
+  );
 }
 
 async function findEntryFlow(
@@ -1022,7 +1044,7 @@ export async function dispatchInboundToFlows(
         db,
         input.accountId,
         input.contactId,
-        input.message.meta_message_id,
+        inboundMessageId(input.message),
       );
       if (dupe) {
         return {
@@ -1097,6 +1119,7 @@ async function handleReplyForActiveRun(
   // records `captured_key` + `captured_length` after the var is stored.
   await logEvent(db, run.id, "reply_received", run.current_node_key, {
     meta_message_id: message.meta_message_id,
+    provider_message_id: inboundMessageId(message),
     reply_kind: message.kind,
     reply_id: message.kind === "interactive_reply" ? message.reply_id : null,
     text_length: message.kind === "text" ? message.text.length : null,
@@ -1314,6 +1337,7 @@ async function startNewRun(
     flow_id: flow.id,
     trigger_type: flow.trigger_type,
     meta_message_id: input.message.meta_message_id,
+    provider_message_id: inboundMessageId(input.message),
   });
   // Bump the flow's execution counter — used by the builder UI to
   // surface "X runs since activation" on the flow card.

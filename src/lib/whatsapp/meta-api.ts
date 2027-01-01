@@ -13,7 +13,7 @@ import { isBusinessScopedUserId } from './wa-identity'
 import { INTERACTIVE_LIMITS } from './interactive-limits'
 import { metaApiBase } from './meta-version'
 import { getT } from '@/lib/i18n/translate'
-import { resolveMetaMediaLink } from '@/lib/storage/media-access'
+import { resolveMetaMediaLink } from '@/lib/storage/meta-media-link'
 import { isMediaHeaderKind } from './media-header-types'
 import { isMetaMediaId, parseMetaMediaUrl } from './meta-media-url'
 

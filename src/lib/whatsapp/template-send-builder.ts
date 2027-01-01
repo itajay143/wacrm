@@ -40,27 +40,10 @@ import {
   isNamedVariable,
 } from './template-validators';
 import { getT } from '@/lib/i18n/translate';
+import type { SendTimeParams } from './send-time-params';
 
 const t = getT('Validation.templates');
 
-export interface SendTimeParams {
-  /**
-   * Values for the body variables, in `extractTemplateVariables` order:
-   * {{1}}, {{2}}, … or named variables sorted by name.
-   */
-  body?: string[];
-  /** Value for TEXT-header {{1}}, when the header has a variable. */
-  headerText?: string;
-  /** Override the template's static media URL for this send. */
-  headerMediaUrl?: string;
-  /**
-   * Per-button overrides keyed by the button's index in the
-   * template's `buttons` array. Used for URL buttons with a {{1}}
-   * suffix and for COPY_CODE buttons whose example you want to
-   * override at send time.
-   */
-  buttonParams?: Record<number, string>;
-}
 
 /**
  * Meta Cloud API only: send the header media by a Meta /media upload

@@ -38,10 +38,8 @@ import {
 } from '@/lib/whatsapp/interactive';
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
-import {
-  phoneVariants,
-  isRecipientNotAllowedError,
-} from '@/lib/whatsapp/phone-utils';
+import { phoneVariants } from '@/lib/whatsapp/phone-utils';
+import { isRecipientNotAllowedError } from '@/lib/whatsapp/meta-phone-retry';
 import { resolveBaileysSendTarget, resolveContactSendTarget } from '@/lib/whatsapp/wa-identity';
 import {
   buildQuotedProviderKey,

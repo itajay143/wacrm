@@ -28,8 +28,8 @@ import {
   normalizePhone,
   parseInternationalPhone,
   phoneVariants,
-  isRecipientNotAllowedError,
 } from '@/lib/whatsapp/phone-utils';
+import { isRecipientNotAllowedError } from '@/lib/whatsapp/meta-phone-retry';
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body';
 import { storedMessagePartIds } from '@/lib/whatsapp/message-keys';
 import {

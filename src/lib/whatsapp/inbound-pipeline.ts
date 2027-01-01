@@ -507,11 +507,13 @@ export async function processInboundMessage(
           reply_id: interactiveReplyId,
           reply_title: contentText ?? '',
           meta_message_id: providerMessageId,
+          provider_message_id: providerMessageId,
         }
       : {
           kind: 'text',
           text: contentText ?? '',
           meta_message_id: providerMessageId,
+          provider_message_id: providerMessageId,
         },
     isFirstInboundMessage,
   })

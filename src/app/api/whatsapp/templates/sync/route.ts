@@ -5,7 +5,7 @@ import {
   toErrorResponse,
 } from '@/lib/auth/account'
 import { metaApiBase } from '@/lib/whatsapp/meta-version'
-import { normalizeStatus } from '@/lib/whatsapp/template-status-normalize'
+import { normalizeStatus } from '@/lib/whatsapp/template-status-meta'
 import type { TemplateButton, TemplateSampleValues } from '@/types'
 import {
   isLocalTemplateProvider,

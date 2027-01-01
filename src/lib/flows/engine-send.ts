@@ -42,7 +42,7 @@ const t = getT('LibErrors')
  * the adapter from `provider`, so the same call works for both
  * providers.
  */
-export async function loadAccountMetaCredentials(
+export async function loadAccountSendCredentials(
   db: ReturnType<typeof supabaseAdmin>,
   accountId: string,
 ): Promise<{
@@ -92,7 +92,7 @@ async function engineSendBase(
 
   const recipient = await resolveEngineRecipient(db, args)
 
-  const creds = await loadAccountMetaCredentials(db, args.accountId)
+  const creds = await loadAccountSendCredentials(db, args.accountId)
   const transport = await getTransport(args.accountId, { credentials: creds })
 
   // Flows only send free-form messages (text/media/interactive); enforce

@@ -13,10 +13,8 @@ import {
 } from '@/lib/whatsapp/template-validators'
 import { buildMetaTemplatePayload } from '@/lib/whatsapp/template-components'
 import { ensureMediaHeaderHandle } from '@/lib/whatsapp/template-header-handle'
-import {
-  LOCAL_TEMPLATE_STATUS,
-  normalizeStatus,
-} from '@/lib/whatsapp/template-status-normalize'
+import { LOCAL_TEMPLATE_STATUS } from '@/lib/whatsapp/template-status-normalize'
+import { normalizeStatus } from '@/lib/whatsapp/template-status-meta'
 import {
   isLocalTemplateProvider,
   isTemplatesDryRun,

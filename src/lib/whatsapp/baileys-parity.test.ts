@@ -110,13 +110,13 @@ function makeDb(): SupabaseClient {
   } as unknown as SupabaseClient;
 }
 
-import { engineSendTemplate } from '@/lib/automations/meta-send';
+import { engineSendTemplate } from '@/lib/automations/engine-send';
 import {
   engineSendInteractiveButtons,
   engineSendInteractiveList,
   engineSendText,
-  loadAccountMetaCredentials,
-} from '@/lib/flows/meta-send';
+  loadAccountSendCredentials,
+} from '@/lib/flows/engine-send';
 import { renderTemplate } from './template-render';
 
 const TEMPLATE: MessageTemplate = {
@@ -338,7 +338,7 @@ describe('Baileys parity — flows interactive buttons/list steps', () => {
 
 describe('Baileys parity — AI auto-reply typing', () => {
   it('loads Baileys provider credentials without a Meta token and sends typing via the transport', async () => {
-    const creds = await loadAccountMetaCredentials(makeDb(), 'acct-1');
+    const creds = await loadAccountSendCredentials(makeDb(), 'acct-1');
     expect(creds).toEqual({
       phoneNumberId: '',
       accessToken: '',

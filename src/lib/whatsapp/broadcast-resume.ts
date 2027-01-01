@@ -28,7 +28,7 @@ import { DELIVERY_LOCK_STALE_MS } from '@/lib/whatsapp/broadcast-delivery-lease'
 import { chunk } from '@/lib/supabase/paged-query';
 import { decrypt } from '@/lib/whatsapp/encryption';
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body';
-import { sanitizePhoneForMeta, isValidE164 } from '@/lib/whatsapp/phone-utils';
+import { sanitizePhone, isValidE164 } from '@/lib/whatsapp/phone-utils';
 import { resolveBaileysSendTarget } from '@/lib/whatsapp/wa-identity';
 
 /** Which recipients a resume pass picks up. */
@@ -164,7 +164,7 @@ function contactSendTarget(
   provider: WhatsAppProvider,
 ): RecipientTarget | null {
   const contact = contactOf(row);
-  const sanitized = sanitizePhoneForMeta(contact?.phone ?? '');
+  const sanitized = sanitizePhone(contact?.phone ?? '');
   if (isValidE164(sanitized)) return { phone: sanitized };
   if (provider === 'baileys') {
     const jidTarget = resolveBaileysSendTarget(contact);

@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   LOCAL_TEMPLATE_STATUS,
   isLocalTemplateRow,
-  normalizeStatus,
   normalizeStatusForProvider,
 } from './template-status-normalize';
+import { normalizeStatus } from './template-status-meta';
 
 describe('provider-aware template status helpers', () => {
   it('treats local templates as active (APPROVED)', () => {

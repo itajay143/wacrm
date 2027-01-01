@@ -7,7 +7,7 @@ const h = vi.hoisted(() => ({
   retrieveKnowledge: vi.fn(),
   generateReply: vi.fn(),
   engineSendText: vi.fn(),
-  loadAccountMetaCredentials: vi.fn(),
+  loadAccountSendCredentials: vi.fn(),
   sendTyping: vi.fn(async () => undefined),
   getTransport: vi.fn(),
   state: {
@@ -23,9 +23,9 @@ vi.mock('./context', () => ({ buildConversationContext: h.buildConversationConte
 vi.mock('./knowledge', () => ({ retrieveKnowledge: h.retrieveKnowledge }));
 vi.mock('./generate', () => ({ generateReply: h.generateReply }));
 vi.mock('./usage', () => ({ logAiUsage: vi.fn(async () => undefined) }));
-vi.mock('@/lib/flows/meta-send', () => ({
+vi.mock('@/lib/flows/engine-send', () => ({
   engineSendText: h.engineSendText,
-  loadAccountMetaCredentials: h.loadAccountMetaCredentials,
+  loadAccountSendCredentials: h.loadAccountSendCredentials,
 }));
 vi.mock('@/lib/whatsapp/transport', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/whatsapp/transport')>();
@@ -113,7 +113,7 @@ beforeEach(() => {
   h.retrieveKnowledge.mockResolvedValue([]);
   h.generateReply.mockResolvedValue({ text: 'Hello!', handoff: false, usage: {} });
   h.engineSendText.mockResolvedValue({ whatsapp_message_id: 'B-1' });
-  h.loadAccountMetaCredentials.mockResolvedValue({
+  h.loadAccountSendCredentials.mockResolvedValue({
     phoneNumberId: '',
     accessToken: '',
     provider: 'baileys',
@@ -130,7 +130,7 @@ describe('AI auto-reply — Baileys provider parity', () => {
   it('shows typing through the Baileys transport and replies via engineSendText', async () => {
     await dispatchInboundToAiReply(ARGS);
 
-    expect(h.loadAccountMetaCredentials).toHaveBeenCalledWith(
+    expect(h.loadAccountSendCredentials).toHaveBeenCalledWith(
       expect.anything(),
       'acct-1',
     );

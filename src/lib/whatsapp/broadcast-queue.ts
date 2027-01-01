@@ -34,12 +34,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { MessageTemplate } from '@/types';
-import type { SendTimeParams } from '@/lib/whatsapp/template-send-builder';
+import type { SendTimeParams } from '@/lib/whatsapp/send-time-params';
 import { normalizeProvider } from '@/lib/whatsapp/transport';
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body';
 import {
   isValidE164,
-  sanitizePhoneForMeta,
+  sanitizePhone,
 } from '@/lib/whatsapp/phone-utils';
 import { resolveBaileysSendTarget } from '@/lib/whatsapp/wa-identity';
 import { finalizeBroadcastStatus } from '@/lib/whatsapp/broadcast-status';
@@ -498,7 +498,7 @@ function contactSendTarget(
   row: PendingRecipientRow,
 ): { phone: string; target?: string } | null {
   const c = Array.isArray(row.contact) ? row.contact[0] : row.contact;
-  const sanitized = sanitizePhoneForMeta(c?.phone ?? '');
+  const sanitized = sanitizePhone(c?.phone ?? '');
   if (isValidE164(sanitized)) return { phone: sanitized };
   const jidTarget = resolveBaileysSendTarget(c ?? null);
   if (jidTarget) return { phone: '', target: jidTarget.jid };

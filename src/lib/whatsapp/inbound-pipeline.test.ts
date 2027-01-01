@@ -368,6 +368,7 @@ describe('inbound pipeline: normalized message events', () => {
           kind: 'text',
           text: 'hello',
           meta_message_id: '3EB0ABC123',
+          provider_message_id: '3EB0ABC123',
         },
       })
     )
@@ -464,6 +465,7 @@ describe('inbound pipeline: normalized message events', () => {
           reply_id: 'btn-1',
           reply_title: 'Yes',
           meta_message_id: '3EB0ABC123',
+          provider_message_id: '3EB0ABC123',
         },
       })
     )

@@ -22,7 +22,7 @@ import type { MetaTransportCredentials } from './transport-meta'
 import type { ProviderMessageKey, WhatsAppProvider } from './events'
 import type { ProviderSendPartResult } from './send-result'
 import type { InteractiveButton, InteractiveListSection } from './interactive'
-import type { SendTimeParams } from './template-send-builder'
+import type { SendTimeParams } from './send-time-params'
 
 export type { ProviderMessageKey, WhatsAppProvider } from './events'
 export { normalizeProvider } from './provider'

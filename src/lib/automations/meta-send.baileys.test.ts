@@ -93,6 +93,7 @@ const TEMPLATE_ROW = {
   category: 'Utility',
   language: 'en_US',
   body_text: 'Hi {{1}}, your order shipped.',
+  source: 'local',
   created_at: '2026-01-01T00:00:00Z',
 };
 
@@ -159,6 +160,86 @@ describe('automation engine sends — Baileys', () => {
       provider: 'baileys',
       whatsapp_message_key: KEY,
     });
+  });
+
+  it('persists the template quick-reply interactive payload on Baileys sends', async () => {
+    h.templates = [
+      {
+        ...TEMPLATE_ROW,
+        buttons: [{ type: 'QUICK_REPLY', text: 'Track order' }],
+      },
+    ];
+
+    await engineSendTemplate({
+      ...ARGS,
+      templateName: 'order_update',
+      language: 'en_US',
+      params: ['Ada'],
+    });
+
+    expect(h.inserted[0]).toMatchObject({
+      content_type: 'template',
+      interactive_payload: {
+        kind: 'buttons',
+        body: 'Hi Ada, your order shipped.',
+        buttons: [{ id: 'quick_reply_1', title: 'Track order' }],
+      },
+    });
+  });
+
+  it('rejects missing body / header / button values before sending', async () => {
+    h.templates = [
+      {
+        ...TEMPLATE_ROW,
+        header_type: 'text',
+        header_content: 'Hi {{1}}',
+        buttons: [{ type: 'URL', text: 'Shop', url: 'https://x.test/{{1}}' }],
+      },
+    ];
+
+    await expect(
+      engineSendTemplate({
+        ...ARGS,
+        templateName: 'order_update',
+        language: 'en_US',
+        params: [],
+      }),
+    ).rejects.toThrow(/\{\{1\}\}.*Shop/);
+    expect(h.transport.sendTemplate).not.toHaveBeenCalled();
+    expect(h.inserted).toHaveLength(0);
+  });
+
+  it('forwards header text and button params to the Baileys transport', async () => {
+    h.templates = [
+      {
+        ...TEMPLATE_ROW,
+        header_type: 'text',
+        header_content: 'Hi {{1}}',
+        buttons: [{ type: 'URL', text: 'Shop', url: 'https://x.test/{{1}}' }],
+      },
+    ];
+
+    await engineSendTemplate({
+      ...ARGS,
+      templateName: 'order_update',
+      language: 'en_US',
+      params: ['Ada'],
+      messageParams: {
+        headerText: 'Welcome',
+        buttonParams: { 0: 'summer' },
+      },
+    });
+
+    expect(h.transport.sendTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        templateName: 'order_update',
+        params: ['Ada'],
+        messageParams: {
+          headerText: 'Welcome',
+          buttonParams: { 0: 'summer' },
+        },
+      }),
+    );
   });
 
   it('fails before calling the transport when the local template row is missing', async () => {

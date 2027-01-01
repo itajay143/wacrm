@@ -19,6 +19,8 @@ interface FakeState {
   existingChunkIds: string[]
   events: string[]
   insertError: unknown
+  rpcError: { message: string; code?: string } | null
+  replacedChunks: Record<string, unknown>[] | null
 }
 
 function makeDb() {
@@ -32,14 +34,22 @@ function makeDb() {
     existingChunkIds: ['old-1', 'old-2'],
     events: [],
     insertError: null,
+    rpcError: null,
+    replacedChunks: null,
   }
   const db = {
-    rpc: (name: string) => {
+    rpc: (name: string, args?: Record<string, unknown>) => {
       state.rpcCalls.push(name)
       if (name === 'match_ai_knowledge_semantic')
         return Promise.resolve({ data: state.semantic, error: null })
       if (name === 'match_ai_knowledge_fts')
         return Promise.resolve({ data: state.fts, error: null })
+      if (name === 'replace_ai_knowledge_chunks') {
+        state.events.push('replace')
+        if (state.rpcError) return Promise.resolve({ data: null, error: state.rpcError })
+        state.replacedChunks = (args?.p_chunks as Record<string, unknown>[]) ?? []
+        return Promise.resolve({ data: null, error: null })
+      }
       return Promise.resolve({ data: null, error: null })
     },
     from: () => ({
@@ -138,29 +148,29 @@ describe('retrieveKnowledge', () => {
 })
 
 describe('ingestDocument', () => {
-  it('embeds chunks when a key is present', async () => {
+  it('embeds chunks and replaces the document atomically when a key is present', async () => {
     const { db, state } = makeDb()
     const result = await ingestDocument(db, 'acct', { embeddingsApiKey: 'sk-x' }, 'doc-1', 'hello world')
     expect(result).toEqual({ keywordOnly: false, embedError: null })
     expect(h.embedTexts).toHaveBeenCalledTimes(1)
-    expect(state.deletedIds).toEqual(['old-1', 'old-2'])
-    expect(state.inserted).toHaveLength(1)
-    expect(state.inserted![0].embedding).toBe('[0,0]') // literal from mocked embed
-    expect(state.inserted![0].account_id).toBe('acct')
+    expect(state.rpcCalls).toContain('replace_ai_knowledge_chunks')
+    expect(state.replacedChunks).toHaveLength(1)
+    expect(state.replacedChunks![0].embedding).toBe('[0,0]') // literal from mocked embed
+    expect(state.replacedChunks![0].chunk_index).toBe(0)
+    expect(state.events).toEqual(['replace'])
   })
 
   it('stores chunks without embeddings when there is no key', async () => {
     const { db, state } = makeDb()
     await ingestDocument(db, 'acct', { embeddingsApiKey: null }, 'doc-1', 'hello world')
     expect(h.embedTexts).not.toHaveBeenCalled()
-    expect(state.inserted![0].embedding).toBeNull()
+    expect(state.replacedChunks![0].embedding).toBeNull()
   })
 
-  it('deletes existing chunks and inserts nothing for empty content', async () => {
+  it('replaces with an empty chunk list for empty content', async () => {
     const { db, state } = makeDb()
     await ingestDocument(db, 'acct', { embeddingsApiKey: 'sk-x' }, 'doc-1', '   ')
-    expect(state.deletedIds).toEqual(['old-1', 'old-2'])
-    expect(state.inserted).toBeNull()
+    expect(state.replacedChunks).toEqual([])
     expect(h.embedTexts).not.toHaveBeenCalled()
   })
 
@@ -170,35 +180,39 @@ describe('ingestDocument', () => {
     h.embedTexts.mockRejectedValueOnce(embedError)
     const result = await ingestDocument(db, 'acct', { embeddingsApiKey: 'sk-x' }, 'doc-1', 'hello world')
     expect(result).toEqual({ keywordOnly: true, embedError })
-    // Chunks were inserted (lexical search works) despite the embed failure…
-    expect(state.inserted).toHaveLength(1)
-    expect(state.inserted![0].embedding).toBeNull()
+    // Chunks were stored (lexical search works) despite the embed failure…
+    expect(state.replacedChunks).toHaveLength(1)
+    expect(state.replacedChunks![0].embedding).toBeNull()
   })
 
-  it('keeps the existing chunks until the embed has finished', async () => {
+  it('does not touch the stored chunks until the embed has finished', async () => {
     const { db, state } = makeDb()
     h.embedTexts.mockImplementationOnce(async () => {
       expect(state.events).toEqual([])
       throw new Error('timeout')
     })
     await ingestDocument(db, 'acct', { embeddingsApiKey: 'sk-x' }, 'doc-1', 'hello world')
-    expect(state.events).toEqual(['list', 'insert', 'delete'])
+    expect(state.events).toEqual(['replace'])
   })
 
-  it('keeps the existing chunks when the insert fails', async () => {
+  it('propagates a failed atomic replace without touching chunks directly', async () => {
     const { db, state } = makeDb()
-    state.insertError = new Error('insert failed')
+    state.rpcError = { message: 'insert failed' }
     await expect(
       ingestDocument(db, 'acct', { embeddingsApiKey: null }, 'doc-1', 'hello world'),
     ).rejects.toThrow('insert failed')
     expect(state.deletedIds).toBeNull()
+    expect(state.events).toEqual(['replace'])
   })
 
-  it('deletes previous chunks in batches', async () => {
+  it('falls back to batched delete-then-insert when the RPC is missing', async () => {
     const { db, state } = makeDb()
+    state.rpcError = { message: 'function missing', code: 'PGRST202' }
     state.existingChunkIds = Array.from({ length: 250 }, (_, i) => `old-${i}`)
     await ingestDocument(db, 'acct', { embeddingsApiKey: null }, 'doc-1', 'hello world')
     expect(state.events.filter((e) => e === 'delete')).toHaveLength(3)
     expect(state.deletedIds).toHaveLength(250)
+    expect(state.inserted).toHaveLength(1)
+    expect(state.events).toEqual(['replace', 'list', 'delete', 'delete', 'delete', 'insert'])
   })
 })

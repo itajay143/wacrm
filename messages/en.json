@@ -102,7 +102,9 @@
         "unknown": "Unknown",
         "aContact": "a contact",
         "automationFallback": "Automation"
-      }
+      },
+      "loadFailed": "Could not load activity.",
+      "retry": "Retry"
     },
     "emptyState": {
       "title": "Not enough data yet"
@@ -399,7 +401,8 @@
       "assigneeNoLongerMember": "That teammate is no longer a member of this account",
       "networkError": "network error",
       "documentFallback": "Document",
-      "you": "You"
+      "you": "You",
+      "statusUpdateFailed": "Could not update conversation status."
     },
     "sessionTimer": {
       "expired": "Expired",
@@ -452,7 +455,9 @@
         "audio": "audio"
       },
       "uploadFailed": "Upload failed.",
-      "sessionExpiredHintBaileys": "24-hour window ended. Send a template to reopen the chat (business guardrail)."
+      "sessionExpiredHintBaileys": "24-hour window ended. Send a template to reopen the chat (business guardrail).",
+      "quickRepliesLoadFailed": "Could not load quick replies.",
+      "retry": "Retry"
     },
     "bubble": {
       "photo": "Photo",
@@ -563,7 +568,9 @@
       "noDeals": "No deals",
       "addNotePlaceholder": "Add a note...",
       "unnamed": "Unnamed contact",
-      "noPhone": "No phone number"
+      "noPhone": "No phone number",
+      "notesLoadFailed": "Could not load notes.",
+      "noteAddFailed": "Could not add note."
     },
     "aiBanner": {
       "pausedTitle": "AI assistant is paused here",
@@ -662,7 +669,8 @@
       "phoneRequired": "Phone number is required",
       "phoneNeedsCountryCode": "Include the country code — the number must start with + (e.g. +14155550123)",
       "notAuthenticated": "Not authenticated",
-      "notLinkedToAccount": "Your profile is not linked to an account."
+      "notLinkedToAccount": "Your profile is not linked to an account.",
+      "phoneOptionalHint": "Optional — this contact is identified by its WhatsApp address"
     },
     "detailView": {
       "tabs": {
@@ -733,7 +741,11 @@
       "toastTemplateSent": "Template \"{name}\" sent",
       "toastTemplateFailed": "Failed to send template: {reason}",
       "networkError": "network error",
-      "noPhone": "No phone number"
+      "noPhone": "No phone number",
+      "phoneOptionalHint": "Optional — this contact is identified by its WhatsApp address",
+      "loadFailed": "Could not load contact.",
+      "notFound": "Contact not found",
+      "retry": "Retry"
     },
     "importModal": {
       "title": "Import Contacts",
@@ -887,7 +899,8 @@
       "toastMarkedLost": "Marked as lost",
       "toastReopened": "Deal reopened",
       "toastFailedDelete": "Failed to delete deal",
-      "toastDeleted": "Deal deleted"
+      "toastDeleted": "Deal deleted",
+      "unknownContact": "Unknown contact"
     },
     "settings": {
       "managePipeline": "Manage Pipeline",
@@ -1012,7 +1025,11 @@
       "unknownError": "Unknown error",
       "unknownContact": "Unknown",
       "queueProcessingTitle": "Sending in the background",
-      "queueProcessingHint": "{count} queued — this page updates automatically."
+      "queueProcessingHint": "{count} queued — this page updates automatically.",
+      "queueStalledTitle": "The background sender looks offline",
+      "queueStalledHint": "{count} messages are still queued but nothing is moving. Force resume re-queues them — a message already in flight may be delivered twice.",
+      "forceResume": "Force resume",
+      "toastForceResumeStarted": "Re-queued {count} recipients."
     },
     "new": {
       "title": "New Broadcast",
@@ -1123,7 +1140,18 @@
           "company": "Company"
         },
         "sampleName": "John Doe",
-        "sampleCompany": "Acme Corp"
+        "sampleCompany": "Acme Corp",
+        "headerTextTitle": "Header text",
+        "headerTextLabel": "Value for {var}",
+        "headerTextPlaceholder": "Text shown in the header",
+        "headerTextRequired": "Enter a value for the header variable {var} before continuing.",
+        "buttonParamsTitle": "Button values",
+        "buttonParamsDesc": "This template asks for a value inside its buttons.",
+        "urlButtonParamLabel": "Suffix for “{label}” ({var})",
+        "urlButtonParamPlaceholder": "e.g. summer-2027",
+        "copyCodeParamLabel": "Code for “{label}”",
+        "copyCodeParamPlaceholder": "e.g. SAVE20",
+        "buttonParamRequired": "Fill in the value for “{label}” before continuing."
       },
       "scheduleSend": {
         "title": "Review & Send",
@@ -1165,7 +1193,8 @@
       "fetchRecipientsFailed": "Failed to fetch broadcast recipients",
       "apiRequestFailed": "Broadcast API request failed",
       "noPhoneOnContact": "No phone number on contact",
-      "unknownError": "Unknown error"
+      "unknownError": "Unknown error",
+      "providerLookupFailed": "Could not determine the WhatsApp provider. Check your connection and try again."
     }
   },
   "Automations": {
@@ -1337,7 +1366,16 @@
         "languageLabel": "Language",
         "select": "Select a template…",
         "unknown": "{name} ({lang}) — not in approved list",
-        "unknownLang": "unknown"
+        "unknownLang": "unknown",
+        "bodyVarLabel": "Value for {var}",
+        "bodyVarPlaceholder": "Text for {var}",
+        "headerTextLabel": "Header text ({var})",
+        "headerTextPlaceholder": "Text shown in the header",
+        "buttonParamsTitle": "Button values",
+        "urlButtonParamLabel": "Suffix for “{label}” ({var})",
+        "urlButtonParamPlaceholder": "e.g. summer-2027",
+        "copyCodeParamLabel": "Code for “{label}”",
+        "copyCodeParamPlaceholder": "e.g. SAVE20"
       },
       "branches": {
         "yes": "Yes",
@@ -2114,7 +2152,9 @@
       "guardrailTitle": "Enforce 24-hour window",
       "guardrailDesc": "Only allow free-form replies within 24 hours of the contact’s last message. Turn this off to let agents start conversations at any time.",
       "guardrailUpdated": "24-hour guardrail updated",
-      "guardrailUpdateFailed": "Couldn’t update the 24-hour guardrail"
+      "guardrailUpdateFailed": "Couldn’t update the 24-hour guardrail",
+      "webMediaTitle": "Inbound media is always saved",
+      "webMediaDesc": "WhatsApp Web downloads received images, video, audio and documents into your storage automatically. The Cloud API attachment switch does not apply."
     },
     "sections": {
       "overview": "Overview",
@@ -2411,7 +2451,9 @@
       "kindInteractive": "Interactive",
       "textPlaceholder": "The message text to insert",
       "cancel": "Cancel",
-      "save": "Save"
+      "save": "Save",
+      "loadError": "Could not load quick replies.",
+      "retry": "Retry"
     }
   },
   "SignupPage": {
@@ -2767,7 +2809,8 @@
       "conversationLookupFailed": "conversation lookup failed: {message}",
       "conversationNotFound": "conversation not found for this account",
       "templateMalformedLocal": "Template row is malformed locally — edit it in Settings → Templates and try again.",
-      "templateNotFoundLocal": "Template not found locally — create it in Settings → Templates before sending."
+      "templateNotFoundLocal": "Template not found locally — create it in Settings → Templates before sending.",
+      "templateParamsRequired": "Template requires values for: {fields}"
     },
     "engine": {
       "needsContact": "{step} needs a contact",
@@ -3082,7 +3125,10 @@
       "templateMalformed": "Template row is malformed locally — run \"Sync from Meta\" in Settings to repair it before broadcasting.",
       "invalidPhoneFormat": "Invalid phone number format",
       "templateMalformedLocal": "Template row is malformed locally — edit it in Settings → Templates and try again.",
-      "templateNotFoundLocal": "Template not found locally — create it in Settings → Templates before broadcasting."
+      "templateNotFoundLocal": "Template not found locally — create it in Settings → Templates before broadcasting.",
+      "broadcastNotFound": "Broadcast not found for this account",
+      "invalidRecipient": "One or more recipients do not belong to this broadcast",
+      "invalidScope": "scope must be one of pending, failed or all"
     },
     "whatsappConfig": {
       "fetchFailed": "Failed to fetch configuration",
@@ -3119,7 +3165,8 @@
       "unknownMetaError": "Unknown Meta API error",
       "metaError": "Meta API error: {message}",
       "dbDeleteFailed": "Reaction sent but deleting it locally failed",
-      "dbUpsertFailed": "Reaction sent but saving it locally failed"
+      "dbUpsertFailed": "Reaction sent but saving it locally failed",
+      "invalidEmoji": "emoji must be a single emoji character"
     },
     "send": {
       "idsRequired": "Either conversation_id or contact_id, plus message_type, are required",
@@ -3160,7 +3207,8 @@
     },
     "provider": {
       "invalidBody": "Invalid request body — expected enforce_24h_window to be true or false.",
-      "updateFailed": "Failed to update WhatsApp provider settings."
+      "updateFailed": "Failed to update WhatsApp provider settings.",
+      "guardrailLocked": "The 24-hour window is always enforced for Cloud API accounts."
     }
   }
 }

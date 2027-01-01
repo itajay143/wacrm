@@ -42,6 +42,7 @@ import {
   sanitizePhoneForMeta,
 } from '@/lib/whatsapp/phone-utils';
 import { resolveBaileysSendTarget } from '@/lib/whatsapp/wa-identity';
+import { finalizeBroadcastStatus } from '@/lib/whatsapp/broadcast-status';
 import { chunk, IN_CHUNK_SIZE } from '@/lib/supabase/paged-query';
 
 export const OUTBOUND_QUEUE_TABLE = 'whatsapp_outbound_queue';
@@ -214,7 +215,7 @@ export async function enqueueBroadcastRecipients(
     return { enqueued: 0, requeued: 0, skipped: 0 };
   }
 
-  const items = input.recipients.map((recipient) => {
+  const baseItems = input.recipients.map((recipient) => {
     const key =
       input.broadcastId && recipient.recipientRowId
         ? broadcastQueueIdempotencyKey(
@@ -248,16 +249,23 @@ export async function enqueueBroadcastRecipients(
   });
 
   // Look up which keys already exist (chunked so a 5k broadcast never
-  // sends a giant `in()` filter).
+  // sends a giant `in()` filter). Scoped by account (and broadcast when
+  // present) so a colliding key from another tenant can never be
+  // requeued or overwritten.
   const existingByKey = new Map<string, ExistingQueueRow>();
   for (const keys of chunk(
-    items.map((i) => i.key),
+    baseItems.map((i) => i.key),
     IN_CHUNK_SIZE,
   )) {
-    const { data, error } = await db
+    let query = db
       .from(OUTBOUND_QUEUE_TABLE)
       .select('id, idempotency_key, status')
+      .eq('account_id', input.accountId)
       .in('idempotency_key', keys);
+    if (input.broadcastId) {
+      query = query.eq('broadcast_id', input.broadcastId);
+    }
+    const { data, error } = await query;
     if (error) {
       throw new BroadcastQueueError(
         'internal',
@@ -269,6 +277,24 @@ export async function enqueueBroadcastRecipients(
       existingByKey.set(row.idempotency_key, row);
     }
   }
+
+  // A pending recipient whose earlier queue row already finished
+  // (`sent`) is a dead end: the worker's recipient update was lost, and
+  // the idempotency key would skip it forever. Retry passes
+  // (`resetRecipientsToPending`) get a fresh key so the row is actually
+  // re-enqueued.
+  const items = baseItems.map((item) => {
+    const existing = existingByKey.get(item.key);
+    if (existing?.status === 'sent' && input.resetRecipientsToPending) {
+      const freshKey = `${item.key}:retry:${crypto.randomUUID()}`;
+      return {
+        ...item,
+        key: freshKey,
+        row: { ...item.row, idempotency_key: freshKey },
+      };
+    }
+    return item;
+  });
 
   const toInsert = items.filter((i) => !existingByKey.has(i.key));
   const toRequeue = items.filter((i) => {
@@ -300,7 +326,7 @@ export async function enqueueBroadcastRecipients(
   const requeuedRecipientIds: string[] = [];
   for (const item of toRequeue) {
     const existing = existingByKey.get(item.key)!;
-    const { error } = await db
+    let requeueQuery = db
       .from(OUTBOUND_QUEUE_TABLE)
       .update({
         status: 'queued',
@@ -312,7 +338,12 @@ export async function enqueueBroadcastRecipients(
         payload: item.row.payload,
         updated_at: nowIso,
       })
-      .eq('id', existing.id);
+      .eq('id', existing.id)
+      .eq('account_id', input.accountId);
+    if (input.broadcastId) {
+      requeueQuery = requeueQuery.eq('broadcast_id', input.broadcastId);
+    }
+    const { error } = await requeueQuery;
     if (error) {
       throw new BroadcastQueueError(
         'internal',
@@ -327,10 +358,14 @@ export async function enqueueBroadcastRecipients(
 
   if (input.resetRecipientsToPending && requeuedRecipientIds.length > 0) {
     for (const ids of chunk(requeuedRecipientIds, IN_CHUNK_SIZE)) {
-      const { error } = await db
+      let resetQuery = db
         .from('broadcast_recipients')
         .update({ status: 'pending', error_message: null })
         .in('id', ids);
+      if (input.broadcastId) {
+        resetQuery = resetQuery.eq('broadcast_id', input.broadcastId);
+      }
+      const { error } = await resetQuery;
       if (error) {
         console.error(
           '[broadcast-queue] failed to reset requeued recipients:',
@@ -436,6 +471,7 @@ export async function enqueuePendingBroadcastRecipients(
     params.accountId,
     broadcast.template_name,
     broadcast.template_language,
+    'baileys'
   );
   if (resolved.malformed) {
     throw new BroadcastQueueError(
@@ -511,15 +547,35 @@ export async function enqueuePendingBroadcastRecipients(
         status: 'failed',
         error_message: 'No valid phone number on contact',
       })
-      .in('id', ids);
+      .in('id', ids)
+      .eq('broadcast_id', params.broadcastId);
     if (error) {
-      console.error('[broadcast-queue] failed to stamp unsendable rows:', error.message);
+      throw new BroadcastQueueError(
+        'internal',
+        `Failed to stamp unsendable recipients: ${error.message}`,
+        500,
+      );
     }
   }
 
   const slice = sendable.slice(0, limit);
   const remaining =
     Math.max(0, totalPending - scanned) + Math.max(0, sendable.length - slice.length);
+
+  // Nothing sendable left — stamping the unsendable rows failed may have
+  // just drained the last pending recipients, and with no queue rows the
+  // worker will never finalize this broadcast.
+  if (slice.length === 0 && remaining === 0) {
+    await finalizeBroadcastStatus(db, params.broadcastId);
+    return {
+      broadcastId: params.broadcastId,
+      enqueued: 0,
+      requeued: 0,
+      skipped: 0,
+      unsendable: unsendable.length,
+      remaining: 0,
+    };
+  }
 
   const result = await enqueueBroadcastRecipients(db, {
     accountId: params.accountId,
@@ -530,6 +586,14 @@ export async function enqueuePendingBroadcastRecipients(
     recipients: slice,
     resetRecipientsToPending: false,
   });
+
+  if (
+    result.enqueued + result.requeued === 0 &&
+    result.skipped === 0 &&
+    remaining === 0
+  ) {
+    await finalizeBroadcastStatus(db, params.broadcastId);
+  }
 
   return {
     ...result,
@@ -564,6 +628,12 @@ export interface BroadcastQueueStatus {
   pending_recipients: number;
   /** True once no queued/processing rows remain for this broadcast. */
   done: boolean;
+  /**
+   * True when active queue rows look abandoned: a `processing` lease has
+   * expired, or a `queued` row is overdue by more than the stale window
+   * (worker down / disconnected). The UI offers a force-resume then.
+   */
+  stale: boolean;
 }
 
 interface BroadcastStatusRow {
@@ -644,6 +714,32 @@ export async function getBroadcastQueueStatus(
     ['status', 'pending'],
   ]);
 
+  let stale = false;
+  if (counts.queued + counts.processing > 0) {
+    const { data: activeRows } = await db
+      .from(OUTBOUND_QUEUE_TABLE)
+      .select('status, next_attempt_at, lease_until')
+      .eq('broadcast_id', broadcastId)
+      .in('status', ['queued', 'processing']);
+    const now = Date.now();
+    const staleWindowMs = 2 * 60 * 1000;
+    stale = ((activeRows ?? []) as Array<{
+      status?: string;
+      next_attempt_at?: string | null;
+      lease_until?: string | null;
+    }>).some((active) => {
+      if (active.status === 'processing') {
+        if (!active.lease_until) return true;
+        const lease = Date.parse(active.lease_until);
+        return Number.isFinite(lease) && lease < now;
+      }
+      const next = active.next_attempt_at
+        ? Date.parse(active.next_attempt_at)
+        : NaN;
+      return Number.isFinite(next) && next < now - staleWindowMs;
+    });
+  }
+
   const row = broadcast as BroadcastStatusRow;
   return {
     provider,
@@ -663,5 +759,56 @@ export async function getBroadcastQueueStatus(
     },
     pending_recipients: pendingRecipients,
     done: counts.queued === 0 && counts.processing === 0,
+    stale,
   };
+}
+
+/**
+ * Cancel every queued/processing queue row for one broadcast, scoped to
+ * the account, so a force-resume can re-enqueue the recipients with a
+ * fresh key. Used when the worker appears gone (stale rows) and the
+ * campaign would otherwise be stuck forever.
+ */
+export async function cancelActiveBroadcastQueueRows(
+  db: SupabaseClient,
+  accountId: string,
+  broadcastId: string,
+): Promise<number> {
+  const { data: active, error: selectError } = await db
+    .from(OUTBOUND_QUEUE_TABLE)
+    .select('id')
+    .eq('account_id', accountId)
+    .eq('broadcast_id', broadcastId)
+    .in('status', ['queued', 'processing']);
+  if (selectError) {
+    throw new BroadcastQueueError(
+      'internal',
+      `Failed to read active queue rows: ${selectError.message}`,
+      500,
+    );
+  }
+  const ids = ((active ?? []) as Array<{ id: string }>).map((row) => row.id);
+  if (ids.length === 0) return 0;
+
+  const nowIso = new Date().toISOString();
+  const { error } = await db
+    .from(OUTBOUND_QUEUE_TABLE)
+    .update({
+      status: 'cancelled',
+      lease_owner: null,
+      lease_until: null,
+      error: 'Cancelled for force resume',
+      updated_at: nowIso,
+    })
+    .eq('account_id', accountId)
+    .eq('broadcast_id', broadcastId)
+    .in('id', ids);
+  if (error) {
+    throw new BroadcastQueueError(
+      'internal',
+      `Failed to cancel active queue rows: ${error.message}`,
+      500,
+    );
+  }
+  return ids.length;
 }

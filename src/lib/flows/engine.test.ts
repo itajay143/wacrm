@@ -626,3 +626,45 @@ describe("send_buttons / send_list interpolate {{vars.*}} (#553)", () => {
     );
   });
 });
+
+describe("handoff node note interpolation (GAP-49)", () => {
+  beforeEach(() => {
+    h.state.activeRuns = [{ ...RUN, vars: {} }];
+    h.state.flows = [FLOW];
+    h.state.nodes = [
+      {
+        id: "n1",
+        flow_id: "flow-1",
+        node_key: "ask_name",
+        node_type: "collect_input",
+        config: {
+          prompt_text: "What's your name?",
+          var_key: "name",
+          next_node_key: "handoff",
+        },
+      },
+      {
+        id: "n2",
+        flow_id: "flow-1",
+        node_key: "handoff",
+        node_type: "handoff",
+        config: { assign_to: "agent-9", note: "Escalate for {{vars.name}}" },
+      },
+    ];
+    h.state.events = [];
+    h.state.updates = [];
+  });
+
+  it("renders captured vars into the handoff event note", async () => {
+    const result = await dispatch(text("Alice"));
+
+    expect(result).toMatchObject({ consumed: true, outcome: "handed_off" });
+    expect(h.state.events).toContainEqual(
+      expect.objectContaining({
+        event_type: "handoff",
+        node_key: "handoff",
+        payload: { note: "Escalate for Alice", assigned_to: "agent-9" },
+      }),
+    );
+  });
+});

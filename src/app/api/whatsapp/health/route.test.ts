@@ -72,6 +72,30 @@ describe('GET /api/whatsapp/health', () => {
     })
   })
 
+  it('still checks Meta for a rolled-back Cloud API account whose status was reset', async () => {
+    storedConfig = {
+      provider: 'cloud_api',
+      phone_number_id: 'pn-1',
+      access_token: 'enc',
+      status: 'disconnected',
+    }
+    getPhoneNumberHealth.mockResolvedValue({
+      id: 'pn-1',
+      display_phone_number: '+44 7700 900123',
+      quality_rating: 'GREEN',
+      whatsapp_business_manager_messaging_limit: 'TIER_2K',
+    })
+    const res = await GET()
+    expect(getPhoneNumberHealth).toHaveBeenCalledWith({
+      phoneNumberId: 'pn-1',
+      accessToken: 'plain:enc',
+    })
+    expect(await res.json()).toMatchObject({
+      state: 'connected',
+      displayPhoneNumber: '+44 7700 900123',
+    })
+  })
+
   it('degrades to unavailable when Meta rejects the lookup', async () => {
     storedConfig = { phone_number_id: 'pn-1', access_token: 'enc', status: 'connected' }
     getPhoneNumberHealth.mockRejectedValue(new Error('expired token'))

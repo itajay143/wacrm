@@ -46,6 +46,7 @@ import { planCustomValueWrites } from '@/lib/contacts/custom-value-writes';
 import {
   contactDisplayHandle,
   contactDisplayName,
+  hasWhatsAppIdentity,
 } from '@/lib/contacts/display';
 import { parseInternationalPhone } from '@/lib/whatsapp/phone-utils';
 import { ContactReferralSourceLine } from '@/components/contacts/contact-referral-source';
@@ -70,6 +71,7 @@ export function ContactDetailView({
 
   const [contact, setContact] = useState<Contact | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [copiedPhone, setCopiedPhone] = useState(false);
 
   // Send template — lets the business initiate (or re-open) a conversation
@@ -109,22 +111,30 @@ export function ContactDetailView({
   const fetchContact = useCallback(async () => {
     if (!contactId) return;
     setLoading(true);
+    setLoadError(null);
 
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('contacts')
       .select('*')
       .eq('id', contactId)
-      .single();
+      .maybeSingle();
 
-    if (data) {
+    if (error) {
+      console.error('Failed to load contact:', error);
+      setContact(null);
+      setLoadError(t('loadFailed'));
+    } else if (!data) {
+      setContact(null);
+      setLoadError(t('notFound'));
+    } else {
       setContact(data);
       setEditName(data.name ?? '');
-      setEditPhone(data.phone);
+      setEditPhone(data.phone ?? '');
       setEditEmail(data.email ?? '');
       setEditCompany(data.company ?? '');
     }
     setLoading(false);
-  }, [contactId, supabase]);
+  }, [contactId, supabase, t]);
 
   const fetchTags = useCallback(async () => {
     if (!contactId) return;
@@ -209,7 +219,9 @@ export function ContactDetailView({
   }
 
   async function saveDetails() {
-    if (!contactId || !editPhone.trim()) {
+    const phoneValue = editPhone.trim();
+    const phoneOptional = hasWhatsAppIdentity(contact);
+    if (!contactId || (!phoneValue && !phoneOptional)) {
       toast.error(t('toastPhoneRequired'));
       return;
     }
@@ -217,9 +229,10 @@ export function ContactDetailView({
     // Same rule as the create form: a changed number must start with `+`
     // and a country code (issue #586). Unchanged numbers — including the
     // digits-only form the inbound webhook stores — are left alone so a
-    // name/email edit is never blocked by the phone field.
-    const phoneChanged = editPhone.trim() !== (contact?.phone ?? '');
-    if (phoneChanged && !parseInternationalPhone(editPhone)) {
+    // name/email edit is never blocked by the phone field. A contact with
+    // a WhatsApp identity (LID/BSUID/username) may leave the phone blank.
+    const phoneChanged = phoneValue !== (contact?.phone ?? '');
+    if (phoneValue && phoneChanged && !parseInternationalPhone(phoneValue)) {
       toast.error(t('toastPhoneNeedsCountryCode'));
       return;
     }
@@ -229,7 +242,7 @@ export function ContactDetailView({
       .from('contacts')
       .update({
         name: editName.trim() || null,
-        phone: editPhone.trim(),
+        phone: phoneValue,
         email: editEmail.trim() || null,
         company: editCompany.trim() || null,
         updated_at: new Date().toISOString(),
@@ -384,9 +397,23 @@ export function ContactDetailView({
         side="right"
         className="bg-popover border-border text-popover-foreground sm:max-w-lg w-full p-0"
       >
-        {loading || !contact ? (
+        {loading ? (
           <div className="flex items-center justify-center h-full">
             <Loader2 className="size-6 animate-spin text-primary" />
+          </div>
+        ) : !contact ? (
+          <div className="flex flex-col items-center justify-center h-full gap-3 p-6 text-center">
+            <p className="text-sm text-muted-foreground">
+              {loadError ?? t('notFound')}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void fetchContact()}
+              className="border-border text-muted-foreground hover:bg-muted"
+            >
+              {t('retry')}
+            </Button>
           </div>
         ) : (
           <div className="flex flex-col h-full">
@@ -509,13 +536,21 @@ export function ContactDetailView({
                   </div>
                   <div className="space-y-1.5">
                     <Label className="text-muted-foreground text-xs">
-                      {t('phone')} <span className="text-red-400">*</span>
+                      {t('phone')}{' '}
+                      {!hasWhatsAppIdentity(contact) && (
+                        <span className="text-red-400">*</span>
+                      )}
                     </Label>
                     <Input
                       value={editPhone}
                       onChange={(e) => setEditPhone(e.target.value)}
                       className="bg-muted border-border text-foreground h-8 text-sm"
                     />
+                    {hasWhatsAppIdentity(contact) && (
+                      <p className="text-[11px] text-muted-foreground">
+                        {t('phoneOptionalHint')}
+                      </p>
+                    )}
                   </div>
                   <div className="space-y-1.5">
                     <Label className="text-muted-foreground text-xs">{t('email')}</Label>

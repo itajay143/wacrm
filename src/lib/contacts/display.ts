@@ -39,6 +39,20 @@ export function cleanContactName(value: string | null | undefined): string | nul
   return trimmed;
 }
 
+/** True when the contact carries any WhatsApp identity (BSUID, username,
+ *  phone-number JID or LID) — enough to reach it without a phone number. */
+export function hasWhatsAppIdentity(
+  contact: ContactDisplayLike | null | undefined,
+): boolean {
+  if (!contact) return false;
+  return Boolean(
+    contact.wa_user_id?.trim() ||
+      contact.wa_username?.trim() ||
+      contact.wa_jid?.trim() ||
+      contact.wa_lid?.trim(),
+  );
+}
+
 /**
  * What to render where a contact's phone number / handle goes: the
  * phone, then `@username`, then a BSUID, then the caller's translated

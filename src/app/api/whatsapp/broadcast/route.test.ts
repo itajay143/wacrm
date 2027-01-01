@@ -3,6 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 let callerRole: string | null = 'agent';
 let configRow: Record<string, unknown> | null = null;
 let templateRows: Record<string, unknown>[] = [];
+let ownedBroadcast: Record<string, unknown> | null = {
+  id: 'bc-1',
+  account_id: 'acct-1',
+};
+let ownedRecipientIds: string[] = ['r-1', 'r-2'];
 
 const h = vi.hoisted(() => ({
   enqueueBroadcastRecipients: vi.fn(async () => ({
@@ -40,8 +45,17 @@ function makeSupabaseMock() {
     },
     from: vi.fn((table: string) => {
       const b: Record<string, unknown> = {};
+      const filters: [string, unknown][] = [];
+      let inIds: string[] = [];
       b.select = () => b;
-      b.eq = () => b;
+      b.eq = (col: string, val: unknown) => {
+        filters.push([col, val]);
+        return b;
+      };
+      b.in = (col: string, vals: unknown[]) => {
+        if (col === 'id') inIds = vals.filter((v): v is string => typeof v === 'string');
+        return b;
+      };
       b.maybeSingle = async () => {
         if (table === 'profiles') {
           return {
@@ -54,6 +68,12 @@ function makeSupabaseMock() {
         if (table === 'accounts') {
           return { data: { id: 'acct-1', name: 'Acme' }, error: null };
         }
+        if (table === 'broadcasts') {
+          const matches =
+            ownedBroadcast !== null &&
+            filters.every(([col, val]) => ownedBroadcast![col] === val);
+          return { data: matches ? ownedBroadcast : null, error: null };
+        }
         return { data: null, error: null };
       };
       b.single = async () => {
@@ -65,6 +85,14 @@ function makeSupabaseMock() {
       b.then = (resolve: (v: unknown) => unknown) => {
         if (table === 'message_templates') {
           return resolve({ data: templateRows, error: null });
+        }
+        if (table === 'broadcast_recipients') {
+          return resolve({
+            data: ownedRecipientIds
+              .filter((id) => inIds.includes(id))
+              .map((id) => ({ id })),
+            error: null,
+          });
         }
         return resolve({ data: null, error: null });
       };
@@ -111,6 +139,8 @@ beforeEach(() => {
   callerRole = 'agent';
   configRow = { account_id: 'acct-1', provider: 'baileys' };
   templateRows = [LOCAL_TEMPLATE];
+  ownedBroadcast = { id: 'bc-1', account_id: 'acct-1' };
+  ownedRecipientIds = ['r-1', 'r-2'];
   h.enqueueBroadcastRecipients.mockClear();
   h.sendTemplate.mockClear();
   h.getTransport.mockReset();
@@ -179,6 +209,41 @@ describe('POST /api/whatsapp/broadcast — Baileys queue path', () => {
     ]);
   });
 
+  it('rejects a broadcast_id that belongs to another account', async () => {
+    ownedBroadcast = null;
+    const res = await post({
+      broadcast_id: 'bc-victim',
+      template_name: 'promo',
+      template_language: 'en_US',
+      recipients: [{ phone: '+14155550123', recipient_id: 'r-1', params: [] }],
+    });
+    expect(res.status).toBe(404);
+    expect(h.enqueueBroadcastRecipients).not.toHaveBeenCalled();
+  });
+
+  it('rejects a recipient_id that does not belong to the broadcast', async () => {
+    ownedRecipientIds = ['r-1'];
+    const res = await post({
+      broadcast_id: 'bc-1',
+      template_name: 'promo',
+      template_language: 'en_US',
+      recipients: [{ phone: '+14155550123', recipient_id: 'r-victim', params: [] }],
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: expect.stringContaining('recipients') });
+    expect(h.enqueueBroadcastRecipients).not.toHaveBeenCalled();
+  });
+
+  it('rejects recipient_id without a broadcast_id to scope it', async () => {
+    const res = await post({
+      template_name: 'promo',
+      template_language: 'en_US',
+      recipients: [{ phone: '+14155550123', recipient_id: 'r-victim', params: [] }],
+    });
+    expect(res.status).toBe(400);
+    expect(h.enqueueBroadcastRecipients).not.toHaveBeenCalled();
+  });
+
   it('requires a local template row for Baileys', async () => {
     templateRows = [];
     const res = await post({
@@ -190,7 +255,7 @@ describe('POST /api/whatsapp/broadcast — Baileys queue path', () => {
   });
 
   it('uses local wording for a malformed template row', async () => {
-    templateRows = [{ id: 'broken', language: 'en_US' }];
+    templateRows = [{ id: 'broken', language: 'en_US', source: 'local' }];
     const res = await post({
       template_name: 'promo',
       recipients: [{ phone: '+14155550123', params: [] }],

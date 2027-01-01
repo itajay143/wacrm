@@ -36,8 +36,17 @@ export function contactSearchFilter(
   const textPattern = escapeLikeUnderscore(search);
   const conditions = [`name.ilike.*${textPattern}*`];
   const digits = phoneSearchDigits(rawSearch);
-  if (digits) conditions.push(`phone.ilike.*${digits}*`);
-  else if (/\d/.test(search)) conditions.push(`phone.ilike.*${textPattern}*`);
+  if (digits) {
+    conditions.push(`phone.ilike.*${digits}*`);
+    conditions.push(`wa_jid.ilike.*${digits}*`);
+    conditions.push(`wa_lid.ilike.*${digits}*`);
+  } else {
+    if (/\d/.test(search)) conditions.push(`phone.ilike.*${textPattern}*`);
+    conditions.push(`wa_jid.ilike.*${textPattern}*`);
+    conditions.push(`wa_lid.ilike.*${textPattern}*`);
+  }
+  conditions.push(`wa_username.ilike.*${textPattern}*`);
+  conditions.push(`wa_user_id.ilike.*${textPattern}*`);
   if (includeEmail) conditions.push(`email.ilike.*${textPattern}*`);
   return conditions.join(',');
 }

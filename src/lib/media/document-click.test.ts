@@ -22,6 +22,15 @@ describe("shouldDownloadDocumentClick", () => {
     expect(shouldDownloadDocumentClick(PROXY_URL, plainClick)).toBe(true);
   });
 
+  it("downloads a plain click on a mirrored /api/media document", () => {
+    expect(
+      shouldDownloadDocumentClick(
+        "/api/media/chat-media/a/inbound/1700000000000-report.pdf",
+        plainClick,
+      ),
+    ).toBe(true);
+  });
+
   it("leaves outbound bucket documents to open natively", () => {
     expect(shouldDownloadDocumentClick(BUCKET_URL, plainClick)).toBe(false);
   });

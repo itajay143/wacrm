@@ -427,6 +427,8 @@ export interface Deal {
   notes?: string;
   expected_close_date?: string;
   status?: DealStatus;
+  /** Set when the deal moved to won/lost (migration 059). */
+  closed_at?: string | null;
   created_at: string;
   updated_at?: string;
   contact?: Contact;
@@ -588,7 +590,12 @@ export type SendListStepConfig = InteractiveMessagePayload & InteractiveStepOpti
 export interface SendTemplateStepConfig {
   template_name: string;
   language?: string;
+  /** Body variable values keyed by placeholder key ("1", "customer_name", …). */
   variables?: Record<string, string>;
+  /** Value for a TEXT header variable ({{1}}). */
+  header_text?: string;
+  /** Per-button send-time values keyed by button index (URL suffix / COPY_CODE). */
+  button_params?: Record<string, string>;
 }
 
 export interface TagStepConfig {

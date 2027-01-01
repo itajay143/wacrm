@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   sendTemplate: vi.fn(async () => ({ providerMessageId: 'wamid.1' })),
   getTransport: vi.fn(),
   adminConfig: null as Record<string, unknown> | null,
+  decryptThrows: false,
 }));
 
 vi.mock('@/lib/whatsapp/broadcast-queue', async (importOriginal) => {
@@ -22,7 +23,10 @@ vi.mock('@/lib/whatsapp/broadcast-queue', async (importOriginal) => {
 });
 
 vi.mock('@/lib/whatsapp/encryption', () => ({
-  decrypt: (v: string) => `dec:${v}`,
+  decrypt: (v: string) => {
+    if (h.decryptThrows) throw new Error('keyring unavailable');
+    return `dec:${v}`;
+  },
 }));
 
 vi.mock('@/lib/api/v1/contacts', () => ({
@@ -116,6 +120,7 @@ beforeEach(() => {
   h.sendTemplate.mockClear();
   h.getTransport.mockReset();
   h.adminConfig = null;
+  h.decryptThrows = false;
 });
 
 describe('createBroadcast — Baileys provider', () => {
@@ -154,6 +159,26 @@ describe('createBroadcast — Baileys provider', () => {
     expect(plan.planned).toEqual([
       { recipientRowId: 'r-1', phone: '14155550123', params: ['Ann'] },
     ]);
+  });
+
+  it('never decrypts a retained Meta token for a Baileys account', async () => {
+    h.decryptThrows = true;
+    const { db } = createDb({
+      config: {
+        provider: 'baileys',
+        phone_number_id: null,
+        access_token: 'retained-meta-token',
+      },
+      templates: [{ ...TEMPLATE, account_id: 'acct-1', source: 'local' }],
+      rpcResult: [{ broadcast_id: 'b-1', recipient_id: 'r-1', contact_id: 'c1' }],
+    });
+
+    const plan = await createBroadcast(db, 'acct-1', 'user-1', {
+      templateName: 'promo',
+      recipients: [{ to: '+14155550123', params: ['Ann'] }],
+    });
+    expect(plan.provider).toBe('baileys');
+    expect(plan.accessToken).toBe('');
   });
 });
 
@@ -312,6 +337,32 @@ describe('planBroadcastResume — Baileys provider', () => {
     ]);
   });
 
+  it('never decrypts a retained Meta token when resuming a Baileys broadcast', async () => {
+    h.decryptThrows = true;
+    const { plan } = await planBroadcastResume(
+      resumeDb({
+        config: {
+          provider: 'baileys',
+          phone_number_id: null,
+          access_token: 'retained-meta-token',
+        },
+        templates: [{ ...TEMPLATE, account_id: 'acct-1', source: 'local' }],
+        recipients: [
+          {
+            id: 'r-1',
+            template_params: ['Ann'],
+            contact: { phone: '+14155550123' },
+          },
+        ],
+      }),
+      'acct-1',
+      'bc-1',
+      'pending',
+    );
+    expect(plan.provider).toBe('baileys');
+    expect(plan.accessToken).toBe('');
+  });
+
   it('refuses to resume a Baileys broadcast whose template row is gone', async () => {
     await expect(
       planBroadcastResume(
@@ -341,7 +392,7 @@ describe('planBroadcastResume — Baileys provider', () => {
       planBroadcastResume(
         resumeDb({
           config: { provider: 'baileys', phone_number_id: null, access_token: null },
-          templates: [{ id: 'broken-row', language: 'en_US' }],
+          templates: [{ id: 'broken-row', language: 'en_US', source: 'local' }],
           recipients: [
             {
               id: 'r-1',

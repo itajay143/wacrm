@@ -25,6 +25,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { GatedButton } from "@/components/ui/gated-button";
 import { useCan } from "@/hooks/use-can";
+import { useWindowGuardrail } from "@/hooks/use-window-guardrail";
 import { contactDisplayHandle, contactDisplayName } from "@/lib/contacts/display";
 
 interface ConversationListProps {
@@ -62,17 +63,20 @@ export function ConversationList({
   const t = useTranslations("Inbox.conversationList");
   const tGate = useTranslations("GatedButton");
   const canSend = useCan("send-messages");
-  
+  const windowGuardrail = useWindowGuardrail();
+
   const FILTER_OPTIONS: { label: string; value: InboxFilter }[] = useMemo(() => [
     { label: t("filterAll"), value: "all" },
     { label: t("filterUnread"), value: "unread" },
     { label: t("filterWaiting"), value: "waiting" },
     { label: t("filterUnassigned"), value: "unassigned" },
-    { label: t("filterExpiring"), value: "expiring" },
+    ...(windowGuardrail.enforced
+      ? [{ label: t("filterExpiring"), value: "expiring" as InboxFilter }]
+      : []),
     { label: t("filterOpen"), value: "open" },
     { label: t("filterPending"), value: "pending" },
     { label: t("filterClosed"), value: "closed" },
-  ], [t]);
+  ], [t, windowGuardrail.enforced]);
 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<InboxFilter>(initialFilter);
@@ -176,7 +180,9 @@ export function ConversationList({
   }, [tags]);
 
   const filtered = useMemo(() => {
-    let result = applyInboxFilter(conversations, filter, now);
+    let result = applyInboxFilter(conversations, filter, now, {
+      enforceWindow: windowGuardrail.enforced,
+    });
 
     // Contact-based filters (tags via OR logic, exact company match).
     if (selectedTagIds.length > 0 || selectedCompany !== null) {
@@ -205,7 +211,15 @@ export function ConversationList({
     }
 
     return result;
-  }, [conversations, filter, now, search, selectedTagIds, selectedCompany]);
+  }, [
+    conversations,
+    filter,
+    now,
+    search,
+    selectedTagIds,
+    selectedCompany,
+    windowGuardrail.enforced,
+  ]);
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>

@@ -230,6 +230,9 @@ export async function POST() {
         buttons: parsedButtons.length ? parsedButtons : null,
         sample_values: sampleValues,
         status: normalizeStatus(t.status),
+        // A synced row is Meta-owned even if a local row with the same
+        // name/language existed before (unique per account+name+language).
+        source: 'meta',
         meta_template_id: t.id,
         quality_score: normalizeQualityScore(t.quality_score),
         updated_at: new Date().toISOString(),

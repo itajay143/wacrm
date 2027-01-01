@@ -18,6 +18,12 @@ import {
   templateContentText,
   templateHeaderMediaUrl,
 } from '@/lib/whatsapp/template-body'
+import { templateInteractivePayloadForSend } from '@/lib/whatsapp/template-render'
+import {
+  templateSendRequirements,
+} from '@/lib/whatsapp/template-param-requirements'
+import { extractTemplateVariables } from '@/lib/whatsapp/template-validators'
+import type { SendTimeParams } from '@/lib/whatsapp/template-send-builder'
 import { supabaseAdmin } from './admin-client'
 import { getT } from '@/lib/i18n/translate'
 
@@ -56,6 +62,8 @@ interface SendTemplateArgs {
   templateName: string
   language?: string
   params?: string[]
+  /** Header-text and URL/COPY_CODE button values for this send. */
+  messageParams?: SendTimeParams
 }
 
 export async function engineSendText(args: SendTextArgs): Promise<{ whatsapp_message_id: string }> {
@@ -144,6 +152,7 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
           input.accountId,
           input.templateName,
           input.language,
+          provider,
         )
       : null;
   if (provider === 'baileys' && resolvedTemplate?.malformed) {
@@ -158,6 +167,37 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
   }
   const templateRow = resolvedTemplate?.row ?? null;
 
+  // WhatsApp Web renders templates locally (no Meta-side validation), so
+  // reject missing body / header / button values here instead of shipping
+  // literal {{1}} placeholders. Cloud API keeps Meta's own validation.
+  if (provider === 'baileys' && input.kind === 'template' && templateRow) {
+    const missing: string[] = []
+    const bodyKeys = extractTemplateVariables(templateRow.body_text ?? '')
+    bodyKeys.forEach((key, index) => {
+      if (!input.params?.[index]?.trim()) missing.push(`{{${key}}}`)
+    })
+    const requirements = templateSendRequirements(templateRow)
+    if (
+      requirements.headerTextVariable &&
+      !input.messageParams?.headerText?.trim()
+    ) {
+      missing.push(`{{${requirements.headerTextVariable}}}`)
+    }
+    for (const field of requirements.buttonParams) {
+      if (
+        field.required &&
+        !input.messageParams?.buttonParams?.[field.index]?.trim()
+      ) {
+        missing.push(field.label)
+      }
+    }
+    if (missing.length > 0) {
+      throw new Error(
+        t('send.templateParamsRequired', { fields: missing.join(', ') }),
+      )
+    }
+  }
+
   const attempt = async (phone: string): Promise<ProviderSendResult> => {
     if (input.kind === 'template') {
       return transport.sendTemplate({
@@ -166,6 +206,7 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
         templateName: input.templateName,
         language: input.language,
         template: templateRow ?? undefined,
+        messageParams: input.messageParams,
         params: input.params,
       })
     }
@@ -187,6 +228,16 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
       ? input.text
       : templateContentText(templateRow, input.params ?? [])
   const template_name = input.kind === 'template' ? input.templateName : null
+  // Template quick replies are rendered locally on WhatsApp Web; keep the
+  // interactive payload so quoted numeric replies map back to the button.
+  const interactivePayload =
+    transport.provider === 'baileys' && input.kind === 'template' && templateRow
+      ? templateInteractivePayloadForSend({
+          template: templateRow,
+          params: input.params ?? [],
+          messageParams: input.messageParams,
+        })
+      : null
 
   await persistBotMessage(db, {
     accountId: input.accountId,
@@ -199,6 +250,7 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
       message_id: waMessageId,
       status: 'sent',
       provider: transport.provider,
+      ...(interactivePayload ? { interactive_payload: interactivePayload } : {}),
       ...(outcome.key ? { whatsapp_message_key: outcome.key } : {}),
     },
     lastMessageText:

@@ -84,7 +84,12 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
     ]);
 
     if (dealsRes.data) setDeals(dealsRes.data);
-    if (notesRes.data) setNotes(notesRes.data);
+    if (notesRes.error) {
+      console.error("Failed to load contact notes:", notesRes.error);
+      toast.error(tSidebar("notesLoadFailed"));
+    } else if (notesRes.data) {
+      setNotes(notesRes.data);
+    }
     if (allTagsRes.data) setAllTags(allTagsRes.data as Tag[]);
     if (tagsRes.data) {
       const mapped = tagsRes.data
@@ -95,7 +100,7 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
         }));
       setTags(mapped);
     }
-  }, [contact]);
+  }, [contact, tSidebar]);
 
   // Load on contact change. setContactData/setTags run inside async
   // Supabase callbacks, not synchronously in the effect body.
@@ -137,32 +142,48 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
 
   const handleAddNote = useCallback(async () => {
     if (!contact || !newNote.trim()) return;
-    if (!accountId) return;
+    if (!accountId) {
+      toast.error(tSidebar("noteAddFailed"));
+      return;
+    }
     setAddingNote(true);
 
-    const supabase = createClient();
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    const user = session?.user;
+    try {
+      const supabase = createClient();
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const user = session?.user;
+      if (!user) {
+        toast.error(tSidebar("noteAddFailed"));
+        return;
+      }
 
-    const { data, error } = await supabase
-      .from("contact_notes")
-      .insert({
-        contact_id: contact.id,
-        account_id: accountId,
-        user_id: user?.id,
-        note_text: newNote.trim(),
-      })
-      .select()
-      .single();
+      const { data, error } = await supabase
+        .from("contact_notes")
+        .insert({
+          contact_id: contact.id,
+          account_id: accountId,
+          user_id: user.id,
+          note_text: newNote.trim(),
+        })
+        .select()
+        .single();
 
-    if (!error && data) {
+      if (error || !data) {
+        console.error("Failed to add contact note:", error);
+        toast.error(tSidebar("noteAddFailed"));
+        return;
+      }
       setNotes((prev) => [data, ...prev]);
       setNewNote("");
+    } catch (err) {
+      console.error("Failed to add contact note:", err);
+      toast.error(tSidebar("noteAddFailed"));
+    } finally {
+      setAddingNote(false);
     }
-    setAddingNote(false);
-  }, [contact, newNote, accountId]);
+  }, [contact, newNote, accountId, tSidebar]);
 
   if (!contact) {
     return (
@@ -366,23 +387,25 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
               {tSidebar("notes")}
             </div>
             <div className="mt-2">
-              <div className="flex gap-2">
-                <textarea
-                  value={newNote}
-                  onChange={(e) => setNewNote(e.target.value)}
-                  placeholder={tSidebar("addNotePlaceholder")}
-                  rows={2}
-                  className="flex-1 resize-none rounded-lg border border-border bg-muted px-3 py-2 text-xs text-foreground placeholder-muted-foreground outline-none focus:border-primary/50"
-                />
-                <Button
-                  size="sm"
-                  className="h-auto bg-primary px-2 hover:bg-primary/90"
-                  onClick={handleAddNote}
-                  disabled={!newNote.trim() || addingNote}
-                >
-                  <Plus className="h-3 w-3" />
-                </Button>
-              </div>
+              {canManageContactTags && (
+                <div className="flex gap-2">
+                  <textarea
+                    value={newNote}
+                    onChange={(e) => setNewNote(e.target.value)}
+                    placeholder={tSidebar("addNotePlaceholder")}
+                    rows={2}
+                    className="flex-1 resize-none rounded-lg border border-border bg-muted px-3 py-2 text-xs text-foreground placeholder-muted-foreground outline-none focus:border-primary/50"
+                  />
+                  <Button
+                    size="sm"
+                    className="h-auto bg-primary px-2 hover:bg-primary/90"
+                    onClick={handleAddNote}
+                    disabled={!newNote.trim() || addingNote}
+                  >
+                    <Plus className="h-3 w-3" />
+                  </Button>
+                </div>
+              )}
 
               <div className="mt-2 space-y-2">
                 {notes.map((note) => (

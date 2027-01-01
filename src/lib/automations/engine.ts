@@ -27,6 +27,7 @@ import { isDeliverableUrl } from '@/lib/webhooks/ssrf'
 import { isBlockedDestinationError, pinnedFetch } from '@/lib/webhooks/pinned-fetch'
 import { getT } from '@/lib/i18n/translate'
 import { isWithinTimeWindow } from './time-of-day'
+import { isScheduleDue } from './schedule'
 
 /** Step errors land in automation_logs and are shown on the logs page. */
 const tErr = getT('LibErrors.engine')
@@ -60,6 +61,8 @@ export interface DispatchInput {
   triggerType: AutomationTriggerType
   contactId?: string | null
   context?: AutomationContext
+  /** Clock used by schedule-gated triggers (`time_based`); defaults to now. */
+  now?: Date
 }
 
 /**
@@ -138,7 +141,7 @@ export async function runAutomationsForTrigger(input: DispatchInput): Promise<vo
     if (!automations || automations.length === 0) return
 
     for (const automation of automations as Automation[]) {
-      if (!triggerMatches(automation, input.context)) continue
+      if (!triggerMatches(automation, input.context, input.now)) continue
       try {
         await executeAutomation(automation, input)
       } catch (err) {
@@ -750,6 +753,39 @@ function waitsForReply(step: AutomationStep): boolean {
 async function parkForReply(step: AutomationStep, args: ExecuteArgs): Promise<void> {
   if (!args.contactId) throw new Error(tErr('needsContact', { step: step.step_type }))
   const db = supabaseAdmin()
+  // For awaiting_reply rows run_at is the reply deadline (migration 045).
+  const runAt = new Date(Date.now() + REPLY_WAIT_MS).toISOString()
+
+  // Supersede + insert atomically (migration 083). Without the RPC two
+  // concurrent parks could both supersede and both insert, leaving two
+  // active waits racing for the same reply.
+  const { data: parkedId, error: rpcErr } = await db.rpc(
+    'park_automation_reply_wait',
+    {
+      p_automation_id: args.automation.id,
+      p_account_id: args.automation.account_id,
+      p_user_id: args.automation.user_id,
+      p_contact_id: args.contactId,
+      p_log_id: args.logId,
+      p_parent_step_id: args.parentStepId,
+      p_branch: args.branch,
+      p_next_step_position: step.position + 1,
+      p_parked_step_id: step.id,
+      p_context: args.context,
+      p_run_at: runAt,
+    },
+  )
+  if (!rpcErr && parkedId) return
+  const missingRpc =
+    rpcErr?.code === 'PGRST202' || rpcErr?.code === '42883'
+  if (!missingRpc) {
+    throw new Error(
+      tErr('parkForReplyFailed', {
+        message: rpcErr?.message ?? 'no row returned',
+      }),
+    )
+  }
+
   const { error: supErr } = await db
     .from('automation_pending_executions')
     .update({ status: 'superseded' })
@@ -768,8 +804,7 @@ async function parkForReply(step: AutomationStep, args: ExecuteArgs): Promise<vo
     next_step_position: step.position + 1,
     parked_step_id: step.id,
     context: args.context,
-    // For awaiting_reply rows run_at is the reply deadline (migration 045).
-    run_at: new Date(Date.now() + REPLY_WAIT_MS).toISOString(),
+    run_at: runAt,
     status: 'awaiting_reply',
   })
   if (error) throw new Error(tErr('parkForReplyFailed', { message: error.message }))
@@ -838,6 +873,31 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
             })
             .map((k) => String(cfg.variables![k]))
         : []
+      const headerText =
+        typeof cfg.header_text === 'string' && cfg.header_text.trim()
+          ? cfg.header_text.trim()
+          : undefined
+      const buttonParams: Record<number, string> = {}
+      if (cfg.button_params && typeof cfg.button_params === 'object') {
+        for (const [key, value] of Object.entries(cfg.button_params)) {
+          const index = Number(key)
+          if (
+            Number.isInteger(index) &&
+            index >= 0 &&
+            typeof value === 'string' &&
+            value.trim()
+          ) {
+            buttonParams[index] = value.trim()
+          }
+        }
+      }
+      const messageParams =
+        headerText || Object.keys(buttonParams).length > 0
+          ? {
+              ...(headerText ? { headerText } : {}),
+              ...(Object.keys(buttonParams).length > 0 ? { buttonParams } : {}),
+            }
+          : undefined
       const { whatsapp_message_id } = await engineSendTemplate({
         accountId: args.automation.account_id,
         userId: args.automation.user_id,
@@ -846,6 +906,7 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
         templateName: cfg.template_name,
         language: cfg.language,
         params,
+        ...(messageParams ? { messageParams } : {}),
       })
       return `template sent via WhatsApp (${whatsapp_message_id})`
     }
@@ -916,12 +977,44 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
         agentId = profiles?.[0]?.user_id
       }
       if (!agentId) return 'no agent resolved'
-      await db
+      const { data: assignedRows } = await db
         .from('conversations')
         .update({ assigned_agent_id: agentId })
         .eq('account_id', args.automation.account_id)
         .eq('contact_id', args.contactId)
-      return `assigned to ${agentId}`
+        .select('id')
+      const conversationId =
+        args.context.conversation_id ??
+        (assignedRows as Array<{ id?: string }> | null)?.[0]?.id
+
+      const rawDepth = args.context.vars?._assign_chain_depth
+      const depth =
+        typeof rawDepth === 'number' && Number.isFinite(rawDepth) ? rawDepth : 0
+      if (depth >= MAX_TAG_CHAIN_DEPTH) {
+        console.warn('[automations] conversation_assigned chain depth limit reached', {
+          automationId: args.automation.id,
+          contactId: args.contactId,
+          agentId,
+          depth,
+        })
+        return `assigned to ${agentId}; conversation_assigned dispatch skipped at depth ${depth}`
+      }
+
+      await runAutomationsForTrigger({
+        accountId: args.automation.account_id,
+        triggerType: 'conversation_assigned',
+        contactId: args.contactId,
+        context: {
+          ...args.context,
+          ...(conversationId ? { conversation_id: conversationId } : {}),
+          agent_id: agentId,
+          vars: {
+            ...(args.context.vars ?? {}),
+            _assign_chain_depth: depth + 1,
+          },
+        },
+      })
+      return `assigned to ${agentId} and conversation_assigned dispatched`
     }
 
     case 'update_contact_field': {
@@ -1130,7 +1223,11 @@ export function matchesWholeWord(
   return pattern.test(text)
 }
 
-export function triggerMatches(automation: Automation, ctx: AutomationContext | undefined): boolean {
+export function triggerMatches(
+  automation: Automation,
+  ctx: AutomationContext | undefined,
+  now: Date = new Date(),
+): boolean {
   if (automation.trigger_type === 'keyword_match') {
     const cfg = automation.trigger_config as KeywordMatchTriggerConfig
     if (!cfg?.keywords || cfg.keywords.length === 0) return false
@@ -1164,6 +1261,11 @@ export function triggerMatches(automation: Automation, ctx: AutomationContext | 
     const cfg = automation.trigger_config as TagTriggerConfig
     const tagId = ctx?.tag_id
     return Boolean(tagId && cfg?.tag_id && cfg.tag_id === tagId)
+  }
+
+  if (automation.trigger_type === 'time_based') {
+    const cfg = automation.trigger_config as { schedule?: string } | null
+    return isScheduleDue(cfg?.schedule, now)
   }
 
   return true

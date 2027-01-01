@@ -159,6 +159,7 @@ export async function POST(request: Request) {
       accountId,
       template_name,
       template_language,
+      provider,
     )
     if (resolvedTemplate.malformed) {
       return NextResponse.json(
@@ -183,6 +184,78 @@ export async function POST(request: Request) {
           { status: 400 },
         )
       }
+
+      // Tenancy: `broadcast_id` / `recipient_id` arrive in the request
+      // body, so they must be proven to belong to the caller's account
+      // before they can steer queue rows, requeues or recipient resets.
+      // Without this an agent knowing another tenant's ids could requeue
+      // a victim's queue row with attacker-controlled payload.
+      const admin = supabaseAdmin()
+      let ownedBroadcastId: string | null = null
+      if (typeof broadcast_id === 'string' && broadcast_id) {
+        const { data: ownedBroadcast, error: bcErr } = await admin
+          .from('broadcasts')
+          .select('id')
+          .eq('id', broadcast_id)
+          .eq('account_id', accountId)
+          .maybeSingle()
+        if (bcErr) {
+          console.error('Error validating broadcast ownership:', bcErr.message)
+          return NextResponse.json(
+            { error: t('common.unknownError') },
+            { status: 500 },
+          )
+        }
+        if (!ownedBroadcast) {
+          return NextResponse.json(
+            { error: t('broadcast.broadcastNotFound') },
+            { status: 404 },
+          )
+        }
+        ownedBroadcastId = broadcast_id
+      }
+
+      const recipientIds = [
+        ...new Set(
+          recipients
+            .map((r) =>
+              typeof r.recipient_id === 'string' && r.recipient_id
+                ? r.recipient_id
+                : null,
+            )
+            .filter((id): id is string => id !== null),
+        ),
+      ]
+      if (recipientIds.length > 0) {
+        if (!ownedBroadcastId) {
+          return NextResponse.json(
+            { error: t('broadcast.invalidRecipient') },
+            { status: 400 },
+          )
+        }
+        const { data: ownedRecipients, error: recErr } = await admin
+          .from('broadcast_recipients')
+          .select('id')
+          .eq('broadcast_id', ownedBroadcastId)
+          .in('id', recipientIds)
+        if (recErr) {
+          console.error('Error validating broadcast recipients:', recErr.message)
+          return NextResponse.json(
+            { error: t('common.unknownError') },
+            { status: 500 },
+          )
+        }
+        const ownedSet = new Set(
+          ((ownedRecipients ?? []) as Array<{ id: string }>).map((r) => r.id),
+        )
+        if (recipientIds.some((id) => !ownedSet.has(id))) {
+          return NextResponse.json(
+            { error: t('broadcast.invalidRecipient') },
+            { status: 400 },
+          )
+        }
+      }
+
       const results: BroadcastResult[] = []
       const enqueueRecipients: EnqueueRecipient[] = []
       for (const recipient of recipients) {
@@ -200,7 +273,7 @@ export async function POST(request: Request) {
         )
         enqueueRecipients.push({
           recipientRowId:
-            typeof recipient.recipient_id === 'string'
+            ownedBroadcastId && typeof recipient.recipient_id === 'string'
               ? recipient.recipient_id
               : '',
           phone: sanitized,
@@ -210,12 +283,9 @@ export async function POST(request: Request) {
         results.push({ phone: recipient.phone, status: 'queued' })
       }
 
-      const enqueued = await enqueueBroadcastRecipients(supabaseAdmin(), {
+      const enqueued = await enqueueBroadcastRecipients(admin, {
         accountId,
-        broadcastId:
-          typeof broadcast_id === 'string' && broadcast_id
-            ? broadcast_id
-            : null,
+        broadcastId: ownedBroadcastId,
         templateName: template_name,
         templateLanguage: resolvedTemplate.language,
         templateRow,

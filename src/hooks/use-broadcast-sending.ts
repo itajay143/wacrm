@@ -21,6 +21,7 @@ import {
 import { fetchAllInChunks, fetchAllPages } from '@/lib/supabase/paged-query';
 import { BroadcastRecipient, Contact, MessageTemplate } from '@/types';
 import { getT } from '@/lib/i18n/translate';
+import { fetchBroadcastProvider } from '@/lib/whatsapp/broadcast-provider';
 
 export type {
   AudienceConfig,
@@ -52,6 +53,14 @@ interface BroadcastPayload {
    * falls back to the template's stored URL only when this is empty.
    */
   headerMediaUrl?: string;
+  /** Value for a TEXT header variable ({{1}}), when the template has one. */
+  headerText?: string;
+  /**
+   * Per-button send-time values keyed by button index — URL-button
+   * suffix values and COPY_CODE overrides. Passed through as
+   * `messageParams.buttonParams`.
+   */
+  buttonParams?: Record<number, string>;
 }
 
 export type BroadcastSendInterruption = 'lease_lost' | 'lease_error';
@@ -99,22 +108,6 @@ function sleep(ms: number) {
 
 type BroadcastProvider = 'cloud_api' | 'baileys';
 
-/**
- * Provider mode for the current account. Any failure falls back to the
- * legacy Cloud API browser-batch path so a transient API error never
- * changes existing behavior.
- */
-async function fetchBroadcastProvider(): Promise<BroadcastProvider> {
-  try {
-    const res = await fetch('/api/whatsapp/provider', { cache: 'no-store' });
-    if (!res.ok) return 'cloud_api';
-    const data = (await res.json()) as { provider?: string };
-    return data?.provider === 'baileys' ? 'baileys' : 'cloud_api';
-  } catch {
-    return 'cloud_api';
-  }
-}
-
 interface QueueStatusResponse {
   provider?: BroadcastProvider;
   broadcast: {
@@ -149,7 +142,7 @@ function heldLeaseOrThrow(result: DeliveryLeaseResult): string {
 
 interface BroadcastApiResult {
   phone: string;
-  status: 'sent' | 'failed';
+  status: 'sent' | 'failed' | 'queued';
   whatsapp_message_id?: string;
   error?: string;
 }
@@ -360,7 +353,12 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
       // WhatsApp Web (Baileys) accounts hand fan-out to the worker queue
       // (paced sends, survives tab close). Cloud API keeps the browser
       // batch loop below unchanged.
-      const provider = await fetchBroadcastProvider();
+      let provider: BroadcastProvider;
+      try {
+        provider = await fetchBroadcastProvider();
+      } catch {
+        throw new Error(t('providerLookupFailed'));
+      }
 
       // ── Step 1: Resolve audience contacts ─────────────────────────
       setProgress(5);
@@ -475,8 +473,22 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
         headerType === 'video' ||
         headerType === 'document';
       const headerMediaUrl = payload.headerMediaUrl?.trim();
-      const messageParams =
-        isMediaHeader && headerMediaUrl ? { headerMediaUrl } : undefined;
+      const headerText = payload.headerText?.trim();
+      const buttonParams: Record<number, string> = {};
+      for (const [key, value] of Object.entries(payload.buttonParams ?? {})) {
+        const index = Number(key);
+        const trimmed = typeof value === 'string' ? value.trim() : '';
+        if (Number.isInteger(index) && index >= 0 && trimmed) {
+          buttonParams[index] = trimmed;
+        }
+      }
+      const messageParams = {
+        ...(isMediaHeader && headerMediaUrl ? { headerMediaUrl } : {}),
+        ...(headerType === 'text' && headerText ? { headerText } : {}),
+        ...(Object.keys(buttonParams).length > 0 ? { buttonParams } : {}),
+      };
+      const sendMessageParams =
+        Object.keys(messageParams).length > 0 ? messageParams : undefined;
 
       // ── Step 4: Baileys — enqueue on the server and poll status ───
       if (provider === 'baileys') {
@@ -490,7 +502,9 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
             {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(messageParams ? { messageParams } : {}),
+              body: JSON.stringify(
+                sendMessageParams ? { messageParams: sendMessageParams } : {},
+              ),
             },
           );
           enqueueData = await res.json().catch(() => ({}));
@@ -596,7 +610,7 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
             // Read back off the row rather than re-resolved, so this
             // pass and any later resume send identical params.
             params: Array.isArray(r.template_params) ? r.template_params : [],
-            ...(messageParams ? { messageParams } : {}),
+            ...(sendMessageParams ? { messageParams: sendMessageParams } : {}),
           }));
 
         if (apiRecipients.length === 0) continue;
@@ -670,6 +684,11 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
                   error_message: null,
                 })
                 .eq('id', recipient.id);
+            } else if (result.status === 'queued') {
+              // The account is on WhatsApp Web after all — the route
+              // handed the row to the worker queue. Leave the recipient
+              // pending so the worker stamps its real outcome.
+              continue;
             } else {
               failedCount++;
               await supabase

@@ -38,10 +38,20 @@ function byOldestInbound(a: Conversation, b: Conversation): number {
   return (a.last_inbound_at ?? "").localeCompare(b.last_inbound_at ?? "");
 }
 
+export interface InboxFilterOptions {
+  /**
+   * Resolved 24-hour guardrail. When false (WhatsApp Web account with
+   * the guardrail switched off), no reply window is closing, so the
+   * `expiring` filter matches nothing.
+   */
+  enforceWindow?: boolean;
+}
+
 export function applyInboxFilter(
   conversations: Conversation[],
   filter: InboxFilter,
   now: number,
+  options: InboxFilterOptions = {},
 ): Conversation[] {
   switch (filter) {
     case "all":
@@ -51,6 +61,7 @@ export function applyInboxFilter(
     case "waiting":
       return conversations.filter(isAwaitingReply).sort(byOldestInbound);
     case "expiring":
+      if (options.enforceWindow === false) return [];
       return conversations.filter((c) => isWindowClosing(c, now)).sort(byOldestInbound);
     case "unassigned":
       return conversations.filter((c) => c.status === "open" && !c.assigned_agent_id);

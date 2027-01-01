@@ -244,12 +244,14 @@ describe('setContactTags', () => {
 describe('contactSearchFilter', () => {
   it('searches the phone column by digits only so a +E.164 query matches', () => {
     expect(contactSearchFilter('+1 (415) 555-1234')).toBe(
-      'name.ilike.*+1 415 555-1234*,phone.ilike.*14155551234*'
+      'name.ilike.*+1 415 555-1234*,phone.ilike.*14155551234*,wa_jid.ilike.*14155551234*,wa_lid.ilike.*14155551234*,wa_username.ilike.*+1 415 555-1234*,wa_user_id.ilike.*+1 415 555-1234*'
     );
   });
 
   it('skips the phone condition when the search has no digits', () => {
-    expect(contactSearchFilter('Jane')).toBe('name.ilike.*Jane*');
+    expect(contactSearchFilter('Jane')).toBe(
+      'name.ilike.*Jane*,wa_jid.ilike.*Jane*,wa_lid.ilike.*Jane*,wa_username.ilike.*Jane*,wa_user_id.ilike.*Jane*'
+    );
   });
 
   it('returns null for a search that sanitizes to nothing', () => {
@@ -257,10 +259,14 @@ describe('contactSearchFilter', () => {
   });
 
   it('strips PostgREST delimiters and ilike wildcards from the term', () => {
-    expect(contactSearchFilter('a,b)c(d*e%f')).toBe('name.ilike.*abcdef*');
+    expect(contactSearchFilter('a,b)c(d*e%f')).toBe(
+      'name.ilike.*abcdef*,wa_jid.ilike.*abcdef*,wa_lid.ilike.*abcdef*,wa_username.ilike.*abcdef*,wa_user_id.ilike.*abcdef*'
+    );
   });
 
   it('escapes the single-character ilike wildcard', () => {
-    expect(contactSearchFilter('jane_doe')).toBe('name.ilike.*jane\\_doe*');
+    expect(contactSearchFilter('jane_doe')).toBe(
+      'name.ilike.*jane\\_doe*,wa_jid.ilike.*jane\\_doe*,wa_lid.ilike.*jane\\_doe*,wa_username.ilike.*jane\\_doe*,wa_user_id.ilike.*jane\\_doe*'
+    );
   });
 });

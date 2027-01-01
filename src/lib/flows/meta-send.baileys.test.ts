@@ -32,10 +32,14 @@ const h = vi.hoisted(() => ({
     sendInteractiveButtons: vi.fn(),
     sendInteractiveList: vi.fn(),
   },
+  decryptThrows: false,
 }));
 
 vi.mock('@/lib/whatsapp/encryption', () => ({
-  decrypt: (v: string) => v,
+  decrypt: (v: string) => {
+    if (h.decryptThrows) throw new Error('keyring unavailable');
+    return v;
+  },
   isLegacyFormat: () => false,
 }));
 
@@ -76,6 +80,7 @@ import {
   engineSendInteractiveButtons,
   engineSendMedia,
   engineSendText,
+  loadAccountMetaCredentials,
 } from './meta-send';
 
 const ARGS = {
@@ -92,6 +97,7 @@ const KEY = {
 };
 
 beforeEach(() => {
+  h.decryptThrows = false;
   h.inserted = [];
   h.sent = [];
   h.contact = {
@@ -162,6 +168,33 @@ describe('flows engine sends — Baileys key persistence', () => {
       content_type: 'interactive',
       provider: 'baileys',
       whatsapp_message_key: KEY,
+    });
+  });
+
+  it('never decrypts a retained Meta token for a Baileys account', async () => {
+    h.decryptThrows = true;
+    h.config = {
+      provider: 'baileys',
+      phone_number_id: null,
+      access_token: 'retained-meta-token',
+    };
+
+    const creds = await loadAccountMetaCredentials(
+      {
+        from: () => {
+          const b: Record<string, unknown> = {};
+          b.select = () => b;
+          b.eq = () => b;
+          b.single = async () => ({ data: h.config, error: null });
+          return b;
+        },
+      } as never,
+      'acct-1',
+    );
+    expect(creds).toEqual({
+      provider: 'baileys',
+      phoneNumberId: '',
+      accessToken: '',
     });
   });
 

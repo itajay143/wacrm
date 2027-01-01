@@ -73,7 +73,7 @@ export function PipelineAnalytics({ stages, deals }: PipelineAnalyticsProps) {
     const now = new Date();
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
     const thisMonth = (d: Deal) => {
-      const ts = d.updated_at ?? d.created_at;
+      const ts = d.closed_at ?? d.updated_at ?? d.created_at;
       return ts ? new Date(ts) >= monthStart : false;
     };
     const wonThisMonth = deals.filter(

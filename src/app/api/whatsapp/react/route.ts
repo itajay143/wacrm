@@ -19,6 +19,33 @@ import {
 
 const t = getT('Api');
 
+const EMOJI_SIGNAL = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Emoji_Presentation}/u;
+
+/**
+ * True for a single emoji grapheme (including ZWJ sequences, skin-tone
+ * modifiers and flags). Empty string is handled separately as removal.
+ */
+export function isValidReactionEmoji(value: string): boolean {
+  if (value === '') return true;
+  if (!value || /\s/.test(value)) return false;
+  if (!EMOJI_SIGNAL.test(value)) return false;
+  const Segmenter = (
+    Intl as unknown as {
+      Segmenter?: new (
+        locale?: string,
+        options?: { granularity: 'grapheme' },
+      ) => { segment: (input: string) => Iterable<{ segment: string }> };
+    }
+  ).Segmenter;
+  if (Segmenter) {
+    const parts = [
+      ...new Segmenter(undefined, { granularity: 'grapheme' }).segment(value),
+    ];
+    return parts.length === 1;
+  }
+  return [...value].length <= 8;
+}
+
 /**
  * POST /api/whatsapp/react
  *
@@ -50,6 +77,13 @@ export async function POST(request: Request) {
     if (!message_id || typeof emoji !== 'string') {
       return NextResponse.json(
         { error: t('react.idEmojiRequired') },
+        { status: 400 },
+      );
+    }
+
+    if (!isValidReactionEmoji(emoji)) {
+      return NextResponse.json(
+        { error: t('react.invalidEmoji') },
         { status: 400 },
       );
     }

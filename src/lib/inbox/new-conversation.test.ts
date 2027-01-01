@@ -51,14 +51,14 @@ describe("searchNewConversationContacts", () => {
     expect(calls.some((c) => c.method === "or")).toBe(false);
   });
 
-  it("filters server-side by name and phone when searching", async () => {
+  it("filters server-side by name, phone and WhatsApp identity when searching", async () => {
     const { db, calls } = fakeDb({ data: [], error: null });
 
     await searchNewConversationContacts(db, "acct-1", "555");
 
     expect(calls).toContainEqual({
       method: "or",
-      args: ["name.ilike.*555*,phone.ilike.*555*"],
+      args: ["name.ilike.*555*,phone.ilike.*555*,wa_jid.ilike.*555*,wa_lid.ilike.*555*,wa_username.ilike.*555*,wa_user_id.ilike.*555*"],
     });
   });
 

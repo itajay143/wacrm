@@ -31,6 +31,7 @@ import { extractTemplateVariables } from './template-validators';
 import type { SendTimeParams } from './template-send-builder';
 import { getT } from '@/lib/i18n/translate';
 import { INTERACTIVE_LIMITS } from './interactive-limits';
+import type { InteractiveMessagePayload } from './interactive';
 
 const t = getT('Validation.templates');
 
@@ -334,4 +335,41 @@ export function renderTemplate(input: RenderTemplateInput): RenderedTemplate {
  */
 export function renderedTemplateContentText(rendered: RenderedTemplate): string {
   return rendered.body.trim() ? rendered.body : rendered.text;
+}
+
+/**
+ * Interactive payload for a rendered template that carries QUICK_REPLY
+ * buttons. Persisted on the outbound `messages` row so a customer's
+ * quoted numeric reply ("2") can be mapped back to the button id
+ * (`quick_reply_N`) by the inbound pipeline — the same lookup already
+ * used for native interactive sends. Returns null when the template has
+ * no quick replies.
+ */
+export function renderedTemplateInteractivePayload(
+  rendered: RenderedTemplate,
+): InteractiveMessagePayload | null {
+  if (rendered.quickReplies.length === 0) return null;
+  const body = rendered.body.trim() || rendered.text.trim();
+  if (!body) return null;
+  return {
+    kind: 'buttons',
+    body,
+    ...(rendered.header?.type === 'text' ? { header: rendered.header.text } : {}),
+    ...(rendered.footer ? { footer: rendered.footer } : {}),
+    buttons: rendered.quickReplies.map((b) => ({ id: b.id, title: b.title })),
+  };
+}
+
+/**
+ * Best-effort variant for post-send persistence: renders the template
+ * with the same inputs the transport used and returns its interactive
+ * payload, or null when there are no quick replies / rendering throws
+ * (the message was already delivered — never fail persistence over it).
+ */
+export function templateInteractivePayloadForSend(input: RenderTemplateInput): InteractiveMessagePayload | null {
+  try {
+    return renderedTemplateInteractivePayload(renderTemplate(input));
+  } catch {
+    return null;
+  }
 }

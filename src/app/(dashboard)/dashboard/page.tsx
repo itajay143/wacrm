@@ -53,6 +53,7 @@ function DashboardPageInner() {
   const [failed, setFailed] = useState(false)
   const [activity, setActivity] = useState<ActivityItem[] | null>(null)
   const [activityLoading, setActivityLoading] = useState(true)
+  const [activityError, setActivityError] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const requestRef = useRef(0)
   const debounceRef = useRef<number | null>(null)
@@ -77,20 +78,34 @@ function DashboardPageInner() {
     refresh(range)
   }, [range, refresh])
 
-  useEffect(() => {
+  const refreshActivity = useCallback(() => {
     loadActivity(createClient(), 50)
-      .then(setActivity)
-      .catch((err) => console.error('[dashboard] activity failed:', err))
+      .then((items) => {
+        setActivity(items)
+        setActivityError(false)
+      })
+      .catch((err) => {
+        console.error('[dashboard] activity failed:', err)
+        setActivityError(true)
+        setActivity((prev) => prev ?? [])
+      })
       .finally(() => setActivityLoading(false))
   }, [])
 
   useEffect(() => {
+    refreshActivity()
+  }, [refreshActivity])
+
+  useEffect(() => {
     const tick = window.setInterval(() => {
       setNow(Date.now())
-      if (document.visibilityState === 'visible') refresh(range)
+      if (document.visibilityState === 'visible') {
+        refresh(range)
+        refreshActivity()
+      }
     }, POLL_MS)
     return () => window.clearInterval(tick)
-  }, [range, refresh])
+  }, [range, refresh, refreshActivity])
 
   useEffect(
     () => () => {
@@ -101,8 +116,11 @@ function DashboardPageInner() {
 
   const scheduleRefresh = useCallback(() => {
     if (debounceRef.current) window.clearTimeout(debounceRef.current)
-    debounceRef.current = window.setTimeout(() => refresh(range), REALTIME_DEBOUNCE_MS)
-  }, [range, refresh])
+    debounceRef.current = window.setTimeout(() => {
+      refresh(range)
+      refreshActivity()
+    }, REALTIME_DEBOUNCE_MS)
+  }, [range, refresh, refreshActivity])
 
   useRealtime({
     channelName: 'dashboard-overview',
@@ -171,7 +189,12 @@ function DashboardPageInner() {
             </div>
           </div>
 
-          <ActivityFeed items={activity} loading={activityLoading} />
+          <ActivityFeed
+            items={activity}
+            loading={activityLoading}
+            error={activityError}
+            onRetry={refreshActivity}
+          />
         </>
       )}
     </div>

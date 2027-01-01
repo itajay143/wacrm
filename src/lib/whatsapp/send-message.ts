@@ -52,6 +52,8 @@ import {
   templateContentText,
   templateHeaderMediaUrl,
 } from '@/lib/whatsapp/template-body';
+import { templateInteractivePayloadForSend } from '@/lib/whatsapp/template-render';
+import type { SendTimeParams } from '@/lib/whatsapp/template-send-builder';
 
 export const MEDIA_KINDS = ['image', 'video', 'document', 'audio'] as const;
 export const VALID_MESSAGE_TYPES = [
@@ -370,7 +372,8 @@ export async function sendMessageToConversation(
       db,
       accountId,
       templateName,
-      templateLanguage
+      templateLanguage,
+      transport.provider
     );
     if (resolved.malformed) {
       throw new SendMessageError(
@@ -542,6 +545,22 @@ export async function sendMessageToConversation(
           )
         : (contentText ?? null);
 
+  // WhatsApp Web renders template quick replies locally (native buttons
+  // or a numbered list). Persist the equivalent interactive payload so a
+  // customer's quoted numeric reply resolves back to the button id.
+  const persistedInteractivePayload =
+    messageType === 'interactive'
+      ? interactivePayload
+      : messageType === 'template' &&
+          transport.provider === 'baileys' &&
+          templateRow
+        ? templateInteractivePayloadForSend({
+            template: templateRow,
+            params: templateParams ?? [],
+            messageParams: templateMessageParams as SendTimeParams | undefined,
+          })
+        : null;
+
   const { data: messageRecord, error: msgError } = await db
     .from('messages')
     .insert({
@@ -555,8 +574,7 @@ export async function sendMessageToConversation(
           ? templateHeaderMediaUrl(templateRow, templateMessageParams)
           : mediaUrl || null,
       template_name: templateName || null,
-      interactive_payload:
-        messageType === 'interactive' ? interactivePayload : null,
+      interactive_payload: persistedInteractivePayload,
       message_id: waMessageId,
       status: 'sent',
       reply_to_message_id: replyToMessageId || null,

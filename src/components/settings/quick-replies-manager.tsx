@@ -47,15 +47,21 @@ export function QuickRepliesManager() {
   const t = useTranslations("Settings.quickReplies");
   const [items, setItems] = useState<QuickReply[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [draft, setDraft] = useState<DraftState | null>(null);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const res = await fetch("/api/quick-replies", { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
-      if (res.ok) setItems((data.quick_replies as QuickReply[]) ?? []);
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setItems((data.quick_replies as QuickReply[]) ?? []);
+    } catch (err) {
+      console.error("Failed to load quick replies:", err);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -115,12 +121,16 @@ export function QuickRepliesManager() {
   const remove = useCallback(
     async (id: string) => {
       if (!window.confirm(t("deleteConfirm"))) return;
-      const res = await fetch(`/api/quick-replies/${id}`, { method: "DELETE" });
-      if (!res.ok) {
+      try {
+        const res = await fetch(`/api/quick-replies/${id}`, { method: "DELETE" });
+        if (!res.ok) {
+          toast.error(t("deleteError"));
+          return;
+        }
+        await load();
+      } catch {
         toast.error(t("deleteError"));
-        return;
       }
-      await load();
     },
     [load, t],
   );
@@ -141,6 +151,13 @@ export function QuickRepliesManager() {
       {loading ? (
         <div className="flex justify-center py-10">
           <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+        </div>
+      ) : loadError ? (
+        <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border py-10 text-center">
+          <p className="text-sm text-muted-foreground">{t("loadError")}</p>
+          <Button variant="outline" size="sm" onClick={() => void load()}>
+            {t("retry")}
+          </Button>
         </div>
       ) : items.length === 0 ? (
         <p className="rounded-lg border border-dashed border-border py-10 text-center text-sm text-muted-foreground">

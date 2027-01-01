@@ -31,24 +31,28 @@ export function Step1ChooseTemplate({ selectedTemplate, onSelect, onNext, onBack
     async function fetchTemplates() {
       try {
         const supabase = createClient();
-        // Only APPROVED templates can be sent via Meta — anything else
-        // would 400 at broadcast time. Local (Baileys) templates are
-        // stored APPROVED, so the same filter includes them.
+        // Provider first: Baileys accounts send local templates
+        // (`source='local'`), Cloud API accounts send Meta-approved rows.
+        const view = await fetch('/api/whatsapp/provider', {
+          cache: 'no-store',
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .catch(() => null);
+        const local = view?.local_templates === true;
+        setLocalMode(local);
+
+        // Only APPROVED templates can be sent — anything else would 400
+        // at broadcast time. Local (Baileys) templates are stored
+        // APPROVED too, so the status filter is the same for both.
         const { data, error: fetchError } = await supabase
           .from('message_templates')
           .select('*')
           .eq('status', 'APPROVED')
+          .eq('source', local ? 'local' : 'meta')
           .order('created_at', { ascending: false });
 
         if (fetchError) throw fetchError;
         setTemplates(data ?? []);
-
-        fetch('/api/whatsapp/provider', { cache: 'no-store' })
-          .then((res) => (res.ok ? res.json() : null))
-          .then((view) => {
-            if (view?.local_templates === true) setLocalMode(true);
-          })
-          .catch(() => {});
       } catch (err) {
         setError(err instanceof Error ? err.message : t('chooseTemplate.errorLoad'));
       } finally {

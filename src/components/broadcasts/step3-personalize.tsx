@@ -18,6 +18,7 @@ import { extractTemplateVariables } from '@/lib/whatsapp/template-validators';
 import { CONTACT_VARIABLE_FIELDS, contactVariableValue } from '@/lib/broadcast-variables';
 import { isSendableMediaUrl } from '@/lib/storage/media-ref';
 import { contactDisplayName } from '@/lib/contacts/display';
+import { templateSendRequirements } from '@/lib/whatsapp/template-param-requirements';
 
 type VariableType = 'static' | 'field' | 'custom_field';
 
@@ -33,6 +34,12 @@ interface Step3Props {
   /** Media URL for an IMAGE/VIDEO/DOCUMENT header, when the template has one. */
   headerMediaUrl: string;
   onHeaderMediaUrlChange: (url: string) => void;
+  /** Value for a TEXT header variable ({{1}}), when the template has one. */
+  headerText: string;
+  onHeaderTextChange: (value: string) => void;
+  /** Per-button send-time values keyed by button index (URL suffix / COPY_CODE). */
+  buttonParams: Record<number, string>;
+  onButtonParamChange: (index: number, value: string) => void;
   onNext: () => void;
   onBack: () => void;
 }
@@ -62,6 +69,10 @@ export function Step3Personalize({
   onUpdate,
   headerMediaUrl,
   onHeaderMediaUrlChange,
+  headerText,
+  onHeaderTextChange,
+  buttonParams,
+  onButtonParamChange,
   onNext,
   onBack,
 }: Step3Props) {
@@ -141,6 +152,19 @@ export function Step3Personalize({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mediaHeaderType, template.header_media_url]);
+
+  // Text-header variable + URL/COPY_CODE button values the template
+  // requires at send time. Without these the send fails (Meta) or the
+  // local renderer throws / ships literal placeholders (Baileys).
+  const sendRequirements = useMemo(
+    () => templateSendRequirements(template),
+    [template],
+  );
+  const headerTextMissing =
+    sendRequirements.headerTextVariable !== null && !headerText.trim();
+  const missingButtonFields = sendRequirements.buttonParams.filter(
+    (field) => field.required && !(buttonParams[field.index] ?? '').trim(),
+  );
 
   const headerMediaError = useMemo<'missing' | 'invalid' | null>(() => {
     if (!mediaHeaderType) return null;
@@ -273,7 +297,85 @@ export function Step3Personalize({
         </div>
       )}
 
-      {placeholders.length === 0 && !mediaHeaderType ? (
+      {sendRequirements.headerTextVariable !== null && (
+        <div className="rounded-xl border border-border bg-card/50 p-4">
+          <p className="text-sm font-medium text-foreground">
+            {t('personalize.headerTextTitle')}
+          </p>
+          <label className="mt-3 mb-1.5 block text-xs font-medium text-muted-foreground">
+            {t('personalize.headerTextLabel', {
+              var: `{{${sendRequirements.headerTextVariable}}}`,
+            })}
+          </label>
+          <Input
+            value={headerText}
+            onChange={(e) => onHeaderTextChange(e.target.value)}
+            placeholder={t('personalize.headerTextPlaceholder')}
+            className="border-border bg-muted text-foreground placeholder:text-muted-foreground"
+          />
+          {headerTextMissing && (
+            <p className="mt-1.5 text-xs text-amber-300">
+              {t('personalize.headerTextRequired', {
+                var: `{{${sendRequirements.headerTextVariable}}}`,
+              })}
+            </p>
+          )}
+        </div>
+      )}
+
+      {sendRequirements.buttonParams.length > 0 && (
+        <div className="space-y-3 rounded-xl border border-border bg-card/50 p-4">
+          <div>
+            <p className="text-sm font-medium text-foreground">
+              {t('personalize.buttonParamsTitle')}
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {t('personalize.buttonParamsDesc')}
+            </p>
+          </div>
+          {sendRequirements.buttonParams.map((field) => {
+            const value = buttonParams[field.index] ?? '';
+            const missing =
+              field.required && !value.trim() && field.type === 'URL';
+            return (
+              <div key={`${field.type}-${field.index}`}>
+                <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                  {field.type === 'URL'
+                    ? t('personalize.urlButtonParamLabel', {
+                        label: field.label,
+                        var: `{{${field.variable ?? '1'}}}`,
+                      })
+                    : t('personalize.copyCodeParamLabel', {
+                        label: field.label,
+                      })}
+                </label>
+                <Input
+                  value={value}
+                  onChange={(e) =>
+                    onButtonParamChange(field.index, e.target.value)
+                  }
+                  placeholder={
+                    field.type === 'URL'
+                      ? t('personalize.urlButtonParamPlaceholder')
+                      : field.example ??
+                        t('personalize.copyCodeParamPlaceholder')
+                  }
+                  className="border-border bg-muted text-foreground placeholder:text-muted-foreground"
+                />
+                {missing && (
+                  <p className="mt-1.5 text-xs text-amber-300">
+                    {t('personalize.buttonParamRequired', {
+                      label: field.label,
+                    })}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {placeholders.length === 0 && !mediaHeaderType && sendRequirements.headerTextVariable === null && sendRequirements.buttonParams.length === 0 ? (
         <div className="rounded-xl border border-border bg-card/50 p-6 text-center">
           <p className="text-sm text-muted-foreground">
             {t('personalize.noPreview')}
@@ -429,7 +531,12 @@ export function Step3Personalize({
         </Button>
         <Button
           onClick={onNext}
-          disabled={unmappedKeys.length > 0 || headerMediaError !== null}
+          disabled={
+            unmappedKeys.length > 0 ||
+            headerMediaError !== null ||
+            headerTextMissing ||
+            missingButtonFields.length > 0
+          }
           className="bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
         >
           {t('next')}

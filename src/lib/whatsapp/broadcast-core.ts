@@ -34,6 +34,7 @@ import {
   enqueueBroadcastRecipients,
   type EnqueueResult,
 } from '@/lib/whatsapp/broadcast-queue';
+import { finalizeBroadcastStatus } from '@/lib/whatsapp/broadcast-status';
 import type { MessageTemplate } from '@/types';
 import { findOrCreateContact } from '@/lib/api/v1/contacts';
 
@@ -138,8 +139,14 @@ export async function createBroadcast(
       400
     );
   }
-  const accessToken = config.access_token ? decrypt(config.access_token) : '';
   const provider = normalizeProvider(config.provider);
+  // Provider switching keeps the Meta token for rollback. Only Cloud API
+  // sends need it — a Baileys account must keep sending even when the
+  // keyring that encrypted the retained token is unavailable.
+  const accessToken =
+    provider === 'cloud_api' && config.access_token
+      ? decrypt(config.access_token)
+      : '';
 
   // Template row (once) for header/button components; guard a
   // malformed local row rather than N identical opaque failures.
@@ -147,7 +154,8 @@ export async function createBroadcast(
     db,
     accountId,
     templateName,
-    params.templateLanguage
+    params.templateLanguage,
+    provider
   );
   if (resolvedTemplate.malformed) {
     throw new BroadcastError(
@@ -327,7 +335,16 @@ export async function deliverBroadcast(
   plan: BroadcastPlan
 ): Promise<void> {
   if (plan.provider === 'baileys') {
-    await enqueueBroadcastPlan(db, plan);
+    const result = await enqueueBroadcastPlan(db, plan);
+    // Nothing queued and nothing already in flight — settle now so the
+    // campaign does not sit in `sending` waiting for a worker row that
+    // will never exist.
+    if (
+      result.enqueued + result.requeued === 0 &&
+      result.skipped === 0
+    ) {
+      await finalizeBroadcastStatus(db, plan.broadcastId);
+    }
     return;
   }
 
@@ -389,47 +406,4 @@ export async function deliverBroadcast(
   await finalizeBroadcastStatus(db, plan.broadcastId);
 }
 
-/**
- * Flip a broadcast out of `sending` once no recipient is left pending.
- *
- * Derived from the recipient rows rather than from a counter local to
- * one delivery pass: a resume (issue #472) delivers only the leftovers,
- * so "nothing sent *this* pass" must not mark a campaign failed when
- * 800 of its 1 000 recipients went out earlier. `failed` means every
- * single recipient failed; anything else that reached Meta is `sent`,
- * with the per-recipient failures visible in `failed_count`.
- *
- * Per-status counts stay trigger-owned (migrations 003/005) — only the
- * terminal `status` is written here.
- */
-export async function finalizeBroadcastStatus(
-  db: SupabaseClient,
-  broadcastId: string
-): Promise<void> {
-  const countWhere = async (status: string): Promise<number> => {
-    const { count } = await db
-      .from('broadcast_recipients')
-      .select('id', { count: 'exact', head: true })
-      .eq('broadcast_id', broadcastId)
-      .eq('status', status);
-    return count ?? 0;
-  };
-
-  // Still work outstanding (a capped resume pass) — leave it 'sending'
-  // so the UI keeps offering Resume.
-  if ((await countWhere('pending')) > 0) return;
-
-  const failed = await countWhere('failed');
-  const { count: total } = await db
-    .from('broadcast_recipients')
-    .select('id', { count: 'exact', head: true })
-    .eq('broadcast_id', broadcastId);
-
-  await db
-    .from('broadcasts')
-    .update({
-      status: failed > 0 && failed === (total ?? 0) ? 'failed' : 'sent',
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', broadcastId);
-}
+export { finalizeBroadcastStatus };

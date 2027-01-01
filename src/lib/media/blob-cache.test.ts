@@ -8,6 +8,7 @@ import {
 } from "./blob-cache";
 
 const PROXY = "/api/whatsapp/media/";
+const MIRRORED = "/api/media/chat-media/account-a/inbound/1-image.jpg";
 const BUCKET = "https://x.supabase.co/storage/v1/object/public/chat-media/a/1-p.png";
 
 function okResponse(body: string): Response {
@@ -30,8 +31,9 @@ beforeEach(() => {
 });
 
 describe("isProxiedMediaUrl", () => {
-  it("recognises inbound media, not bucket URLs", () => {
+  it("recognises inbound and mirrored media, not bucket URLs", () => {
     expect(isProxiedMediaUrl(`${PROXY}123`)).toBe(true);
+    expect(isProxiedMediaUrl(MIRRORED)).toBe(true);
     expect(isProxiedMediaUrl(BUCKET)).toBe(false);
   });
 });
@@ -45,6 +47,14 @@ describe("loadMediaBlob", () => {
     expect(fetchImpl.calls).toEqual([`${PROXY}1`]);
     // Same Blob instance — the thumbnail, the viewer and a download all end
     // up holding the bytes that were fetched once.
+    expect(second).toBe(first);
+  });
+
+  it("caches mirrored /api/media URLs like Cloud API proxy URLs", async () => {
+    const fetchImpl = trackingFetch();
+    const first = await loadMediaBlob(MIRRORED, fetchImpl);
+    const second = await loadMediaBlob(MIRRORED, fetchImpl);
+    expect(fetchImpl.calls).toEqual([MIRRORED]);
     expect(second).toBe(first);
   });
 

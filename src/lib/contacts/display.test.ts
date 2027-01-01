@@ -3,6 +3,7 @@ import {
   cleanContactName,
   contactDisplayHandle,
   contactDisplayName,
+  hasWhatsAppIdentity,
   isRawWhatsAppAddress,
 } from './display';
 
@@ -85,5 +86,20 @@ describe('contactDisplayName', () => {
     expect(
       contactDisplayName({ name: '', phone: '', wa_username: 'ada' }, 'Unknown'),
     ).toBe('@ada');
+  });
+});
+
+describe('hasWhatsAppIdentity', () => {
+  it('recognises every WhatsApp identity column', () => {
+    expect(hasWhatsAppIdentity({ wa_user_id: 'US.1' })).toBe(true);
+    expect(hasWhatsAppIdentity({ wa_username: 'ada' })).toBe(true);
+    expect(hasWhatsAppIdentity({ wa_jid: PN_JID })).toBe(true);
+    expect(hasWhatsAppIdentity({ wa_lid: LID })).toBe(true);
+  });
+
+  it('is false for a plain phone-only or empty contact', () => {
+    expect(hasWhatsAppIdentity({ phone: '+15551230000' })).toBe(false);
+    expect(hasWhatsAppIdentity({ phone: '', wa_username: '   ' })).toBe(false);
+    expect(hasWhatsAppIdentity(null)).toBe(false);
   });
 });

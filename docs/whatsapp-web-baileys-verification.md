@@ -160,7 +160,7 @@ What was exercised locally:
 
 - **Dockerfile + Compose (static + step-simulated).** All stages
   (`deps`, `builder`, `runner`, `worker-deps`, `worker-builder`,
-  `worker`) and Compose services were checked statically (45
+  `worker`) and Compose services were checked statically (46
   assertions: build context/args, env files, healthchecks, internal-only
   worker port, no volumes, `depends_on: service_healthy`, startup
   commands — also guarded in CI by `scripts/deploy-config.test.ts`). The worker recipe was executed step by step in a temp
@@ -305,7 +305,7 @@ instance and was not executed).
 
 | Blocker                                | Why it blocks                                                                                                                                                               | What was verified instead                                                                                                                      |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| No Docker daemon                       | No `docker`/`podman`/`buildah` binary, no `/var/run/docker.sock`, `sudo` requires a password — cannot run `docker build` or `docker compose up`                             | Static Dockerfile/Compose checks (45), step-simulated worker and app image recipes, exact healthcheck commands against the simulated processes |
+| No Docker daemon                       | No `docker`/`podman`/`buildah` binary, no `/var/run/docker.sock`, `sudo` requires a password — cannot run `docker build` or `docker compose up`                             | Static Dockerfile/Compose checks (46), step-simulated worker and app image recipes, exact healthcheck commands against the simulated processes |
 | No real WhatsApp test number / QR scan | Pairing, inbound/outbound delivery, receipts, reactions, media, interactive, templates, broadcast pacing and 401/403/440/515 handling need a phone that can link the device | Worker bundle + auth store + lease RPCs + app↔worker protocol + harness smoke logic exercised locally without opening any WhatsApp socket      |
 | No deployed instance / credentials     | App, worker, hosted Supabase, API key and test phone are not provisioned for this project on this VPS                                                                       | Standalone app + worker + local PostgreSQL 16 + simulated Supabase REST/API v1                                                                 |
 | No authorized deployment environment   | Live soak S1–S34 and the 30–60 day stability window require an operator-owned staging/production deployment                                                                 | Everything executable locally is documented above; live items stay **blocked-live**                                                            |

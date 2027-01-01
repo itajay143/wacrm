@@ -273,14 +273,6 @@ describe('AutomationBuilder', () => {
     expect(mocks.push).toHaveBeenCalledWith('/automations')
   })
 
-  it('loads Meta templates for Cloud API accounts', async () => {
-    const { supabase } = setup({ localTemplates: false })
-    await renderBuilder()
-
-    const templateQuery = supabase.calls.find((call) => call.table === 'message_templates')
-    expect(hasOp(templateQuery!, 'eq', 'source', 'meta')).toBe(true)
-  })
-
   it('adds a step, edits it, toggles active and POSTs a new automation', async () => {
     const { state } = setup()
     await renderBuilder()

@@ -337,7 +337,7 @@ describe('MessageThread identity display', () => {
 })
 
 describe('MessageThread session guardrail', () => {
-  it('marks the Cloud API window expired after 24 hours', async () => {
+  it('marks the window expired after 24 hours', async () => {
     const lastInboundAt = new Date(Date.now() - 25 * 3600 * 1000).toISOString()
     renderThread({
       conversation: makeConversation({ last_inbound_at: lastInboundAt }),
@@ -348,7 +348,6 @@ describe('MessageThread session guardrail', () => {
     await waitFor(() =>
       expect(screen.getByTestId('composer').getAttribute('data-expired')).toBe('true'),
     )
-    expect(screen.getByTestId('composer').getAttribute('data-provider')).toBe('cloud_api')
   })
 
   it('shows the remaining hours for a recent customer message', async () => {
@@ -383,7 +382,7 @@ describe('MessageThread session guardrail', () => {
     await waitFor(() => expect(screen.getByText('Expired')).toBeTruthy())
   })
 
-  it('disables the guardrail for Baileys accounts with the switch off', async () => {
+  it('disables the guardrail when the switch is off', async () => {
     const lastInboundAt = new Date(Date.now() - 30 * 3600 * 1000).toISOString()
     renderThread({
       conversation: makeConversation({ last_inbound_at: lastInboundAt }),
@@ -394,9 +393,6 @@ describe('MessageThread session guardrail', () => {
       expect(screen.getByText('Window guardrail off')).toBeTruthy(),
     )
     expect(screen.getByTestId('composer').getAttribute('data-expired')).toBe('false')
-    await waitFor(() =>
-      expect(screen.getByTestId('composer').getAttribute('data-provider')).toBe('baileys'),
-    )
   })
 
   it('keeps the remaining time visible when the guardrail is off but the window is still open', async () => {
@@ -410,7 +406,7 @@ describe('MessageThread session guardrail', () => {
     expect(screen.getByTestId('composer').getAttribute('data-expired')).toBe('false')
   })
 
-  it('fails safe to the enforced Cloud API guardrail when the provider lookup fails', async () => {
+  it('fails safe to the enforced guardrail when the provider lookup fails', async () => {
     const lastInboundAt = new Date(Date.now() - 30 * 3600 * 1000).toISOString()
     renderThread({
       conversation: makeConversation({ last_inbound_at: lastInboundAt }),
@@ -418,7 +414,6 @@ describe('MessageThread session guardrail', () => {
     })
 
     await waitFor(() => expect(screen.getByText('Expired')).toBeTruthy())
-    expect(screen.getByTestId('composer').getAttribute('data-provider')).toBe('cloud_api')
   })
 })
 

@@ -82,51 +82,6 @@ describe('WhatsAppHealthChip', () => {
     }
   })
 
-  it('keeps the Cloud API quality and limit label for Meta accounts', async () => {
-    stubHealth({
-      state: 'connected',
-      displayPhoneNumber: '+15550001111',
-      quality: 'YELLOW',
-      limit: { kind: 'perDay', perDay: 1000 },
-    })
-    const { container } = renderWithIntl(<WhatsAppHealthChip />)
-
-    await waitFor(() => expect(screen.getByRole('link')).toBeTruthy())
-    const text = container.textContent ?? ''
-    expect(text).toContain('+15550001111')
-    expect(text).toContain('Quality: medium')
-    expect(text).toContain('/day')
-    expect(container.querySelector('.bg-status-warning')).toBeTruthy()
-  })
-
-  it('shows unlimited Cloud API messaging limit', async () => {
-    stubHealth({
-      state: 'connected',
-      displayPhoneNumber: '+15550002222',
-      quality: 'GREEN',
-      limit: { kind: 'unlimited' },
-    })
-    renderWithIntl(<WhatsAppHealthChip />)
-
-    await waitFor(() =>
-      expect(screen.getByText('+15550002222 · Quality: high · No daily limit')).toBeTruthy(),
-    )
-  })
-
-  it('renders disconnected and unavailable Cloud API states', async () => {
-    stubHealth({ state: 'disconnected', displayPhoneNumber: null, quality: 'UNKNOWN', limit: null })
-    const first = renderWithIntl(<WhatsAppHealthChip />)
-    await waitFor(() => expect(screen.getByText('WhatsApp not connected')).toBeTruthy())
-    expect(first.container.querySelector('.bg-status-critical')).toBeTruthy()
-    first.unmount()
-
-    stubHealth({ state: 'unavailable', displayPhoneNumber: null, quality: 'UNKNOWN', limit: null })
-    const second = renderWithIntl(<WhatsAppHealthChip />)
-    await waitFor(() => expect(screen.getByText("Couldn't check your number")).toBeTruthy())
-    expect(second.container.querySelector('.bg-status-critical')).toBeNull()
-    expect(second.container.querySelector('.bg-muted-foreground\\/60')).toBeTruthy()
-  })
-
   it('renders nothing when the health endpoint fails', async () => {
     stubHealth({ error: 'boom' }, 500)
     const { container } = renderWithIntl(<WhatsAppHealthChip />)

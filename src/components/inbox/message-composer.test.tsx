@@ -84,7 +84,6 @@ vi.mock('./quick-reply-picker', () => ({
 
 interface RenderOptions {
   sessionExpired?: boolean
-  provider?: 'cloud_api' | 'baileys'
   replyTo?: { id: string; authorLabel: string; preview: string } | null
 }
 
@@ -111,7 +110,6 @@ function renderComposer(options: RenderOptions = {}) {
     <MessageComposer
       conversationId="conv-1"
       sessionExpired={options.sessionExpired ?? false}
-      provider={options.provider}
       onSend={onSend}
       onSendMedia={onSendMedia}
       onSendInteractive={onSendInteractive}
@@ -182,23 +180,18 @@ describe('MessageComposer', () => {
     expect(onClearReply).toHaveBeenCalled()
   })
 
-  it('shows the Cloud API session-expired hint and blocks free-form sends', () => {
+  it('shows the session-expired guardrail hint and blocks free-form sends', () => {
     const { onSend, onOpenTemplates } = renderComposer({ sessionExpired: true })
-    expect(screen.getByText('24-hour session expired. Use a template to re-engage.')).toBeTruthy()
-    const textarea = screen.getByPlaceholderText('Session expired - use a template')
-    expect((textarea as HTMLTextAreaElement).disabled).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: /Templates/ }))
-    expect(onOpenTemplates).toHaveBeenCalled()
-    expect(onSend).not.toHaveBeenCalled()
-  })
-
-  it('shows the provider-aware Baileys guardrail copy when expired', () => {
-    renderComposer({ sessionExpired: true, provider: 'baileys' })
     expect(
       screen.getByText(
         '24-hour window ended. Send a template to reopen the chat (business guardrail).',
       ),
     ).toBeTruthy()
+    const textarea = screen.getByPlaceholderText('Session expired - use a template')
+    expect((textarea as HTMLTextAreaElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: /Templates/ }))
+    expect(onOpenTemplates).toHaveBeenCalled()
+    expect(onSend).not.toHaveBeenCalled()
   })
 
   it('opens the template picker from the template button', () => {

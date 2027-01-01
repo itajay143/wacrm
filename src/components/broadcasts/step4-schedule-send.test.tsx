@@ -119,17 +119,15 @@ describe('Step4ScheduleSend', () => {
     expect(screen.getByDisplayValue('Summer blast')).toBeTruthy()
   })
 
-  it('hides the pacing note for Cloud API accounts', async () => {
-    setup({ provider: 'cloud_api' })
+  it('always shows the pacing note and does not fetch the provider', async () => {
+    setup()
     renderStep()
 
     await screen.findByText('summer_promo')
-    await waitFor(() =>
-      expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/whatsapp/provider', {
-        cache: 'no-store',
-      }),
-    )
-    expect(screen.queryByText('Messages are queued and sent in the background')).toBeNull()
+    expect(screen.getByText('Messages are queued and sent in the background')).toBeTruthy()
+    expect(
+      vi.mocked(fetch).mock.calls.some(([url]) => String(url) === '/api/whatsapp/provider'),
+    ).toBe(false)
   })
 
   it('wires the name input, back, save draft and send confirmation dialog', async () => {

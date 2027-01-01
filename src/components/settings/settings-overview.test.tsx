@@ -107,7 +107,7 @@ describe('SettingsOverview', () => {
     expect(onSelect).toHaveBeenCalledWith('whatsapp')
   })
 
-  it('shows Not paired yet for an unpaired Baileys config row', async () => {
+  it('shows Not paired for an unpaired Baileys config row', async () => {
     setup({
       whatsappRow: { provider: 'baileys', phone_number_id: null },
       configResponse: {
@@ -118,7 +118,7 @@ describe('SettingsOverview', () => {
     })
     renderWithIntl(<SettingsOverview onSelect={vi.fn()} />)
 
-    await waitFor(() => expect(screen.getByText('Not paired yet')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Not paired')).toBeTruthy())
     expect(screen.queryByText('Not set up yet')).toBeNull()
   })
 
@@ -143,27 +143,6 @@ describe('SettingsOverview', () => {
     })
     renderWithIntl(<SettingsOverview onSelect={vi.fn()} />)
 
-    await waitFor(() => expect(screen.getByText('Not set up yet')).toBeTruthy())
-  })
-
-  it('keeps Cloud API configured/connected detection based on phone_number_id', async () => {
-    const first = setup({
-      whatsappRow: { provider: 'cloud_api', phone_number_id: '1234567890' },
-      configResponse: { connected: true, provider: 'cloud_api' },
-    })
-    const view = renderWithIntl(<SettingsOverview onSelect={vi.fn()} />)
-    await waitFor(() => expect(screen.getByText('Connected')).toBeTruthy())
-    const configCall = first.supabase.calls.find((c) => c.table === 'whatsapp_config')
-    expect(configCall).toBeTruthy()
-    const selectOp = findOp(configCall!, 'select')
-    expect(selectOp?.args[0]).toBe('provider, phone_number_id')
-    view.unmount()
-
-    setup({
-      whatsappRow: { provider: 'cloud_api', phone_number_id: null },
-      configResponse: { connected: false, provider: 'cloud_api' },
-    })
-    renderWithIntl(<SettingsOverview onSelect={vi.fn()} />)
     await waitFor(() => expect(screen.getByText('Not set up yet')).toBeTruthy())
   })
 

@@ -13,7 +13,7 @@ import type { MessageTemplate } from '@/types'
 import type { ProviderMessageKey } from './events'
 import type { InteractiveMessagePayload } from './interactive'
 import type { ProviderSendPartResult } from './send-result'
-import type { SendTimeParams } from './template-send-builder'
+import type { SendTimeParams } from './send-time-params'
 
 export const SESSION_STATUSES = [
   'disconnected',

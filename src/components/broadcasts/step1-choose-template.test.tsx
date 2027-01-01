@@ -123,21 +123,6 @@ describe('Step1ChooseTemplate', () => {
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'tpl-1' }))
   })
 
-  it('loads Meta templates for Cloud API accounts and shows Meta copy', async () => {
-    const supabase = setup({
-      templates: [template({ source: 'meta' })],
-      localTemplates: false,
-    })
-    renderStep()
-
-    await waitFor(() => expect(screen.getByText('summer_promo')).toBeTruthy())
-    expect(
-      screen.getByText('Select an approved message template for your broadcast.'),
-    ).toBeTruthy()
-    const query = supabase.calls.find((call) => call.table === 'message_templates')
-    expect(hasOp(query!, 'eq', 'source', 'meta')).toBe(true)
-  })
-
   it('shows the local empty state when there are no active templates', async () => {
     setup({ templates: [], localTemplates: true })
     renderStep()
@@ -148,23 +133,6 @@ describe('Step1ChooseTemplate', () => {
         'Create a template in Settings → Templates — local templates are ready to send right away.',
       ),
     ).toBeTruthy()
-  })
-
-  it('shows the Meta empty state when there are no approved templates', async () => {
-    setup({ templates: [], localTemplates: false })
-    renderStep()
-
-    await waitFor(() => expect(screen.getByText('No templates available.')).toBeTruthy())
-    expect(screen.getByText('Create a template in Settings first.')).toBeTruthy()
-  })
-
-  it('falls back to Meta mode when the provider lookup fails', async () => {
-    const supabase = setup({ templates: [], providerFails: true })
-    renderStep()
-
-    await waitFor(() => expect(screen.getByText('No templates available.')).toBeTruthy())
-    const query = supabase.calls.find((call) => call.table === 'message_templates')
-    expect(hasOp(query!, 'eq', 'source', 'meta')).toBe(true)
   })
 
   it('surfaces template load errors', async () => {

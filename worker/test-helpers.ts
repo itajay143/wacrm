@@ -103,6 +103,27 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
         })
         return b
       },
+      lte: (col: string, val: unknown) => {
+        filters.push((r) => {
+          const value = r[col]
+          return value !== null && value !== undefined && String(value) <= String(val)
+        })
+        return b
+      },
+      lt: (col: string, val: unknown) => {
+        filters.push((r) => {
+          const value = r[col]
+          return value !== null && value !== undefined && String(value) < String(val)
+        })
+        return b
+      },
+      gt: (col: string, val: unknown) => {
+        filters.push((r) => {
+          const value = r[col]
+          return value !== null && value !== undefined && String(value) > String(val)
+        })
+        return b
+      },
       maybeSingle: async () => {
         const found = runSelect()
         return { data: found[0] ?? null, error: null }
@@ -116,15 +137,21 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
         mode = 'delete'
         return b
       },
-      upsert: async (payload: Row | Row[], opts?: { onConflict?: string }) => {
+      upsert: async (
+        payload: Row | Row[],
+        opts?: { onConflict?: string; ignoreDuplicates?: boolean }
+      ) => {
         const list = Array.isArray(payload) ? payload : [payload]
         const onConflict = opts?.onConflict ?? 'id'
         const keys = onConflict.split(',').map((k) => k.trim())
         for (const item of list) {
           upserts.push({ table, payload: { ...item }, onConflict })
           const idx = rows.findIndex((r) => keys.every((k) => r[k] === item[k]))
-          if (idx >= 0) rows[idx] = { ...rows[idx], ...item }
-          else rows.push({ ...item })
+          if (idx >= 0) {
+            if (!opts?.ignoreDuplicates) rows[idx] = { ...rows[idx], ...item }
+          } else {
+            rows.push({ ...item })
+          }
         }
         return { error: null }
       },
@@ -204,6 +231,12 @@ export function makeTestConfig(overrides: Partial<WorkerConfig> = {}): WorkerCon
     commandPollIntervalMs: 2000,
     queuePollIntervalMs: 1000,
     eventMaxAttempts: 3,
+    messageCacheTtlMs: 7 * 24 * 60 * 60 * 1000,
+    messageCacheMaxRows: 2000,
+    messageCacheMaxBytes: 25 * 1024 * 1024,
+    messageCacheCleanupIntervalMs: 300_000,
+    mediaConcurrency: 3,
+    pendingReactionSweepIntervalMs: 60_000,
     logLevel: 'debug',
     ...overrides,
   }

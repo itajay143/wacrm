@@ -2,6 +2,11 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
 
 import { supabaseAdmin } from '@/lib/flows/admin-client'
+import { inboundEventDedupeKey } from '@/lib/whatsapp/inbound-event-keys'
+import {
+  lookupInboundEventStatus,
+  recordInboundEventProcessed,
+} from '@/lib/whatsapp/inbound-event-store'
 import { processInboundEvent } from '@/lib/whatsapp/inbound-pipeline'
 import type { NormalizedInboundEvent } from '@/lib/whatsapp/events'
 
@@ -278,9 +283,22 @@ export async function POST(request: Request) {
   const failed: Array<{ index: number; error: string }> = []
   for (let i = 0; i < events.length; i++) {
     const event = events[i]
+    const dedupeKey = inboundEventDedupeKey(event)
     try {
+      // Persistent per-event idempotency: a retried delivery whose row is
+      // already processed (or dead-lettered as poison) is acknowledged
+      // without re-running messages/side effects.
+      const existing = await lookupInboundEventStatus(db, dedupeKey)
+      if (
+        existing &&
+        (existing.status === 'processed' || existing.status === 'dead_letter')
+      ) {
+        processed += 1
+        continue
+      }
       await processInboundEvent(db, event)
       processed += 1
+      await recordInboundEventProcessed(db, event, dedupeKey)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       console.error('[internal/whatsapp/events] processing failed:', {

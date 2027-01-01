@@ -727,3 +727,112 @@ describe('loadOutboundMedia', () => {
     })
   })
 })
+
+describe('persistBaileysInboundMedia — download retries and timeouts', () => {
+  it('retries a transient download failure and succeeds', async () => {
+    downloadMediaMessage
+      .mockRejectedValueOnce(new Error('connection reset'))
+      .mockResolvedValueOnce(Buffer.from('recovered-bytes'))
+    const { storage, uploads } = fakeStorage()
+    const logger = { warn: vi.fn() }
+    const sleep = vi.fn(async () => {})
+    const result = await persistBaileysInboundMedia({
+      message: message(IMAGE),
+      accountId: ACCOUNT,
+      storage,
+      logger,
+      downloadAttempts: 3,
+      downloadRetryDelayMs: 25,
+      sleep,
+    })
+    expect(downloadMediaMessage).toHaveBeenCalledTimes(2)
+    expect(sleep).toHaveBeenCalledWith(25)
+    expect(uploads).toHaveLength(1)
+    expect(Buffer.from(uploads[0].body).toString()).toBe('recovered-bytes')
+    expect(result?.placeholder).toBeNull()
+    expect(result?.mediaUrl).toContain('3EB0MEDIA1-image-1700000000.jpg')
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('download attempt 1/3 failed'),
+      'connection reset'
+    )
+  })
+
+  it('keeps placeholder semantics after exhausting all attempts', async () => {
+    downloadMediaMessage.mockRejectedValue(new Error('still offline'))
+    const { storage, uploads } = fakeStorage()
+    const logger = { warn: vi.fn() }
+    const sleep = vi.fn(async () => {})
+    const result = await persistBaileysInboundMedia({
+      message: message(IMAGE),
+      accountId: ACCOUNT,
+      storage,
+      logger,
+      downloadAttempts: 3,
+      downloadRetryDelayMs: 10,
+      sleep,
+    })
+    expect(downloadMediaMessage).toHaveBeenCalledTimes(3)
+    expect(sleep).toHaveBeenCalledTimes(2)
+    expect(uploads).toHaveLength(0)
+    expect(result?.placeholder).toMatchObject({
+      errorCode: 502,
+      errorTitle: 'Media download failed',
+    })
+    expect(result?.placeholder?.contentText).toContain('still offline')
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('[worker/media] download failed'),
+      'still offline'
+    )
+  })
+
+  it('does not retry an oversized stream', async () => {
+    const destroy = vi.fn()
+    const stream = {
+      destroy,
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.alloc(16 * 1024 * 1024 + 1)
+      },
+    }
+    downloadMediaMessage.mockResolvedValue(stream)
+    const { storage } = fakeStorage()
+    const sleep = vi.fn(async () => {})
+    const result = await persistBaileysInboundMedia({
+      message: message(IMAGE),
+      accountId: ACCOUNT,
+      storage,
+      downloadAttempts: 3,
+      downloadRetryDelayMs: 10,
+      sleep,
+    })
+    expect(downloadMediaMessage).toHaveBeenCalledTimes(1)
+    expect(sleep).not.toHaveBeenCalled()
+    expect(result?.placeholder).toMatchObject({
+      errorCode: 413,
+      errorTitle: 'Media too large',
+    })
+  })
+
+  it('turns a hung download into a download_failed placeholder after the timeout', async () => {
+    downloadMediaMessage.mockImplementation(() => new Promise(() => {}))
+    const { storage, uploads } = fakeStorage()
+    const logger = { warn: vi.fn() }
+    const result = await persistBaileysInboundMedia({
+      message: message(IMAGE),
+      accountId: ACCOUNT,
+      storage,
+      logger,
+      downloadAttempts: 1,
+      downloadTimeoutMs: 10,
+    })
+    expect(uploads).toHaveLength(0)
+    expect(result?.placeholder).toMatchObject({
+      errorCode: 502,
+      errorTitle: 'Media download failed',
+    })
+    expect(result?.placeholder?.contentText).toContain('timed out')
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('download timed out'),
+      expect.stringContaining('timed out after 10ms')
+    )
+  })
+})

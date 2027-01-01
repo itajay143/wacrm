@@ -877,6 +877,140 @@ BEGIN
     RAISE EXCEPTION 'record_contact_lid_mapping definer/grant settings are wrong — migration 086';
   END IF;
 
+  -- 088: durable inbound events, persisted message cache, pending reactions.
+  IF to_regclass('public.whatsapp_inbound_events') IS NULL
+     OR to_regclass('public.whatsapp_message_cache') IS NULL
+     OR to_regclass('public.whatsapp_pending_reactions') IS NULL THEN
+    RAISE EXCEPTION
+      'whatsapp_inbound_events/message_cache/pending_reactions are missing — migration 088 did not apply';
+  END IF;
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.whatsapp_inbound_events'::regclass)
+     OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.whatsapp_message_cache'::regclass)
+     OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.whatsapp_pending_reactions'::regclass) THEN
+    RAISE EXCEPTION
+      'whatsapp inbound reliability tables have RLS disabled — migration 088 did not apply';
+  END IF;
+  IF EXISTS (
+    SELECT 1
+    FROM unnest(ARRAY[
+      'public.whatsapp_inbound_events',
+      'public.whatsapp_message_cache',
+      'public.whatsapp_pending_reactions'
+    ]::regclass[]) AS t(tbl)
+    WHERE has_table_privilege('anon', t.tbl, 'SELECT')
+       OR has_table_privilege('authenticated', t.tbl, 'SELECT')
+       OR has_table_privilege('authenticated', t.tbl, 'INSERT')
+       OR has_table_privilege('authenticated', t.tbl, 'UPDATE')
+       OR has_table_privilege('authenticated', t.tbl, 'DELETE')
+       OR NOT has_table_privilege('service_role', t.tbl, 'SELECT')
+       OR NOT has_table_privilege('service_role', t.tbl, 'INSERT')
+       OR NOT has_table_privilege('service_role', t.tbl, 'UPDATE')
+       OR NOT has_table_privilege('service_role', t.tbl, 'DELETE')
+  ) THEN
+    RAISE EXCEPTION
+      'whatsapp inbound reliability table grants are wrong — migration 088 did not apply';
+  END IF;
+  IF (
+    SELECT COUNT(*) FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'whatsapp_inbound_events'
+      AND column_name IN (
+        'id', 'seq', 'account_id', 'event_type', 'dedupe_key', 'chat_key',
+        'payload', 'status', 'attempts', 'max_attempts', 'available_at',
+        'lease_owner', 'lease_until', 'last_error', 'created_at',
+        'processed_at', 'updated_at'
+      )
+  ) <> 17 THEN
+    RAISE EXCEPTION
+      'whatsapp_inbound_events is missing columns — migration 088 did not apply';
+  END IF;
+  IF coalesce(pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'whatsapp_inbound_events_status_check'
+          AND conrelid = 'public.whatsapp_inbound_events'::regclass)
+     ), '') NOT LIKE '%dead_letter%' THEN
+    RAISE EXCEPTION
+      'whatsapp_inbound_events_status_check is missing dead_letter — migration 088 did not apply';
+  END IF;
+  IF to_regclass('public.whatsapp_inbound_events_dedupe_key_key') IS NULL
+     OR to_regclass('public.idx_whatsapp_inbound_events_seq') IS NULL THEN
+    RAISE EXCEPTION
+      'whatsapp_inbound_events dedupe/seq indexes are missing — migration 088 did not apply';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_class WHERE oid = 'public.whatsapp_inbound_events_seq'::regclass
+  ) OR NOT has_sequence_privilege(
+    'service_role', 'public.whatsapp_inbound_events_seq', 'USAGE'
+  ) OR has_sequence_privilege(
+    'anon', 'public.whatsapp_inbound_events_seq', 'USAGE'
+  ) OR has_sequence_privilege(
+    'authenticated', 'public.whatsapp_inbound_events_seq', 'USAGE'
+  ) THEN
+    RAISE EXCEPTION
+      'whatsapp_inbound_events_seq is missing or its grants are wrong — migration 088 did not apply';
+  END IF;
+  IF (
+    SELECT COUNT(*) FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'whatsapp_message_cache'
+      AND column_name IN (
+        'id', 'account_id', 'message_id', 'remote_jid', 'payload',
+        'payload_bytes', 'created_at', 'expires_at'
+      )
+  ) <> 8 THEN
+    RAISE EXCEPTION
+      'whatsapp_message_cache is missing columns — migration 088 did not apply';
+  END IF;
+  IF to_regclass('public.whatsapp_message_cache_account_id_message_id_key') IS NULL
+     OR to_regclass('public.idx_whatsapp_message_cache_expires') IS NULL THEN
+    RAISE EXCEPTION
+      'whatsapp_message_cache unique/expiry indexes are missing — migration 088 did not apply';
+  END IF;
+  IF (
+    SELECT COUNT(*) FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'whatsapp_pending_reactions'
+      AND column_name IN (
+        'id', 'account_id', 'conversation_id', 'contact_id', 'chat_jid',
+        'sender_jid', 'target_message_id', 'provider_message_id', 'emoji',
+        'payload', 'created_at', 'expires_at'
+      )
+  ) <> 12 THEN
+    RAISE EXCEPTION
+      'whatsapp_pending_reactions is missing columns — migration 088 did not apply';
+  END IF;
+  IF to_regclass('public.idx_whatsapp_pending_reactions_target') IS NULL
+     OR to_regclass('public.idx_whatsapp_pending_reactions_expires') IS NULL THEN
+    RAISE EXCEPTION
+      'whatsapp_pending_reactions indexes are missing — migration 088 did not apply';
+  END IF;
+  IF to_regprocedure('public.claim_whatsapp_inbound_events(text,integer,integer)') IS NULL
+     OR to_regprocedure('public.complete_whatsapp_inbound_event(uuid,text,text,text,integer)') IS NULL
+     OR to_regprocedure('public.release_whatsapp_inbound_event(uuid,text,text)') IS NULL
+     OR to_regprocedure('public.cleanup_whatsapp_inbound_events(integer,integer,integer)') IS NULL
+     OR to_regprocedure('public.cleanup_whatsapp_message_cache(integer,bigint)') IS NULL THEN
+    RAISE EXCEPTION
+      'whatsapp inbound reliability RPCs are missing — migration 088 did not apply';
+  END IF;
+  IF EXISTS (
+    SELECT 1
+    FROM unnest(ARRAY[
+      'public.claim_whatsapp_inbound_events(text,integer,integer)',
+      'public.complete_whatsapp_inbound_event(uuid,text,text,text,integer)',
+      'public.release_whatsapp_inbound_event(uuid,text,text)',
+      'public.cleanup_whatsapp_inbound_events(integer,integer,integer)',
+      'public.cleanup_whatsapp_message_cache(integer,bigint)'
+    ]::regprocedure[]) AS f(fn)
+    WHERE has_function_privilege('anon', f.fn, 'EXECUTE')
+       OR has_function_privilege('authenticated', f.fn, 'EXECUTE')
+       OR NOT has_function_privilege('service_role', f.fn, 'EXECUTE')
+       OR NOT (SELECT prosecdef FROM pg_proc WHERE oid = f.fn)
+       OR NOT EXISTS (
+         SELECT 1 FROM pg_proc WHERE oid = f.fn
+           AND 'search_path=public' = ANY(proconfig)
+       )
+  ) THEN
+    RAISE EXCEPTION
+      'whatsapp inbound reliability RPC grants/definer settings are wrong — migration 088';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

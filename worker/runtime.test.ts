@@ -112,6 +112,40 @@ describe('createWorkerRuntime', () => {
     ).rejects.toThrow()
   })
 
+  it('builds a durable HTTP event sink, message cache and periodic sweeps by default', async () => {
+    const rpcCalls: string[] = []
+    const db = createFakeSupabase({
+      rpc: (name) => {
+        rpcCalls.push(name)
+        if (name === 'claim_whatsapp_inbound_events') return { data: [] }
+        return { data: null }
+      },
+    })
+    const { logger } = testLogger('runtime-test')
+    const runtime = createWorkerRuntime({
+      config: makeTestConfig({
+        port: 0,
+        embedded: false,
+        appUrl: 'http://app.test',
+      }),
+      logger,
+      supabase: db.client,
+      authStore: fakeAuthStore(),
+    })
+    runtimes.push(runtime)
+    vi.spyOn(runtime.manager, 'resumeAll').mockResolvedValue(0)
+    const address = await runtime.start()
+    expect(address.port).toBeGreaterThan(0)
+    expect(runtime.events).toBeDefined()
+    expect(runtime.messageCache).toBeDefined()
+    for (let i = 0; i < 20 && !rpcCalls.includes('cleanup_whatsapp_message_cache'); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 2))
+    }
+    expect(rpcCalls).toContain('claim_whatsapp_inbound_events')
+    expect(rpcCalls).toContain('cleanup_whatsapp_message_cache')
+    await runtime.stop()
+  })
+
   it('publishes inbound events through the configured sink', async () => {
     const db = createFakeSupabase()
     const sink = fakeSink()

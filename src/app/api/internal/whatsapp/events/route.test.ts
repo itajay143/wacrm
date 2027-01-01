@@ -5,7 +5,77 @@ const SECRET = 'worker-secret-0123456789abcdef'
 const pipeline = vi.hoisted(() => ({
   processInboundEvent: vi.fn(async () => {}),
 }))
-const fakeDb = vi.hoisted(() => ({ marker: 'admin-db' }))
+const fakeDb = vi.hoisted(() => {
+  type Row = Record<string, unknown>
+  const tables: Record<string, Row[]> = {}
+  let idSeq = 0
+  const failDedupe = { value: false }
+  const from = (table: string) => {
+    const rows = (tables[table] ??= [])
+    return {
+      select: () => {
+        const filters: Array<(row: Row) => boolean> = []
+        const builder = {
+          eq: (col: string, val: unknown) => {
+            filters.push((row) => row[col] === val)
+            return builder
+          },
+          maybeSingle: async () => {
+            if (failDedupe.value) {
+              return { data: null, error: { message: 'dedupe read failed' } }
+            }
+            return {
+              data: rows.find((row) => filters.every((f) => f(row))) ?? null,
+              error: null,
+            }
+          },
+        }
+        return builder
+      },
+      update: (patch: Row) => {
+        const filters: Array<(row: Row) => boolean> = []
+        const builder = {
+          eq: (col: string, val: unknown) => {
+            filters.push((row) => row[col] === val)
+            return builder
+          },
+          in: (col: string, vals: unknown[]) => {
+            filters.push((row) => vals.includes(row[col]))
+            return builder
+          },
+          select: async () => {
+            if (failDedupe.value) {
+              return { data: null, error: { message: 'dedupe write failed' } }
+            }
+            const matched = rows.filter((row) => filters.every((f) => f(row)))
+            for (const row of matched) Object.assign(row, patch)
+            return { data: matched.map((row) => ({ id: row.id })), error: null }
+          },
+        }
+        return builder
+      },
+      upsert: async (
+        payload: Row | Row[],
+        opts?: { onConflict?: string; ignoreDuplicates?: boolean }
+      ) => {
+        if (failDedupe.value) {
+          return { error: { message: 'dedupe upsert failed' } }
+        }
+        const list = Array.isArray(payload) ? payload : [payload]
+        for (const item of list) {
+          const existing = rows.find((row) => row.dedupe_key === item.dedupe_key)
+          if (existing) {
+            if (!opts?.ignoreDuplicates) Object.assign(existing, item)
+          } else {
+            rows.push({ id: `evt-${++idSeq}`, ...item })
+          }
+        }
+        return { error: null }
+      },
+    }
+  }
+  return { marker: 'admin-db', tables, from, failDedupe }
+})
 
 vi.mock('@/lib/flows/admin-client', () => ({
   supabaseAdmin: () => fakeDb,
@@ -13,6 +83,7 @@ vi.mock('@/lib/flows/admin-client', () => ({
 
 vi.mock('@/lib/whatsapp/inbound-pipeline', () => pipeline)
 
+import { inboundEventDedupeKey } from '@/lib/whatsapp/inbound-event-keys'
 import { POST } from './route'
 
 function messageEvent(overrides: Record<string, unknown> = {}) {
@@ -84,6 +155,8 @@ beforeEach(() => {
   process.env.WHATSAPP_WORKER_SECRET = SECRET
   pipeline.processInboundEvent.mockReset()
   pipeline.processInboundEvent.mockResolvedValue(undefined)
+  fakeDb.tables.whatsapp_inbound_events = []
+  fakeDb.failDedupe.value = false
 })
 
 afterEach(() => {
@@ -364,5 +437,139 @@ describe('POST /api/internal/whatsapp/events Phase 3/4 fields', () => {
     expect(res.status).toBe(400)
     expect(await res.json()).toEqual({ error: `events[0]: ${message}` })
     expect(pipeline.processInboundEvent).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /api/internal/whatsapp/events idempotency receipts', () => {
+  function outboxRows() {
+    return fakeDb.tables.whatsapp_inbound_events ?? []
+  }
+
+  it('skips an event whose outbox row is already processed and counts it as processed', async () => {
+    const event = messageEvent()
+    fakeDb.tables.whatsapp_inbound_events = [
+      {
+        id: 'evt-1',
+        dedupe_key: inboundEventDedupeKey(event as never),
+        status: 'processed',
+        processed_at: '2027-01-01T00:00:00.000Z',
+      },
+    ]
+    const res = await POST(request({ events: [event] }))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true, processed: 1 })
+    expect(pipeline.processInboundEvent).not.toHaveBeenCalled()
+  })
+
+  it('skips dead-lettered poison events on redelivery', async () => {
+    const event = messageEvent()
+    fakeDb.tables.whatsapp_inbound_events = [
+      {
+        id: 'evt-1',
+        dedupe_key: inboundEventDedupeKey(event as never),
+        status: 'dead_letter',
+      },
+    ]
+    const res = await POST(request({ events: [event] }))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true, processed: 1 })
+    expect(pipeline.processInboundEvent).not.toHaveBeenCalled()
+  })
+
+  it('marks an existing pending outbox row processed after the pipeline succeeds', async () => {
+    const event = messageEvent()
+    fakeDb.tables.whatsapp_inbound_events = [
+      {
+        id: 'evt-1',
+        dedupe_key: inboundEventDedupeKey(event as never),
+        status: 'processing',
+        lease_owner: 'worker-1',
+        lease_until: '2099-01-01T00:00:00.000Z',
+      },
+    ]
+    const res = await POST(request({ events: [event] }))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true, processed: 1 })
+    expect(pipeline.processInboundEvent).toHaveBeenCalledWith(fakeDb, event)
+    expect(outboxRows()).toHaveLength(1)
+    expect(outboxRows()[0]).toMatchObject({
+      status: 'processed',
+      last_error: null,
+      lease_owner: null,
+      lease_until: null,
+    })
+    expect(typeof outboxRows()[0].processed_at).toBe('string')
+  })
+
+  it('inserts a processed receipt when the event did not come through the outbox', async () => {
+    const event = messageEvent()
+    const res = await POST(request({ events: [event] }))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true, processed: 1 })
+    expect(outboxRows()).toHaveLength(1)
+    expect(outboxRows()[0]).toMatchObject({
+      dedupe_key: inboundEventDedupeKey(event as never),
+      event_type: 'message',
+      account_id: 'acc-1',
+      status: 'processed',
+      payload: event,
+    })
+    expect(typeof outboxRows()[0].processed_at).toBe('string')
+
+    // A second delivery of the same event is skipped.
+    pipeline.processInboundEvent.mockClear()
+    const replay = await POST(request({ events: [event] }))
+    expect(replay.status).toBe(200)
+    expect(await replay.json()).toEqual({ ok: true, processed: 1 })
+    expect(pipeline.processInboundEvent).not.toHaveBeenCalled()
+  })
+
+  it('does not mark a failed event as processed so it can be retried', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const event = messageEvent()
+      fakeDb.tables.whatsapp_inbound_events = [
+        {
+          id: 'evt-1',
+          dedupe_key: inboundEventDedupeKey(event as never),
+          status: 'processing',
+          lease_owner: 'worker-1',
+        },
+      ]
+      pipeline.processInboundEvent.mockRejectedValueOnce(new Error('db timeout'))
+      const res = await POST(request({ events: [event] }))
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({
+        ok: true,
+        processed: 0,
+        failed: [{ index: 0, error: 'Event processing failed' }],
+      })
+      expect(outboxRows()).toHaveLength(1)
+      expect(outboxRows()[0]).toMatchObject({
+        status: 'processing',
+        lease_owner: 'worker-1',
+      })
+
+      // Retry succeeds and marks the row processed.
+      const retry = await POST(request({ events: [event] }))
+      expect(await retry.json()).toEqual({ ok: true, processed: 1 })
+      expect(outboxRows()[0].status).toBe('processed')
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('fails open when the dedupe table cannot be read or written', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      fakeDb.failDedupe.value = true
+      const event = messageEvent()
+      const res = await POST(request({ events: [event] }))
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ ok: true, processed: 1 })
+      expect(pipeline.processInboundEvent).toHaveBeenCalledWith(fakeDb, event)
+    } finally {
+      warnSpy.mockRestore()
+    }
   })
 })

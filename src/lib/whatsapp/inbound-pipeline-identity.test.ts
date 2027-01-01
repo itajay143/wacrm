@@ -199,6 +199,26 @@ function makeDb(): SupabaseClient {
               return { error: null }
             },
           }
+        case 'whatsapp_pending_reactions':
+          return {
+            select: () => {
+              const chain = {
+                eq: () => chain,
+                then: (resolve: (r: { data: unknown[]; error: null }) => unknown) =>
+                  resolve({ data: [], error: null }),
+              }
+              return chain
+            },
+            upsert: async () => ({ error: null }),
+            delete: () => {
+              const chain = {
+                eq: () => chain,
+                then: (resolve: (r: { error: null }) => unknown) =>
+                  resolve({ error: null }),
+              }
+              return chain
+            },
+          }
         default:
           throw new Error(`unexpected table: ${table}`)
       }

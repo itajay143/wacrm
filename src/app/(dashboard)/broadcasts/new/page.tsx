@@ -61,6 +61,7 @@ export default function NewBroadcastPage() {
       });
       if (interruption === 'lease_lost') toast.warning(t('toastSendTakenOver'));
       if (interruption === 'lease_error') toast.error(t('toastSendInterrupted'));
+      if (interruption === 'cancelled') toast.info(t('toastSendCancelled'));
       router.push(`/broadcasts/${broadcastId}`);
     } catch (err) {
       // Previously swallowed with console.error — the wizard would

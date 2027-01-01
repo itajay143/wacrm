@@ -95,7 +95,8 @@
           "scheduled": "programada",
           "sending": "enviándose",
           "sent": "enviada",
-          "failed": "fallida"
+          "failed": "fallida",
+          "cancelled": "cancelada"
         },
         "automationFailed": "Automatización \"{name}\" falló para {who}",
         "automationTriggered": "Automatización \"{name}\" activada para {who}",
@@ -973,7 +974,8 @@
       "delivered": "Entregado",
       "read": "Leído",
       "replied": "Respondido",
-      "unknown": "Desconocido"
+      "unknown": "Desconocido",
+      "cancelled": "Cancelada"
     },
     "detail": {
       "backToBroadcasts": "Volver a difusiones",
@@ -1029,7 +1031,17 @@
       "queueStalledTitle": "El envío en segundo plano parece estar inactivo",
       "queueStalledHint": "{count} mensajes siguen en cola pero nada avanza. Forzar reanudación los vuelve a encolar; un mensaje en curso podría entregarse dos veces.",
       "forceResume": "Forzar reanudación",
-      "toastForceResumeStarted": "Se volvieron a encolar {count} destinatarios."
+      "toastForceResumeStarted": "Se volvieron a encolar {count} destinatarios.",
+      "cancelBroadcast": "Cancelar difusión",
+      "cancelHover": "Detener esta difusión y cancelar los destinatarios pendientes",
+      "cancelPrompt": "{count, plural, =1 {1 destinatario pendiente no recibirá el mensaje.} other {# destinatarios pendientes no recibirán el mensaje.}} Esta acción no se puede deshacer.",
+      "cancelPromptNoPending": "Esta difusión se marcará como cancelada. Esta acción no se puede deshacer.",
+      "cancelConfirm": "Sí, cancelar",
+      "cancelling": "Cancelando…",
+      "toastCancelled": "Difusión cancelada. {count, plural, =1 {1 destinatario pendiente no fue enviado.} other {# destinatarios pendientes no fueron enviados.}}",
+      "toastAlreadyCancelled": "Esta difusión ya estaba cancelada.",
+      "toastCancelFailed": "No se pudo cancelar: {error}",
+      "cancelledNotice": "Esta difusión fue cancelada. {count, plural, =1 {1 destinatario no fue enviado.} other {# destinatarios no fueron enviados.}}"
     },
     "new": {
       "title": "Nueva difusión",
@@ -1047,7 +1059,8 @@
       "toastDraftSaved": "Borrador guardado",
       "broadcastFailed": "Falló la difusión",
       "toastSendTakenOver": "Otro envío tomó el control de esta difusión, así que esta pestaña dejó de enviar. Abre la difusión para seguir su progreso.",
-      "toastSendInterrupted": "El envío se detuvo porque se perdió la conexión con el servidor. Abre la difusión y usa Reanudar envío para enviar a los destinatarios restantes. El botón aparece en un máximo de 5 minutos."
+      "toastSendInterrupted": "El envío se detuvo porque se perdió la conexión con el servidor. Abre la difusión y usa Reanudar envío para enviar a los destinatarios restantes. El botón aparece en un máximo de 5 minutos.",
+      "toastSendCancelled": "Difusión cancelada: envío detenido."
     },
     "wizard": {
       "next": "Siguiente",
@@ -3128,7 +3141,8 @@
       "templateNotFoundLocal": "Plantilla no encontrada localmente: créala en Configuración → Plantillas antes de enviar la difusión.",
       "broadcastNotFound": "Difusión no encontrada para esta cuenta",
       "invalidRecipient": "Uno o más destinatarios no pertenecen a esta difusión",
-      "invalidScope": "scope debe ser pending, failed o all"
+      "invalidScope": "scope debe ser pending, failed o all",
+      "broadcastCancelled": "Esta difusión fue cancelada y no se puede poner en cola"
     },
     "whatsappConfig": {
       "fetchFailed": "Error al obtener la configuración",

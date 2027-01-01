@@ -54,8 +54,9 @@ export const RESUME_MAX_SCAN_PAGES = 25;
 
 /**
  * Normalize an untrusted `scope` input. Missing means 'pending'; any
- * other unknown value (including the never-implemented 'cancelled') is
- * rejected so a stale client cannot re-send pending recipients.
+ * other unknown value (including 'cancelled' — a broadcast status, not
+ * a resume scope) is rejected so a stale client cannot re-send pending
+ * recipients.
  */
 export function parseResumeScope(raw: unknown): ResumeScope | null {
   if (raw === undefined || raw === null) return 'pending';
@@ -191,13 +192,22 @@ export async function planBroadcastResume(
 ): Promise<ResumePlan> {
   const { data: broadcast, error: bcError } = await db
     .from('broadcasts')
-    .select('id, template_name, template_language')
+    .select('id, status, template_name, template_language')
     .eq('id', broadcastId)
     .eq('account_id', accountId)
     .maybeSingle();
 
   if (bcError || !broadcast) {
     throw new BroadcastError('not_found', 'Broadcast not found', 404);
+  }
+  // Cancelled is terminal: resuming (including force-resume) would
+  // message recipients the user explicitly cancelled.
+  if ((broadcast as { status?: string }).status === 'cancelled') {
+    throw new BroadcastError(
+      'broadcast_cancelled',
+      'This broadcast was cancelled and cannot be resumed',
+      409
+    );
   }
 
   const { data: config, error: configError } = await db
@@ -365,8 +375,10 @@ export async function markBroadcastSending(
   db: SupabaseClient,
   broadcastId: string
 ): Promise<void> {
+  // Never revive a cancelled broadcast (a cancel can race the resume).
   await db
     .from('broadcasts')
     .update({ status: 'sending', updated_at: new Date().toISOString() })
-    .eq('id', broadcastId);
+    .eq('id', broadcastId)
+    .in('status', ['draft', 'scheduled', 'sending', 'sent', 'failed']);
 }

@@ -63,7 +63,7 @@ interface BroadcastPayload {
   buttonParams?: Record<number, string>;
 }
 
-export type BroadcastSendInterruption = 'lease_lost' | 'lease_error';
+export type BroadcastSendInterruption = 'lease_lost' | 'lease_error' | 'cancelled';
 
 export interface BroadcastSendOutcome {
   broadcastId: string;
@@ -522,6 +522,7 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
         const totalRecipients = contacts.length;
         const deadline = Date.now() + QUEUE_POLL_TIMEOUT_MS;
         let consecutiveErrors = 0;
+        let cancelled = false;
 
         while (Date.now() < deadline) {
           await sleep(QUEUE_POLL_INTERVAL_MS);
@@ -533,6 +534,11 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const status = (await res.json()) as QueueStatusResponse;
             consecutiveErrors = 0;
+
+            if (status.broadcast.status === 'cancelled') {
+              cancelled = true;
+              break;
+            }
 
             const processed =
               status.broadcast.sent_count +
@@ -567,7 +573,10 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
         }
 
         setProgress(100);
-        return { broadcastId: broadcast.id, interruption: null };
+        return {
+          broadcastId: broadcast.id,
+          interruption: cancelled ? 'cancelled' : null,
+        };
       }
 
       // ── Step 4: Fetch recipients back (joined contact) ────────────
@@ -601,6 +610,21 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
       let interruption: BroadcastSendInterruption | null = null;
 
       for (let i = 0; i < recipients.length; i += SEND_BATCH_SIZE) {
+        // Cancellation is checked before every batch: once the broadcast
+        // is cancelled no further recipients are sent.
+        const { data: currentBroadcast } = await supabase
+          .from('broadcasts')
+          .select('status')
+          .eq('id', broadcast.id)
+          .maybeSingle();
+        if (
+          (currentBroadcast as { status?: string } | null)?.status ===
+          'cancelled'
+        ) {
+          interruption = 'cancelled';
+          break;
+        }
+
         const batch = recipients.slice(i, i + SEND_BATCH_SIZE);
 
         const apiRecipients = batch
@@ -670,7 +694,8 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
                   status: 'failed',
                   error_message: t('noPhoneOnContact'),
                 })
-                .eq('id', recipient.id);
+                .eq('id', recipient.id)
+                .neq('status', 'cancelled');
               continue;
             }
 
@@ -697,7 +722,8 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
                   status: 'failed',
                   error_message: result.error ?? t('unknownError'),
                 })
-                .eq('id', recipient.id);
+                .eq('id', recipient.id)
+                .neq('status', 'cancelled');
             }
           }
         } catch (err) {
@@ -713,7 +739,8 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
                 status: 'failed',
                 error_message: err instanceof Error ? err.message : t('unknownError'),
               })
-              .eq('id', recipient.id);
+              .eq('id', recipient.id)
+              .neq('status', 'cancelled');
           }
         }
 
@@ -735,7 +762,8 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
         const finalize = supabase
           .from('broadcasts')
           .update({ status: finalStatus, delivery_lease_until: null })
-          .eq('id', broadcast.id);
+          .eq('id', broadcast.id)
+          .neq('status', 'cancelled');
         await (heldLease === null
           ? finalize.is('delivery_lease_until', null)
           : finalize.eq('delivery_lease_until', heldLease));

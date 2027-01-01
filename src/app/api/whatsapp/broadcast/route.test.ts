@@ -148,6 +148,19 @@ beforeEach(() => {
 });
 
 describe('POST /api/whatsapp/broadcast — Baileys queue path', () => {
+  it('refuses to enqueue recipients for a cancelled broadcast', async () => {
+    ownedBroadcast = { id: 'bc-1', account_id: 'acct-1', status: 'cancelled' };
+    const res = await post({
+      broadcast_id: 'bc-1',
+      template_name: 'promo',
+      template_language: 'en_US',
+      recipients: [{ phone: '+14155550123', recipient_id: 'r-1', params: [] }],
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: 'broadcast_cancelled' });
+    expect(h.enqueueBroadcastRecipients).not.toHaveBeenCalled();
+  });
+
   it('enqueues valid recipients and reports invalid phones as failed', async () => {
     const res = await post({
       broadcast_id: 'bc-1',

@@ -22,6 +22,7 @@ function read(...parts: string[]): string {
 const writeTool = read(MCP, 'src', 'tools', 'write.ts');
 const broadcastTool = read(MCP, 'src', 'tools', 'broadcast.ts');
 const readTool = read(MCP, 'src', 'tools', 'read.ts');
+const mcpClient = read(MCP, 'src', 'client.ts');
 const mcpReadme = read(MCP, 'README.md');
 const mcpDocs = read(ROOT, 'docs', 'mcp.md');
 const publicApiDocs = read(ROOT, 'docs', 'public-api.md');
@@ -43,6 +44,7 @@ describe('MCP server tool contract', () => {
         'create_contact',
         'update_contact',
         'send_broadcast',
+        'cancel_broadcast',
       ].sort()
     );
   });
@@ -95,6 +97,20 @@ describe('MCP server tool contract', () => {
     expect(broadcastTool).toContain('confirm !== true');
     expect(broadcastTool).toContain('.max(1000)');
     expect(broadcastTool).toContain('destructiveHint: true');
+  });
+
+  it('exposes cancel_broadcast with an id schema and the broadcasts:send API call', () => {
+    const cancelTool = broadcastTool.slice(
+      broadcastTool.indexOf("registerTool(\n    'cancel_broadcast'")
+    );
+    expect(cancelTool).toContain("id: z.string()");
+    expect(cancelTool).toContain('broadcasts:send');
+    expect(cancelTool).toContain('not_cancellable');
+    expect(cancelTool).toContain('destructiveHint: true');
+    expect(mcpClient).toContain('cancelBroadcast(id: string)');
+    expect(mcpClient).toContain('/broadcasts/${encodeURIComponent(id)}/cancel');
+    expect(mcpDocs).toContain('cancel_broadcast');
+    expect(mcpReadme).toContain('cancel_broadcast');
   });
 });
 
@@ -204,14 +220,21 @@ describe('stale pre-wiring docs stay corrected', () => {
     expect(changelog).not.toMatch(/template dispatch completes with\s+the wiring pass/i);
   });
 
-  it('broadcast docs no longer claim a cancelled resume scope or cancel endpoint', () => {
+  it('broadcast docs describe cancellation accurately and keep resume scopes', () => {
     expect(baileysGuide).not.toMatch(/scope: 'failed' \| 'cancelled'/);
     expect(baileysGuide).not.toMatch(/`cancelled` re-queues/);
     expect(baileysGuide).not.toMatch(/failed or cancelled recipients/i);
+    expect(baileysGuide).not.toMatch(/There is no cancel endpoint/);
     expect(changelog).not.toMatch(/failed\/cancelled/);
     expect(rollout).not.toMatch(/cancel\/stop on disconnect/i);
     expect(rollout).not.toMatch(/Cancel a broadcast if needed/i);
+    expect(rollout).not.toMatch(/there is no cancel endpoint/i);
     expect(baileysGuide).toContain("scope: 'pending' | 'failed' | 'all'");
+    expect(baileysGuide).toContain('/cancel');
+    expect(baileysGuide).toContain('cancelled');
+    expect(publicApiDocs).toContain('POST /api/v1/broadcasts/{id}/cancel');
+    expect(publicApiDocs).toContain('not_cancellable');
+    expect(mcpDocs).toContain('cancel_broadcast');
   });
 
   it('rollout §10.2 uses real columns and lists Meta-only surfaces', () => {

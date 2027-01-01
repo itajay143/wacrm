@@ -181,6 +181,22 @@ describe('POST /api/whatsapp/broadcast/[id]/queue', () => {
       error: 'missing template',
     });
   });
+
+  it('rejects queueing a cancelled broadcast with 409', async () => {
+    h.enqueuePendingBroadcastRecipients.mockRejectedValue(
+      new BroadcastQueueError(
+        'broadcast_cancelled',
+        'This broadcast was cancelled and cannot be queued',
+        409,
+      ),
+    );
+    const res = await post();
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({
+      code: 'broadcast_cancelled',
+      error: 'This broadcast was cancelled and cannot be queued',
+    });
+  });
 });
 
 describe('GET /api/whatsapp/broadcast/[id]/queue', () => {

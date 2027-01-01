@@ -95,7 +95,8 @@
           "scheduled": "agendado",
           "sending": "em envio",
           "sent": "enviado",
-          "failed": "com falha"
+          "failed": "com falha",
+          "cancelled": "cancelada"
         },
         "automationFailed": "Automação \"{name}\" falhou para {who}",
         "automationTriggered": "Automação \"{name}\" acionada para {who}",
@@ -973,7 +974,8 @@
       "delivered": "Entregue",
       "read": "Lida",
       "replied": "Respondida",
-      "unknown": "Desconhecido"
+      "unknown": "Desconhecido",
+      "cancelled": "Cancelado"
     },
     "detail": {
       "backToBroadcasts": "Voltar aos disparos",
@@ -1029,7 +1031,17 @@
       "queueStalledTitle": "O envio em segundo plano parece estar inativo",
       "queueStalledHint": "{count} mensagens ainda estão na fila, mas nada está avançando. Forçar retomada as coloca na fila novamente — uma mensagem em andamento pode ser entregue duas vezes.",
       "forceResume": "Forçar retomada",
-      "toastForceResumeStarted": "{count} destinatários foram colocados na fila novamente."
+      "toastForceResumeStarted": "{count} destinatários foram colocados na fila novamente.",
+      "cancelBroadcast": "Cancelar transmissão",
+      "cancelHover": "Parar esta transmissão e cancelar os destinatários pendentes",
+      "cancelPrompt": "{count, plural, =1 {1 destinatário pendente não receberá a mensagem.} other {# destinatários pendentes não receberão a mensagem.}} Esta ação não pode ser desfeita.",
+      "cancelPromptNoPending": "Esta transmissão será marcada como cancelada. Esta ação não pode ser desfeita.",
+      "cancelConfirm": "Sim, cancelar",
+      "cancelling": "Cancelando…",
+      "toastCancelled": "Transmissão cancelada. {count, plural, =1 {1 destinatário pendente não foi enviado.} other {# destinatários pendentes não foram enviados.}}",
+      "toastAlreadyCancelled": "Esta transmissão já estava cancelada.",
+      "toastCancelFailed": "Não foi possível cancelar: {error}",
+      "cancelledNotice": "Esta transmissão foi cancelada. {count, plural, =1 {1 destinatário não foi enviado.} other {# destinatários não foram enviados.}}"
     },
     "new": {
       "title": "Novo disparo",
@@ -1047,7 +1059,8 @@
       "toastDraftSaved": "Rascunho salvo",
       "broadcastFailed": "Falha no disparo",
       "toastSendTakenOver": "Outro envio assumiu esta transmissão, então esta aba parou de enviar. Abra a transmissão para acompanhar o progresso.",
-      "toastSendInterrupted": "O envio parou porque a conexão com o servidor caiu. Abra a transmissão e use Retomar envio para enviar aos destinatários restantes. O botão aparece em até 5 minutos."
+      "toastSendInterrupted": "O envio parou porque a conexão com o servidor caiu. Abra a transmissão e use Retomar envio para enviar aos destinatários restantes. O botão aparece em até 5 minutos.",
+      "toastSendCancelled": "Transmissão cancelada — envio interrompido."
     },
     "wizard": {
       "next": "Avançar",
@@ -3128,7 +3141,8 @@
       "templateNotFoundLocal": "Modelo não encontrado localmente — crie-o em Configurações → Modelos antes de transmitir.",
       "broadcastNotFound": "Disparo não encontrado para esta conta",
       "invalidRecipient": "Um ou mais destinatários não pertencem a este disparo",
-      "invalidScope": "scope deve ser pending, failed ou all"
+      "invalidScope": "scope deve ser pending, failed ou all",
+      "broadcastCancelled": "Esta transmissão foi cancelada e não pode ser enfileirada"
     },
     "whatsappConfig": {
       "fetchFailed": "Falha ao buscar a configuração",

@@ -198,7 +198,12 @@ replica only** (with a startup warning and a DB lease).
   the broadcast's pending recipients (idempotent, capped per call) and
   `GET` reports queue depth and recipient counts; the wizard hook and
   broadcast detail page poll the queue instead of driving browser
-  batches. Cloud API accounts keep the existing browser/Meta path.
+  batches. `POST /api/whatsapp/broadcast/{id}/cancel` cancels an active
+  or queued broadcast atomically (pending recipients and active queue
+  rows become `cancelled`; idempotent; finished broadcasts return 409
+  `not_cancellable`; cancelled broadcasts cannot be resumed or
+  force-resumed). Cloud API accounts keep the existing browser/Meta
+  path (which also stops before the next recipient once cancelled).
   `src/app/api/whatsapp/provider` exposes `{provider, local_templates,
   enforce_24h_window}` (member read; admin PATCH).
 - **Worker service** (`worker/`):
@@ -474,22 +479,36 @@ For `baileys` accounts the browser no longer drives batches:
   un-sendable phones are stamped failed); `GET` returns queue depth and
   recipient counts. Re-queuing failed recipients goes through `/resume`
   with `scope: 'failed'` (`pending` and `all` are also accepted; unknown
-  scopes return 400 `invalid_scope`). There is no cancel endpoint or
-  `cancelled` recipient status: to clear a stuck in-flight pass, resume
-  with `force: true`, which cancels the broadcast's active queue rows and
-  re-queues the selected recipients.
-- The worker's outbound queue claims rows with a lease, paces per
-  account (`WHATSAPP_SEND_RATE_PER_SEC` / `WHATSAPP_SEND_BURST`),
-  retries retryable failures with exponential backoff and fails
-  terminal errors. It executes text, reaction and template rows
-  (template rows render via `template-render.ts`, update
-  `broadcast_recipients` and finalize the broadcast status);
+  scopes return 400 `invalid_scope`). To clear a stuck in-flight pass
+  without cancelling, resume with `force: true`, which cancels the
+  broadcast's active queue rows and re-queues the selected recipients.
+- Cancellation goes through `POST /api/whatsapp/broadcast/{id}/cancel`
+  (also the detail page's Cancel broadcast control, the public API
+  `POST /api/v1/broadcasts/{id}/cancel` with `broadcasts:send`, and MCP
+  `cancel_broadcast`). One atomic database call (migration 085) locks
+  the account-scoped broadcast, marks pending recipients `cancelled`,
+  cancels queued/in-flight queue rows and flips the broadcast to the
+  terminal `cancelled` status. It is idempotent (`already_cancelled`),
+  refuses finished broadcasts with 409 `not_cancellable`, and a
+  cancelled broadcast cannot be resumed or force-resumed (409
+  `broadcast_cancelled`). Sent/delivered/read/replied/failed recipients
+  are untouched; an in-flight row may still complete as `sent` if the
+  message actually left the device, otherwise it stays cancelled — it is
+  never double-sent.
+- The worker's outbound queue claims rows with a lease (skipping rows
+  whose broadcast is `cancelled`), paces per account
+  (`WHATSAPP_SEND_RATE_PER_SEC` / `WHATSAPP_SEND_BURST`), retries
+  retryable failures with exponential backoff and fails terminal
+  errors. It executes text, reaction and template rows (template rows
+  render via `template-render.ts`, update `broadcast_recipients` and
+  finalize the broadcast status — never overwriting `cancelled`);
   `media`/`interactive` queue rows remain terminal `unsupported` because
   the app does not enqueue them today.
-- The wizard hook and broadcast detail page poll queue progress; the
-  broadcast tables, wizard, statuses, resume endpoint and public
-  API/MCP contracts stay unchanged. Cloud API accounts keep the
-  existing browser-batch / `after()` fan-out.
+- The wizard hook and broadcast detail page poll queue progress and stop
+  on cancellation; the broadcast tables, wizard, statuses, resume and
+  cancel endpoints, and public API/MCP contracts support `cancelled`.
+  Cloud API accounts keep the existing browser-batch / `after()`
+  fan-out, which checks for cancellation before each recipient/batch.
 
 ## Wiring status (Phases 1–6 complete)
 

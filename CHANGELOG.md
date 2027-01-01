@@ -108,6 +108,16 @@ behave exactly as before.
   `force: true` cancels active queue rows before re-queuing); the wizard hook and detail
   page poll queue status. Cloud API accounts keep the existing
   browser/Meta path.
+- **Broadcast cancellation** (GAP-19, migration 085): `POST
+  /api/whatsapp/broadcast/{id}/cancel` (dashboard, agent+), `POST
+  /api/v1/broadcasts/{id}/cancel` (`broadcasts:send`) and MCP
+  `cancel_broadcast` atomically mark the broadcast and pending
+  recipients `cancelled` and cancel queued/in-flight queue rows; the
+  detail page has a confirmed Cancel broadcast control; `cancelled` is
+  terminal (no resume/force-resume; finished campaigns return 409
+  `not_cancellable`); the worker claim skips cancelled broadcasts and
+  in-flight sends complete accurately without double-sending. Apply
+  `supabase/migrations/085_broadcast_cancellation.sql`.
 - **Provider-aware 24-hour guardrail** (Phase 4): `session-window.ts`,
   per-account `whatsapp_config.enforce_24h_window` (default enforced)
   and global `WHATSAPP_ENFORCE_24H_WINDOW=false|0|off`; inbox timer/

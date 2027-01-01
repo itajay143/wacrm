@@ -195,7 +195,7 @@ export async function POST(request: Request) {
       if (typeof broadcast_id === 'string' && broadcast_id) {
         const { data: ownedBroadcast, error: bcErr } = await admin
           .from('broadcasts')
-          .select('id')
+          .select('id, status')
           .eq('id', broadcast_id)
           .eq('account_id', accountId)
           .maybeSingle()
@@ -210,6 +210,15 @@ export async function POST(request: Request) {
           return NextResponse.json(
             { error: t('broadcast.broadcastNotFound') },
             { status: 404 },
+          )
+        }
+        if ((ownedBroadcast as { status?: string }).status === 'cancelled') {
+          return NextResponse.json(
+            {
+              error: t('broadcast.broadcastCancelled'),
+              code: 'broadcast_cancelled',
+            },
+            { status: 409 },
           )
         }
         ownedBroadcastId = broadcast_id

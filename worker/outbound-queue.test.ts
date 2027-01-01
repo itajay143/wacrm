@@ -694,4 +694,103 @@ describe('OutboundQueueConsumer template rows (broadcast queue)', () => {
     // One sent, one failed → broadcast is `sent`, not `failed`.
     expect(ctx.db.tables.broadcasts[0].status).toBe('sent')
   })
+
+  it('does not send a claimed row when the broadcast was cancelled before dispatch', async () => {
+    const tables = broadcastTables()
+    tables.broadcasts = [{ id: 'bc-1', account_id: 'acc-1', status: 'cancelled' }]
+    tables.broadcast_recipients = [
+      { ...tables.broadcast_recipients[0], status: 'cancelled' },
+    ]
+    const ctx = setup({ rows: [templateQueueRow()], tables })
+    const processed = await ctx.consumer.pollOnce()
+    expect(processed).toBe(0)
+    expect(ctx.manager.send).not.toHaveBeenCalled()
+    expect(completionCalls(ctx.db)).toEqual([
+      expect.objectContaining({
+        p_id: 'row-tpl-1',
+        p_account_id: 'acc-1',
+        p_broadcast_id: 'bc-1',
+        p_recipient_id: 'rec-1',
+        p_status: 'cancelled',
+        p_error: 'Broadcast cancelled',
+        p_recipient_status: null,
+      }),
+    ])
+    expect(ctx.db.tables.broadcast_recipients[0].status).toBe('cancelled')
+    expect(ctx.db.tables.broadcasts[0].status).toBe('cancelled')
+    expect(ctx.lines.join('\n')).toContain('cancelled with its broadcast')
+  })
+
+  it('completes an in-flight send as sent when cancellation lands mid-send, keeping the broadcast cancelled', async () => {
+    const tables = broadcastTables()
+    const ctx = setup({ rows: [templateQueueRow()], tables })
+    ctx.manager.send.mockImplementationOnce(async () => {
+      // Cancel lands while the send is in flight.
+      ctx.db.tables.broadcasts[0].status = 'cancelled'
+      ctx.db.tables.broadcast_recipients[0].status = 'cancelled'
+      return {
+        providerMessageId: 'OUT-1',
+        key: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-1', fromMe: true },
+        timestamp: 1_700_000_200,
+      }
+    })
+    const processed = await ctx.consumer.pollOnce()
+    expect(processed).toBe(1)
+    expect(ctx.manager.send).toHaveBeenCalledTimes(1)
+    expect(completionCalls(ctx.db)).toEqual([
+      expect.objectContaining({
+        p_status: 'sent',
+        p_recipient_status: 'sent',
+      }),
+    ])
+    expect(ctx.db.tables.broadcast_recipients[0].status).toBe('sent')
+    expect(ctx.db.tables.broadcasts[0].status).toBe('cancelled')
+    expect(
+      ctx.db.updates.filter(
+        (u) => u.table === 'broadcasts' && u.patch.status === 'sent'
+      )
+    ).toEqual([])
+  })
+
+  it('keeps a row cancelled instead of failing or requeueing when the send fails after cancellation', async () => {
+    const tables = broadcastTables()
+    const ctx = setup({ rows: [templateQueueRow()], tables })
+    ctx.manager.send.mockImplementationOnce(async () => {
+      ctx.db.tables.broadcasts[0].status = 'cancelled'
+      ctx.db.tables.broadcast_recipients[0].status = 'cancelled'
+      throw new WorkerError('send_failed', 'socket closed')
+    })
+    const processed = await ctx.consumer.pollOnce()
+    expect(processed).toBe(0)
+    expect(completionCalls(ctx.db)).toEqual([
+      expect.objectContaining({
+        p_id: 'row-tpl-1',
+        p_status: 'cancelled',
+        p_error: 'socket closed',
+        p_recipient_status: null,
+      }),
+    ])
+    expect(ctx.db.tables.broadcast_recipients[0].status).toBe('cancelled')
+    expect(ctx.db.tables.broadcasts[0].status).toBe('cancelled')
+    expect(ctx.lines.join('\n')).toContain('cancelled after broadcast cancellation')
+  })
+
+  it('cancels instead of deferring when the session is disconnected after cancellation', async () => {
+    const tables = broadcastTables()
+    const ctx = setup({ rows: [templateQueueRow()], tables })
+    ctx.manager.send.mockImplementationOnce(async () => {
+      ctx.db.tables.broadcasts[0].status = 'cancelled'
+      ctx.db.tables.broadcast_recipients[0].status = 'cancelled'
+      throw new WorkerError('not_connected', 'session is pairing')
+    })
+    await ctx.consumer.pollOnce()
+    expect(deferCalls(ctx.db)).toEqual([])
+    expect(completionCalls(ctx.db)).toEqual([
+      expect.objectContaining({
+        p_status: 'cancelled',
+        p_recipient_status: null,
+      }),
+    ])
+    expect(ctx.db.tables.broadcast_recipients[0].status).toBe('cancelled')
+  })
 })

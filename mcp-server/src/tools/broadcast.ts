@@ -64,4 +64,23 @@ export function registerBroadcastTools(server: McpServer, client: WacrmClient): 
       return jsonResult(await client.sendBroadcast(body));
     }),
   );
+
+  server.registerTool(
+    'cancel_broadcast',
+    {
+      title: 'Cancel broadcast',
+      description:
+        'Cancel an active or queued broadcast (requires the broadcasts:send scope). Pending recipients are cancelled immediately and will not be messaged; messages already sent are preserved. A message already in flight may still complete as sent. Cancelling an already-cancelled broadcast is a no-op; a finished broadcast (sent or failed) cannot be cancelled (409 not_cancellable). A cancelled broadcast is terminal and cannot be resumed or force-resumed.',
+      inputSchema: {
+        id: z.string().describe('Broadcast id to cancel.'),
+      },
+      annotations: {
+        title: 'Cancel broadcast',
+        readOnlyHint: false,
+        destructiveHint: true,
+        openWorldHint: true,
+      },
+    },
+    handle(async ({ id }) => jsonResult(await client.cancelBroadcast(id))),
+  );
 }

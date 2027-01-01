@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { BroadcastError } from './broadcast-core';
 import {
   claimBroadcastDelivery,
+  markBroadcastSending,
   parseResumeScope,
   planBroadcastResume,
   releaseBroadcastDelivery,
@@ -42,7 +43,7 @@ describe('parseResumeScope', () => {
     expect(parseResumeScope('all')).toBe('all');
   });
 
-  it('rejects unknown scopes (including the unimplemented cancelled)', () => {
+  it('rejects unknown scopes (including cancelled, which is not a resume scope)', () => {
     expect(parseResumeScope('cancelled')).toBeNull();
     expect(parseResumeScope('bogus')).toBeNull();
     expect(parseResumeScope(42)).toBeNull();
@@ -153,6 +154,35 @@ describe('releaseBroadcastDelivery', () => {
     await releaseBroadcastDelivery(claimDb([], calls), 'bc-1');
     expect(calls[0].update).toEqual({ delivery_locked_at: null });
     expect(calls[0].filters).toEqual({ id: 'bc-1' });
+  });
+});
+
+describe('markBroadcastSending', () => {
+  it('never revives a cancelled broadcast', async () => {
+    const inFilters: [string, unknown][] = [];
+    const db = {
+      from() {
+        const b: Record<string, unknown> = {
+          update: () => b,
+          eq: () => b,
+          in: (col: string, vals: unknown[]) => {
+            inFilters.push([col, vals]);
+            return b;
+          },
+          then: (resolve: (r: { error: null }) => unknown) =>
+            resolve({ error: null }),
+        };
+        return b;
+      },
+    } as unknown as SupabaseClient;
+
+    await markBroadcastSending(db, 'bc-1');
+    const statusFilter = inFilters.find(([col]) => col === 'status');
+    expect(statusFilter).toBeDefined();
+    expect(statusFilter?.[1]).not.toContain('cancelled');
+    expect(statusFilter?.[1]).toEqual(
+      expect.arrayContaining(['draft', 'scheduled', 'sending', 'sent', 'failed']),
+    );
   });
 });
 
@@ -292,6 +322,24 @@ function recipient(
 }
 
 describe('planBroadcastResume', () => {
+  it('rejects a cancelled broadcast (including force-resume) with 409', async () => {
+    await expect(
+      planBroadcastResume(
+        planDb({
+          broadcast: { ...BROADCAST, status: 'cancelled' },
+          config: CONFIG,
+          recipients: [recipient('r1', '+15551234567')],
+        }),
+        'acct-1',
+        'bc-1',
+        'all',
+      ),
+    ).rejects.toMatchObject({
+      code: 'broadcast_cancelled',
+      status: 409,
+    });
+  });
+
   it('plans the outstanding recipients with their frozen params', async () => {
     const writes: PlanWrites = {};
     const { plan, remaining, unsendable } = await planBroadcastResume(

@@ -436,6 +436,27 @@ describe('enqueueBroadcastRecipients', () => {
     ).toMatch(/^direct:/);
     expect(state.tables[OUTBOUND_QUEUE_TABLE][0].broadcast_id).toBeNull();
   });
+
+  it('refuses to enqueue rows for a cancelled broadcast', async () => {
+    const { db, state } = makeDb({
+      broadcasts: [
+        { id: 'bc-1', account_id: 'acct-1', status: 'cancelled' },
+      ],
+    });
+    await expect(
+      enqueueBroadcastRecipients(db, {
+        ...baseInput,
+        recipients: [
+          { recipientRowId: 'r-1', phone: '14155550123', params: [] },
+        ],
+      }),
+    ).rejects.toMatchObject({
+      code: 'broadcast_cancelled',
+      status: 409,
+    });
+    expect(state.upserts).toHaveLength(0);
+    expect(state.tables[OUTBOUND_QUEUE_TABLE]).toHaveLength(0);
+  });
 });
 
 describe('enqueuePendingBroadcastRecipients', () => {
@@ -599,6 +620,33 @@ describe('enqueuePendingBroadcastRecipients', () => {
     ).rejects.toMatchObject({ code: 'not_found', status: 404 });
   });
 
+  it('rejects a cancelled broadcast without enqueueing or stamping recipients', async () => {
+    const { db, state } = fixture({
+      broadcasts: [
+        {
+          id: 'bc-1',
+          account_id: 'acct-1',
+          template_name: 'promo',
+          template_language: 'en_US',
+          status: 'cancelled',
+        },
+      ],
+    });
+    await expect(
+      enqueuePendingBroadcastRecipients(db, {
+        accountId: 'acct-1',
+        broadcastId: 'bc-1',
+      }),
+    ).rejects.toMatchObject({
+      code: 'broadcast_cancelled',
+      status: 409,
+    });
+    expect(state.tables[OUTBOUND_QUEUE_TABLE]).toHaveLength(0);
+    expect(
+      state.tables.broadcast_recipients.every((r) => r.status === 'pending'),
+    ).toBe(true);
+  });
+
   it('requires a local template row for Baileys', async () => {
     const { db } = fixture({ message_templates: [] });
     await expect(
@@ -737,6 +785,37 @@ describe('getBroadcastQueueStatus', () => {
     await expect(
       getBroadcastQueueStatus(db, 'acct-1', 'bc-1'),
     ).rejects.toBeInstanceOf(BroadcastQueueError);
+  });
+
+  it('reports a cancelled broadcast as done and never stale', async () => {
+    const { db } = makeDb({
+      broadcasts: [
+        {
+          id: 'bc-1',
+          account_id: 'acct-1',
+          status: 'cancelled',
+          total_recipients: 2,
+          sent_count: 1,
+          delivered_count: 0,
+          read_count: 0,
+          replied_count: 0,
+          failed_count: 0,
+        },
+      ],
+      [OUTBOUND_QUEUE_TABLE]: [
+        { id: 'q-1', broadcast_id: 'bc-1', status: 'cancelled' },
+        { id: 'q-2', broadcast_id: 'bc-1', status: 'queued' },
+      ],
+      broadcast_recipients: [
+        { id: 'r-1', broadcast_id: 'bc-1', status: 'sent' },
+        { id: 'r-2', broadcast_id: 'bc-1', status: 'cancelled' },
+      ],
+    });
+    const status = await getBroadcastQueueStatus(db, 'acct-1', 'bc-1');
+    expect(status.done).toBe(true);
+    expect(status.stale).toBe(false);
+    expect(status.queue).toMatchObject({ queued: 1, cancelled: 1, total: 2 });
+    expect(status.pending_recipients).toBe(0);
   });
 
   it('flags stale active rows when a processing lease expired or a queued row is overdue', async () => {

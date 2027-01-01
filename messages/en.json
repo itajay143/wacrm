@@ -95,7 +95,8 @@
           "scheduled": "scheduled",
           "sending": "sending",
           "sent": "sent",
-          "failed": "failed"
+          "failed": "failed",
+          "cancelled": "cancelled"
         },
         "automationFailed": "Automation \"{name}\" failed for {who}",
         "automationTriggered": "Automation \"{name}\" triggered for {who}",
@@ -973,7 +974,8 @@
       "delivered": "Delivered",
       "read": "Read",
       "replied": "Replied",
-      "unknown": "Unknown"
+      "unknown": "Unknown",
+      "cancelled": "Cancelled"
     },
     "detail": {
       "backToBroadcasts": "Back to Broadcasts",
@@ -1029,7 +1031,17 @@
       "queueStalledTitle": "The background sender looks offline",
       "queueStalledHint": "{count} messages are still queued but nothing is moving. Force resume re-queues them — a message already in flight may be delivered twice.",
       "forceResume": "Force resume",
-      "toastForceResumeStarted": "Re-queued {count} recipients."
+      "toastForceResumeStarted": "Re-queued {count} recipients.",
+      "cancelBroadcast": "Cancel broadcast",
+      "cancelHover": "Stop this broadcast and cancel pending recipients",
+      "cancelPrompt": "{count, plural, =1 {1 pending recipient will not be messaged.} other {# pending recipients will not be messaged.}} This cannot be undone.",
+      "cancelPromptNoPending": "This broadcast will be marked cancelled. This cannot be undone.",
+      "cancelConfirm": "Yes, cancel",
+      "cancelling": "Cancelling…",
+      "toastCancelled": "Broadcast cancelled. {count, plural, =1 {1 pending recipient was} other {# pending recipients were}} not sent.",
+      "toastAlreadyCancelled": "This broadcast was already cancelled.",
+      "toastCancelFailed": "Could not cancel: {error}",
+      "cancelledNotice": "This broadcast was cancelled. {count, plural, =1 {1 recipient was} other {# recipients were}} not sent."
     },
     "new": {
       "title": "New Broadcast",
@@ -1047,7 +1059,8 @@
       "toastDraftSaved": "Draft saved",
       "broadcastFailed": "Broadcast failed",
       "toastSendTakenOver": "Another delivery took over this broadcast, so this tab stopped sending. Open the broadcast to follow its progress.",
-      "toastSendInterrupted": "Sending stopped because the connection to the server dropped. Open the broadcast and select Resume sending to reach the remaining recipients. The button appears within 5 minutes."
+      "toastSendInterrupted": "Sending stopped because the connection to the server dropped. Open the broadcast and select Resume sending to reach the remaining recipients. The button appears within 5 minutes.",
+      "toastSendCancelled": "Broadcast cancelled — sending stopped."
     },
     "wizard": {
       "next": "Next",
@@ -3128,7 +3141,8 @@
       "templateNotFoundLocal": "Template not found locally — create it in Settings → Templates before broadcasting.",
       "broadcastNotFound": "Broadcast not found for this account",
       "invalidRecipient": "One or more recipients do not belong to this broadcast",
-      "invalidScope": "scope must be one of pending, failed or all"
+      "invalidScope": "scope must be one of pending, failed or all",
+      "broadcastCancelled": "This broadcast was cancelled and cannot be queued"
     },
     "whatsappConfig": {
       "fetchFailed": "Failed to fetch configuration",

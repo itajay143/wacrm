@@ -214,4 +214,8 @@ export class WacrmClient {
   getBroadcast(id: string): Promise<{ data: unknown }> {
     return this.request('GET', `/broadcasts/${encodeURIComponent(id)}`);
   }
+
+  cancelBroadcast(id: string): Promise<{ data: unknown }> {
+    return this.request('POST', `/broadcasts/${encodeURIComponent(id)}/cancel`);
+  }
 }

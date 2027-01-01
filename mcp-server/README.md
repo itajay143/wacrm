@@ -98,6 +98,7 @@ when their guard is set.
 | `create_contact`     | write     | `contacts:write`     | Create (find-or-create) a contact               |
 | `update_contact`     | write     | `contacts:write`     | Update a contact / replace its tags             |
 | `send_broadcast`     | broadcast | `broadcasts:send`    | Launch a template broadcast (requires `confirm`; paced on WhatsApp Web accounts) |
+| `cancel_broadcast`   | broadcast | `broadcasts:send`    | Cancel an active or queued broadcast (pending recipients and queue rows are cancelled; idempotent) |
 
 ## Safety model
 
@@ -113,7 +114,10 @@ the server layers three guards:
    read-only assistant.
 3. **Explicit broadcast confirmation.** `send_broadcast` refuses to run
    unless called with `confirm: true`, and is marked `destructive` so
-   compliant clients prompt the user first.
+   compliant clients prompt the user first. `cancel_broadcast` is also
+   marked `destructive` (it stops pending sends and cannot be undone),
+   though it does not require `confirm` — stopping a campaign is a
+   safety action.
 
 ## Development
 

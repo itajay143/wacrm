@@ -42,6 +42,7 @@ import {
   getRecipientStatus,
 } from '@/lib/broadcast-status';
 import { isBroadcastDeliveryInFlight } from '@/lib/whatsapp/broadcast-delivery-lease';
+import { CancelBroadcastControl } from '@/components/broadcasts/cancel-broadcast-control';
 import {
   contactDisplayHandle,
   contactDisplayName,
@@ -143,6 +144,7 @@ const RECIPIENT_STATUSES: readonly RecipientStatus[] = [
   'read',
   'replied',
   'failed',
+  'cancelled',
 ];
 
 /**
@@ -182,6 +184,8 @@ export default function BroadcastDetailPage() {
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [deliveryInFlight, setDeliveryInFlight] = useState(false);
   const [queueStatus, setQueueStatus] = useState<BroadcastQueuePoll | null>(null);
   const [resumingScope, setResumingScope] = useState<
@@ -338,6 +342,43 @@ export default function BroadcastDetailPage() {
     }
   }
 
+  async function handleCancel() {
+    setCancelling(true);
+    try {
+      const res = await fetch(`/api/whatsapp/broadcast/${broadcastId}/cancel`, {
+        method: 'POST',
+      });
+      const payload = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        toast.error(
+          t('toastCancelFailed', {
+            error: payload?.error || `HTTP ${res.status}`,
+          }),
+        );
+        return;
+      }
+
+      toast.success(
+        payload?.already_cancelled
+          ? t('toastAlreadyCancelled')
+          : t('toastCancelled', {
+              count: payload?.cancelled_recipients ?? 0,
+            }),
+      );
+      setConfirmCancel(false);
+      await fetchData();
+    } catch (err) {
+      toast.error(
+        t('toastCancelFailed', {
+          error: err instanceof Error ? err.message : t('unknownError'),
+        }),
+      );
+    } finally {
+      setCancelling(false);
+    }
+  }
+
   async function handleDelete() {
     setDeleting(true);
     const supabase = createClient();
@@ -425,53 +466,73 @@ export default function BroadcastDetailPage() {
           </div>
         </div>
 
-        {/* Delete — inline-confirm pattern matches the pipeline-settings
-            "Delete Pipeline" flow. Mid-send broadcasts can't be deleted
-            because orphaning in-flight Meta messages would leave the
-            funnel inconsistent. */}
-        {confirmDelete ? (
-          <div className="flex items-center gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-sm">
-            <span className="text-red-300">{t('deletePrompt')}</span>
+        {/* Cancel + Delete — inline-confirm pattern matches the
+            pipeline-settings "Delete Pipeline" flow. Mid-send broadcasts
+            can't be deleted because orphaning in-flight messages would
+            leave the funnel inconsistent; they can be cancelled instead.
+            Terminal broadcasts hide the cancel control. */}
+        <div className="flex flex-wrap items-center gap-2">
+          <CancelBroadcastControl
+            status={broadcast.status}
+            pendingCount={pendingCount}
+            confirming={confirmCancel}
+            cancelling={cancelling}
+            onRequest={() => setConfirmCancel(true)}
+            onConfirm={handleCancel}
+            onDismiss={() => setConfirmCancel(false)}
+          />
+          {confirmDelete ? (
+            <div className="flex items-center gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-sm">
+              <span className="text-red-300">{t('deletePrompt')}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setConfirmDelete(false)}
+                disabled={deleting}
+                className="h-7 border-border bg-transparent text-muted-foreground hover:bg-muted"
+              >
+                {t('cancel')}
+              </Button>
+              <Button
+                size="sm"
+                onClick={handleDelete}
+                disabled={deleting}
+                className="h-7 bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {deleting ? t('deleting') : t('confirm')}
+              </Button>
+            </div>
+          ) : (
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setConfirmDelete(false)}
-              disabled={deleting}
-              className="h-7 border-border bg-transparent text-muted-foreground hover:bg-muted"
+              disabled={broadcast.status === 'sending'}
+              onClick={() => setConfirmDelete(true)}
+              title={
+                broadcast.status === 'sending'
+                  ? t('cannotDeleteSending')
+                  : t('deleteHover')
+              }
+              className="border-red-500/30 bg-transparent text-red-400 hover:bg-red-500/10 disabled:opacity-40"
             >
-              {t('cancel')}
+              <Trash2 className="h-3.5 w-3.5" />
+              {t('delete')}
             </Button>
-            <Button
-              size="sm"
-              onClick={handleDelete}
-              disabled={deleting}
-              className="h-7 bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
-            >
-              {deleting ? t('deleting') : t('confirm')}
-            </Button>
-          </div>
-        ) : (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={broadcast.status === 'sending'}
-            onClick={() => setConfirmDelete(true)}
-            title={
-              broadcast.status === 'sending'
-                ? t('cannotDeleteSending')
-                : t('deleteHover')
-            }
-            className="border-red-500/30 bg-transparent text-red-400 hover:bg-red-500/10 disabled:opacity-40"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            {t('delete')}
-          </Button>
-        )}
+          )}
+        </div>
       </div>
+
+      {broadcast.status === 'cancelled' && (
+        <div className="rounded-xl border border-border bg-muted/40 p-4 text-sm text-muted-foreground">
+          {t('cancelledNotice', {
+            count: recipients.filter((r) => r.status === 'cancelled').length,
+          })}
+        </div>
+      )}
 
       {/* Worker queue progress (Baileys): sends run in the background
           with pacing; this page refreshes itself while the queue drains. */}
-      {queueActive && (
+      {queueActive && broadcast.status !== 'cancelled' && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4">
           <div className="flex items-center gap-2 text-sm">
             <Loader2 className="h-4 w-4 animate-spin text-primary" />
@@ -515,8 +576,10 @@ export default function BroadcastDetailPage() {
 
       {/* Resume / retry (issue #472). Only rendered when there is
           actually something outstanding and the queue is not already
-          working through it. */}
-      {!deliveryInFlight &&
+          working through it. Cancelled broadcasts are terminal and
+          cannot be resumed. */}
+      {broadcast.status !== 'cancelled' &&
+        !deliveryInFlight &&
         !queueActive &&
         (pendingCount > 0 || retryableCount > 0) && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4">

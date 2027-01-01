@@ -456,6 +456,21 @@ export async function enqueueBroadcastPlan(
  * here — only the terminal `status` — otherwise a manual value would
  * race and clobber the trigger-maintained counts.
  */
+async function isBroadcastCancelled(
+  db: SupabaseClient,
+  accountId: string,
+  broadcastId: string
+): Promise<boolean> {
+  const { data, error } = await db
+    .from('broadcasts')
+    .select('status')
+    .eq('id', broadcastId)
+    .eq('account_id', accountId)
+    .maybeSingle();
+  if (error) return false;
+  return (data as { status?: string } | null)?.status === 'cancelled';
+}
+
 export async function deliverBroadcast(
   db: SupabaseClient,
   plan: BroadcastPlan
@@ -483,6 +498,12 @@ export async function deliverBroadcast(
   });
 
   for (const recipient of plan.planned) {
+    // Stop sending as soon as the broadcast is cancelled — pending
+    // recipients were already marked cancelled atomically by the cancel
+    // RPC, and messages sent before this point stay in history.
+    if (await isBroadcastCancelled(db, plan.accountId, plan.broadcastId)) {
+      break;
+    }
     const variants = phoneVariants(recipient.phone);
     let sentMessageId: string | null = null;
     let lastError: string | null = null;
@@ -519,13 +540,16 @@ export async function deliverBroadcast(
         })
         .eq('id', recipient.recipientRowId);
     } else {
+      // A failure after cancellation must not downgrade the recipient
+      // from `cancelled` to `failed`.
       await db
         .from('broadcast_recipients')
         .update({
           status: 'failed',
           error_message: lastError || 'Unknown error',
         })
-        .eq('id', recipient.recipientRowId);
+        .eq('id', recipient.recipientRowId)
+        .neq('status', 'cancelled');
     }
   }
 

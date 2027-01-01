@@ -23,7 +23,9 @@ from the account's library (Meta-approved for Cloud API accounts,
 locally stored for WhatsApp Web accounts — rendered locally by the
 worker); the 24-hour window is a product guardrail for both; and
 `send_broadcast` on WhatsApp Web accounts is queued and paced by the
-worker, so poll `get_broadcast` for progress. Text, template and media
+worker, so poll `get_broadcast` for progress; `cancel_broadcast` stops a
+queued or active campaign (pending recipients become `cancelled` and
+messages already sent are kept). Text, template and media
 sends all work over WhatsApp Web; `media_url` accepts a public
 `https://` URL or an `/api/media/...` URL from one of your own
 messages. WhatsApp Web message receipts/status updates reach the same
@@ -62,8 +64,13 @@ data or send messages, add `"WACRM_ENABLE_WRITES": "true"` (and
   `broadcasts:send`).
 - **Writes (opt-in):** send a message (text, template, media, or
   interactive buttons/list), create/update a contact.
-- **Broadcasts (opt-in):** launch a template broadcast — requires an
-  explicit `confirm` and is marked destructive.
+- **Broadcasts (opt-in):** launch a template broadcast (`send_broadcast`
+  — requires an explicit `confirm` and is marked destructive) and cancel
+  an active or queued one (`cancel_broadcast` — cancels pending
+  recipients and queue rows, preserves sent messages, is idempotent, and
+  is marked destructive; needs the `broadcasts:send` scope). A cancelled
+  broadcast is terminal and cannot be resumed; a finished (`sent` /
+  `failed`) broadcast cannot be cancelled.
 
 ## Safety
 

@@ -63,8 +63,8 @@ export async function dispatchWebhookEvent(
 
     // Sign the exact bytes we send so a receiver can recompute the
     // HMAC over the raw request body. `id` is a per-delivery uuid the
-    // receiver can dedupe on (deliveries are at-least-once and may
-    // repeat / arrive out of order).
+    // receiver can dedupe on (delivery is best-effort single-attempt,
+    // but an upstream retry can still emit a duplicate event).
     const payload = JSON.stringify({
       id: randomUUID(),
       event,

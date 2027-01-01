@@ -23,9 +23,11 @@ services:
     environment:
       PORT: 3000
       # Internal worker URL on the Compose network (never published).
-      # Override with WHATSAPP_WORKER_URL in .env.local if the worker
-      # runs elsewhere.
-      WHATSAPP_WORKER_URL: ${WHATSAPP_WORKER_URL:-http://worker:3100}
+      # Pinned instead of interpolated: .env.local usually carries the
+      # host-dev value (http://127.0.0.1:3100), which cannot reach the
+      # worker container when passed through `--env-file .env.local`.
+      # Edit this line if the worker runs outside Compose.
+      WHATSAPP_WORKER_URL: http://worker:3100
     # Host side only — HOST_PORT=8080 publishes the app on :8080.
     ports:
       - '${HOST_PORT:-3000}:3000'
@@ -64,7 +66,14 @@ services:
     environment:
       WHATSAPP_WORKER_HOST: 0.0.0.0
       WHATSAPP_WORKER_PORT: 3100
-      WHATSAPP_APP_URL: ${WHATSAPP_APP_URL:-http://app:3000}
+      # Never inherit the embedded flag from .env.local: a dedicated
+      # worker started with ENABLE_EMBEDDED_WHATSAPP_WORKER=true throws
+      # "Embedded worker requires a direct event sink" and crash-loops.
+      ENABLE_EMBEDDED_WHATSAPP_WORKER: 'false'
+      # Pinned to the Compose network for the same reason as the app's
+      # WHATSAPP_WORKER_URL: host-dev values in .env.local cannot reach
+      # the app container. Edit this line if the app runs elsewhere.
+      WHATSAPP_APP_URL: http://app:3000
     depends_on:
       app:
         condition: service_healthy

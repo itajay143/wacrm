@@ -12,7 +12,8 @@ BEGIN
       ('ai_configs', 'embeddings_api_key'),
       ('webhook_endpoints', 'secret'),
       ('whatsapp_auth_creds', 'value'),
-      ('whatsapp_auth_keys', 'value')
+      ('whatsapp_auth_keys', 'value'),
+      ('api_keys', 'key_hash')
     ) AS s(tbl, col)
   LOOP
     IF has_column_privilege('authenticated', ('public.' || secret.tbl)::regclass, secret.col, 'SELECT') THEN
@@ -27,6 +28,7 @@ BEGIN
       ('whatsapp_config', 'enforce_24h_window'),
       ('ai_configs', 'is_active'),
       ('webhook_endpoints', 'url'),
+      ('api_keys', 'key_prefix'),
       ('contacts', 'wa_jid'),
       ('contacts', 'wa_lid')
     ) AS s(tbl, col)

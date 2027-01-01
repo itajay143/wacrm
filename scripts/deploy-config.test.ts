@@ -65,8 +65,10 @@ describe('deployment configuration', () => {
     expect(worker).not.toMatch(/\bports:/);
     expect(worker).toContain('WHATSAPP_WORKER_HOST: 0.0.0.0');
     expect(worker).toContain('WHATSAPP_WORKER_PORT: 3100');
-    expect(worker).toContain(
-      'WHATSAPP_APP_URL: ${WHATSAPP_APP_URL:-http://app:3000}'
+    expect(worker).toContain('WHATSAPP_APP_URL: http://app:3000');
+    expect(worker).not.toContain('${WHATSAPP_APP_URL');
+    expect(worker).toMatch(
+      /ENABLE_EMBEDDED_WHATSAPP_WORKER:\s*['"]?false['"]?/
     );
     expect(worker).toContain('condition: service_healthy');
     expect(worker).toContain('127.0.0.1:3100/health');
@@ -74,9 +76,8 @@ describe('deployment configuration', () => {
     expect(worker).not.toMatch(/\bvolumes:/);
 
     const app = compose.slice(0, workerStart);
-    expect(app).toContain(
-      'WHATSAPP_WORKER_URL: ${WHATSAPP_WORKER_URL:-http://worker:3100}'
-    );
+    expect(app).toContain('WHATSAPP_WORKER_URL: http://worker:3100');
+    expect(app).not.toContain('${WHATSAPP_WORKER_URL');
     expect(app).toContain('/api/health');
     expect(app).toContain("'${HOST_PORT:-3000}:3000'");
   });

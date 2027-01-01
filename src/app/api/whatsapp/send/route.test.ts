@@ -29,6 +29,19 @@ const CONTACT = {
   phone: '+15551234567',
 }
 
+const TEMPLATE_ROW = {
+  id: 'tpl-1',
+  user_id: 'user-1',
+  account_id: 'acct-1',
+  name: 'order_update',
+  language: 'en_US',
+  category: 'Utility',
+  body_text: 'Hi {{1}}',
+  status: 'APPROVED',
+  source: 'local',
+  created_at: '2027-01-01T00:00:00.000Z',
+}
+
 // Chainable Supabase mock. A fresh builder per `.from()` call tracks whether
 // `.insert()` ran so the terminal resolves to the inserted row for creates
 // and the canned select row otherwise.
@@ -61,7 +74,7 @@ function makeSupabaseMock() {
             error: null,
           }
         case 'message_templates':
-          return { data: null, error: null }
+          return { data: [TEMPLATE_ROW], error: null }
         default:
           return { data: null, error: null }
       }

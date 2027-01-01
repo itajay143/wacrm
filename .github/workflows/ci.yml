@@ -76,3 +76,9 @@ jobs:
       # a log. Dev-only tooling advisories are out of scope for this gate.
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
+
+      # The MCP server is a separately published package (`wacrm-mcp`)
+      # with its own lockfile, so it is not covered by the root audit.
+      - name: Audit MCP server production dependencies
+        working-directory: mcp-server
+        run: npm ci && npm audit --omit=dev --audit-level=high

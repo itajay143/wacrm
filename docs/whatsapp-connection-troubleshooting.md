@@ -1,5 +1,13 @@
 # WhatsApp connection troubleshooting
 
+This page covers the **Meta Cloud API** provider (`provider =
+'cloud_api'`), where Settings → WhatsApp connection talks to the Meta
+Graph API. For the **WhatsApp Web (Baileys)** provider — QR pairing,
+`logged_out`, `conflict`, `banned` and worker problems — see
+[WhatsApp Web (Baileys) troubleshooting](#whatsapp-web-baileys-provider)
+below and the dedicated
+[WhatsApp Web (Baileys) provider](./whatsapp-web-baileys.md) guide.
+
 Settings → WhatsApp connection talks to the Meta Graph API in a fixed
 order when you click **Save Configuration**. When one of those calls
 fails, wacrm now tells you *which* call failed, *which field* to check,
@@ -194,6 +202,94 @@ If the server cannot reach `graph.facebook.com` at all:
    field must be subscribed. `META_APP_SECRET` in the server
    environment must be *that* app's secret, or every delivery is
    rejected with a 401 before wacrm looks at it.
+
+## WhatsApp Web (Baileys) provider
+
+A `baileys` account does not call the Meta Graph API and has no webhook
+to configure. Its settings page shows the session status and a QR code
+while pairing; the session is owned by the worker process. See
+[WhatsApp Web (Baileys) provider](./whatsapp-web-baileys.md) for the
+architecture, deployment and risk notes.
+
+### Only admins can connect or disconnect
+
+The session endpoints and the Settings → WhatsApp connect panel are
+admin-only. Agents and viewers see the session status but cannot start
+pairing, disconnect, log out or restart it. If the connect button is
+missing, check your role under Settings → Members.
+
+### QR code does not appear or keeps expiring
+
+- Make sure the worker is running and reachable from the app
+  (`WHATSAPP_WORKER_URL`, shared `WHATSAPP_WORKER_SECRET` on both
+  services). The app reports `whatsapp_provider_unavailable` (or a
+  worker connection error) when it cannot reach the worker.
+- The QR string is short-lived and regenerated on each connect; scan it
+  from **WhatsApp → Linked devices → Link a device** while the countdown
+  is running. If it expires, press **Connect** again.
+- Only one worker instance may own an account (one socket per account).
+  Do not run the embedded worker alongside the worker service, and do
+  not run two replicas with the embedded worker enabled.
+
+### `logged_out` (disconnect code 401)
+
+The phone unlinked this device, or the stored credentials are no longer
+valid. The worker stops reconnecting and clears the account's auth
+state. Press **Connect** in Settings → WhatsApp and scan a new QR code.
+If this keeps happening after a phone update, check that the phone is
+still linked under WhatsApp → Linked devices.
+
+### `conflict` (disconnect code 440)
+
+Another process connected with the same session (`connectionReplaced`).
+Usually this is a second worker/embedded instance using the same auth
+state. Stop the duplicate (run either the `worker` service or the
+embedded worker, never both) and restart the session.
+
+### `banned` (disconnect code 403)
+
+WhatsApp refused the session (`forbidden`). This is the unofficial
+provider's ban/block risk — stop using the number for automation,
+review pacing, and contact WhatsApp support if the number was blocked in
+error. Do not keep retrying: the worker stops the session on 403.
+
+### `multideviceMismatch` (disconnect code 411) or `restartRequired` (515)
+
+- `411` means the Baileys client version and the phone's multi-device
+  protocol disagree — update the pinned `baileys` dependency (see
+  [Dependency pinning](./whatsapp-web-baileys.md#dependency-pinning-and-upgrade-cadence)).
+- `515` is a normal restart request right after pairing; the worker
+  restarts the socket once. If it loops, check the worker logs.
+
+### Sends fail or stay queued
+
+- Sends for a `baileys` account go to the worker. If the session is
+  disconnected, logged out or banned, sends fail with a provider error
+  and queued broadcast recipients pause until the session is back.
+- If single sends fail immediately with `whatsapp_provider_unavailable`,
+  the worker is down or unreachable; check the worker container and its
+  `/health` endpoint on the internal network.
+- Broadcast sends are paced per account (rate limit + randomized delay
+  + retry/backoff); a large broadcast draining slowly is expected. Poll
+  the broadcast status in the dashboard or `GET /api/v1/broadcasts/{id}`.
+
+### Messages arrive in the CRM but media is missing
+
+Inbound media is downloaded and stored in the private `chat-media`
+bucket at ingest. A download that fails (expired keys, oversize, an
+unsupported type) is stored as a placeholder with the reason; check the
+worker logs for the message id. Files over the 16 MB bucket cap are not
+stored.
+
+### Where the Baileys mapping lives
+
+- `worker/` — session manager, auth store, event normalizer, media
+  downloader, outbound queue and internal server.
+- `src/lib/whatsapp/transport-baileys.ts` — app-side adapter client.
+- `src/lib/whatsapp/baileys-errors.ts` — disconnect/send error
+  explanations.
+- `src/app/api/whatsapp/session/*` — admin-only session endpoints.
+- `docs/whatsapp-web-baileys.md` — full operator guide.
 
 ## Where the mapping lives
 

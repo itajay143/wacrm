@@ -12,6 +12,11 @@ vi.mock('@/lib/auth/api-context', () => ({
 }));
 
 import { GET as getConversation } from './conversations/[id]/route';
+import { GET as getConversationMessages } from './conversations/[id]/messages/route';
+import {
+  GET as getContact,
+  PATCH as patchContact,
+} from './contacts/[id]/route';
 import { GET as getBroadcast } from './broadcasts/[id]/route';
 import {
   GET as getWebhook,
@@ -31,6 +36,12 @@ function req(method = 'GET', body?: unknown) {
 describe('v1 [id] routes with a non-UUID id', () => {
   it.each([
     ['GET conversations/{id}', () => getConversation(req(), params)],
+    [
+      'GET conversations/{id}/messages',
+      () => getConversationMessages(req(), params),
+    ],
+    ['GET contacts/{id}', () => getContact(req(), params)],
+    ['PATCH contacts/{id}', () => patchContact(req('PATCH', { name: 'x' }), params)],
     ['GET broadcasts/{id}', () => getBroadcast(req(), params)],
     ['GET webhooks/{id}', () => getWebhook(req(), params)],
     [

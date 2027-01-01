@@ -51,4 +51,18 @@ describe('serializeMessage', () => {
     const agent = { ...inbound, sender_type: 'agent' } as unknown as Message;
     expect(serializeMessage(agent).direction).toBe('outbound');
   });
+
+  it('keeps a WhatsApp Web (Baileys) key id opaque', () => {
+    const inbound = {
+      id: 'm1',
+      conversation_id: 'conv1',
+      sender_type: 'customer',
+      content_type: 'text',
+      content_text: 'hello',
+      message_id: '3EB0ABC123DEF',
+      status: 'delivered',
+      created_at: '2026-01-01T00:00:00Z',
+    } as unknown as Message;
+    expect(serializeMessage(inbound).whatsapp_message_id).toBe('3EB0ABC123DEF');
+  });
 });

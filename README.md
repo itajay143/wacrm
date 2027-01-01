@@ -2,7 +2,8 @@
 
 > Free, MIT-licensed, self-hosted CRM for WhatsApp® — shared inbox,
 > contacts, sales pipelines, broadcasts, and no-code automations on the
-> official WhatsApp Business API. Fork it, brand it, host it.
+> official WhatsApp Business API (Cloud API) or WhatsApp Web (Baileys).
+> Fork it, brand it, host it.
 
 **[Install it in 15 minutes: setup guide](https://fabulacrm.tech/docs/getting-started?utm_source=github&utm_medium=readme)**
 
@@ -42,7 +43,7 @@ website, self-host docs and comparison guides are at
 | Licence | MIT, free | Proprietary subscription |
 | Where your data lives | Your own Supabase project | The vendor's cloud |
 | Per-seat fees | None | Usually per seat or per plan tier |
-| WhatsApp connection | Official Business API (Cloud API) | Official Business API |
+| WhatsApp connection | Official Business API (Cloud API) or WhatsApp Web (Baileys) | Official Business API |
 | Public API | Included | Often limited to higher plans |
 
 Detailed, sourced head-to-heads, including where each competitor is
@@ -56,13 +57,14 @@ the better pick: [wacrm vs Kommo](https://fabulacrm.tech/blog/wacrm-vs-kommo?utm
 
 ## What you get out of the box
 
-- **Shared inbox** on the official WhatsApp Business API — multiple
-  agents working one number, per-conversation assignment, status, and
-  notes.
+- **Shared inbox** on the official WhatsApp Business API (Cloud API) or
+  WhatsApp Web (Baileys) — multiple agents working one number,
+  per-conversation assignment, status, and notes.
 - **Contacts + tags + custom fields**, CSV import, deduplication.
 - **Sales pipelines** (Kanban) with deals linked to conversations.
-- **Broadcasts** with Meta-approved templates, delivery + read
-  tracking, per-recipient variable substitution.
+- **Broadcasts** with templates (Meta-approved on Cloud API accounts,
+  locally stored on WhatsApp Web accounts), delivery + read tracking,
+  per-recipient variable substitution.
 - **No-code automations** — triggers on inbound messages, new
   contacts, keywords, or schedule; conditional branches, waits,
   tags, webhooks. Visual builder.
@@ -116,7 +118,7 @@ in an afternoon and make yours.
 git clone https://github.com/<your-username>/wacrm.git
 cd wacrm
 npm install
-cp .env.example .env.local   # fill in Supabase + Meta creds
+cp .env.example .env.local   # fill in Supabase + Meta creds (Meta only for Cloud API accounts)
 npm run dev
 ```
 
@@ -166,8 +168,8 @@ Kubernetes cluster.
 1. **Fork** this repo on GitHub.
 2. In **hPanel → Websites → Create site**, pick **Web App** and
    import your fork. Hostinger detects Next.js and Node 22.
-3. Add your Supabase + Meta env vars on the **Review build settings**
-   screen.
+3. Add your Supabase (+ Meta, for Cloud API accounts) env vars on the
+   **Review build settings** screen.
 4. Click **Deploy**. A test deploy of `main` went live in 1 minute.
    Every push to `main` after that redeploys.
 
@@ -197,6 +199,16 @@ Key pages:
   trace id to quote to Meta support
 - [Several WABAs on one deployment](./docs/multi-waba.md) — one Meta
   App or several; how `META_APP_SECRET` takes a comma-separated list
+  (Cloud API provider only)
+- [WhatsApp Web (Baileys) provider](./docs/whatsapp-web-baileys.md) —
+  QR pairing through the worker, auth state, local templates, broadcast
+  pacing, ban/ToS risk and rollback to Cloud API
+- [Public API (`/api/v1`)](./docs/public-api.md) — API keys, scopes,
+  messages, contacts, conversations, broadcasts and outbound webhooks
+- [MCP server](./docs/mcp.md) — drive your CRM from Claude, Cursor and
+  other MCP clients
+- [Running with Docker](./docs/docker.md) — the app and the optional
+  Baileys worker service, plus the embedded single-process fallback
 - [Rotating the encryption key](./docs/encryption-key-rotation.md) —
   add a newer key with `ENCRYPTION_KEYS`, re-encrypt stored secrets
   with `npm run secrets:reencrypt`, then retire the old key
@@ -208,7 +220,10 @@ Key pages:
 
 - **App** — Next.js 16 (App Router), React 19, TypeScript, Tailwind v4.
 - **Data** — Supabase (Postgres + Auth + Storage + RLS).
-- **WhatsApp** — Meta Cloud API (official WhatsApp Business API).
+- **WhatsApp** — Meta Cloud API (official WhatsApp Business API, the
+  default) or WhatsApp Web via the opt-in Baileys worker (unofficial —
+  read [docs/whatsapp-web-baileys.md](./docs/whatsapp-web-baileys.md)
+  before enabling).
 
 ## Contributing
 

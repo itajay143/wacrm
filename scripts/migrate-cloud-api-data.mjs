@@ -276,6 +276,11 @@ export function summarizeReport(report) {
     lines.push(
       `  pending_message_statuses: ${report.inventory.pending_statuses.total} row(s) (${report.inventory.pending_statuses.with_wamid} with a provider id)`,
     )
+    if (report.inventory.mirror_inbound_media_accounts) {
+      lines.push(
+        `  note: ${report.inventory.mirror_inbound_media_accounts} account(s) still have mirror_inbound_media enabled (no-op under Baileys; column dropped in Step 5)`,
+      )
+    }
   }
   lines.push('')
   lines.push('Reports (no mutation):')
@@ -411,11 +416,15 @@ async function loadInventory(client) {
            COUNT(*) FILTER (WHERE COALESCE(wamid, '') <> '')::int AS with_wamid
       FROM public.pending_message_statuses
   `)
+  const { rows: mirrorRows } = await client.query(`
+    SELECT COUNT(*)::int AS n FROM public.whatsapp_config WHERE mirror_inbound_media IS TRUE
+  `)
   return {
     messages: msgRows[0],
     contacts: contactRows[0],
     broadcasts: { ...bcRows[0], pending_recipients: pendingRecipients[0].n },
     pending_statuses: pendingStatusRows[0],
+    mirror_inbound_media_accounts: mirrorRows[0].n,
   }
 }
 

@@ -4,7 +4,10 @@ import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { useFormatter, useTranslations } from 'next-intl'
 
-import type { PhoneHealth } from '@/lib/whatsapp/phone-health'
+import {
+  isBaileysSessionFault,
+  type WhatsAppHealth,
+} from '@/lib/health/whatsapp-health'
 import { cn } from '@/lib/utils'
 
 const DOT_CLASS = {
@@ -17,12 +20,12 @@ const DOT_CLASS = {
 export function WhatsAppHealthChip() {
   const t = useTranslations('Dashboard.overview.health')
   const format = useFormatter()
-  const [health, setHealth] = useState<PhoneHealth | null>(null)
+  const [health, setHealth] = useState<WhatsAppHealth | null>(null)
 
   useEffect(() => {
     let cancelled = false
     fetch('/api/whatsapp/health')
-      .then((res) => (res.ok ? (res.json() as Promise<PhoneHealth>) : null))
+      .then((res) => (res.ok ? (res.json() as Promise<WhatsAppHealth>) : null))
       .then((body) => {
         if (!cancelled && body) setHealth(body)
       })
@@ -34,22 +37,48 @@ export function WhatsAppHealthChip() {
 
   if (!health) return null
 
-  const limit =
-    health.limit?.kind === 'unlimited'
-      ? t('unlimited')
-      : health.limit
-        ? t('perDay', { count: format.number(health.limit.perDay, { notation: 'compact' }) })
-        : null
+  const isBaileys = health.provider === 'baileys'
+  const sessionStatus = health.session?.status ?? 'disconnected'
 
-  const label =
-    health.state === 'disconnected'
-      ? t('disconnected')
-      : health.state === 'unavailable'
-        ? t('unavailable')
-        : [health.displayPhoneNumber, t(`quality.${health.quality}`), limit].filter(Boolean).join(' · ')
+  let label: string
+  if (isBaileys) {
+    // WhatsApp Web has no Meta quality rating or daily limit — show the
+    // session state (connected number or the concrete pairing fault).
+    label =
+      health.state === 'connected'
+        ? [health.displayPhoneNumber, t(`session.${sessionStatus}`)]
+            .filter(Boolean)
+            .join(' · ')
+        : t(`session.${sessionStatus}`)
+  } else {
+    const limit =
+      health.limit?.kind === 'unlimited'
+        ? t('unlimited')
+        : health.limit
+          ? t('perDay', { count: format.number(health.limit.perDay, { notation: 'compact' }) })
+          : null
 
-  const dot =
-    health.state === 'connected' ? DOT_CLASS[health.quality] : health.state === 'disconnected' ? DOT_CLASS.RED : DOT_CLASS.UNKNOWN
+    label =
+      health.state === 'disconnected'
+        ? t('disconnected')
+        : health.state === 'unavailable'
+          ? t('unavailable')
+          : [health.displayPhoneNumber, t(`quality.${health.quality}`), limit]
+              .filter(Boolean)
+              .join(' · ')
+  }
+
+  const dot = isBaileys
+    ? health.state === 'connected'
+      ? DOT_CLASS[health.quality]
+      : isBaileysSessionFault(sessionStatus)
+        ? DOT_CLASS.RED
+        : DOT_CLASS.UNKNOWN
+    : health.state === 'connected'
+      ? DOT_CLASS[health.quality]
+      : health.state === 'disconnected'
+        ? DOT_CLASS.RED
+        : DOT_CLASS.UNKNOWN
 
   return (
     <Link

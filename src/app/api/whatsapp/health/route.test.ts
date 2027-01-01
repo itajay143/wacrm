@@ -1,7 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 let storedConfig: Record<string, unknown> | null = null
+let storedSession: Record<string, unknown> | null = null
 const getPhoneNumberHealth = vi.fn()
+
+function tableChain(table: string) {
+  const b: Record<string, unknown> = {}
+  b.select = () => b
+  b.eq = () => b
+  b.maybeSingle = async () => ({
+    data: table === 'whatsapp_sessions' ? storedSession : storedConfig,
+    error: null,
+  })
+  return b
+}
 
 vi.mock('@/lib/auth/account', async () => {
   const actual = await vi.importActual<typeof import('@/lib/auth/account')>('@/lib/auth/account')
@@ -12,30 +24,14 @@ vi.mock('@/lib/auth/account', async () => {
       accountId: 'acct-1',
       role: 'viewer',
       account: { id: 'acct-1', name: 'Acme' },
-      supabase: {
-        from: () => {
-          const b: Record<string, unknown> = {}
-          b.select = () => b
-          b.eq = () => b
-          b.maybeSingle = async () => ({ data: storedConfig, error: null })
-          return b
-        },
-      },
+      supabase: { from: () => tableChain('whatsapp_config') },
     })),
   }
 })
 
 vi.mock('@/lib/whatsapp/encryption', () => ({ decrypt: (v: string) => `plain:${v}` }))
 vi.mock('@/lib/flows/admin-client', () => ({
-  supabaseAdmin: () => ({
-    from: () => {
-      const b: Record<string, unknown> = {}
-      b.select = () => b
-      b.eq = () => b
-      b.maybeSingle = async () => ({ data: storedConfig, error: null })
-      return b
-    },
-  }),
+  supabaseAdmin: () => ({ from: (table: string) => tableChain(table) }),
 }))
 
 vi.mock('@/lib/whatsapp/meta-api', () => ({
@@ -46,6 +42,7 @@ import { GET } from './route'
 
 beforeEach(() => {
   storedConfig = null
+  storedSession = null
   getPhoneNumberHealth.mockReset()
 })
 
@@ -82,5 +79,65 @@ describe('GET /api/whatsapp/health', () => {
     const res = await GET()
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({ state: 'unavailable' })
+  })
+
+  it('reports the Baileys session state instead of calling Meta for WhatsApp Web accounts', async () => {
+    storedConfig = { provider: 'baileys', phone_number_id: null, access_token: null, status: 'connected' }
+    storedSession = {
+      status: 'connected',
+      phone_e164: '+15551230000',
+      push_name: 'Acme Support',
+      me_jid: '15551230000:1@s.whatsapp.net',
+      last_connected_at: '2027-01-01T10:00:00.000Z',
+      last_disconnect_code: null,
+      last_error: null,
+      reconnect_attempts: 0,
+    }
+    const res = await GET()
+    expect(getPhoneNumberHealth).not.toHaveBeenCalled()
+    expect(await res.json()).toEqual({
+      state: 'connected',
+      displayPhoneNumber: '+15551230000',
+      quality: 'GREEN',
+      limit: null,
+      provider: 'baileys',
+      session: {
+        status: 'connected',
+        phoneE164: '+15551230000',
+        pushName: 'Acme Support',
+        lastConnectedAt: '2027-01-01T10:00:00.000Z',
+        lastDisconnectCode: null,
+        lastError: null,
+        reconnectAttempts: 0,
+      },
+    })
+  })
+
+  it('reports a disconnected Baileys session (never paired / logged out) without Meta', async () => {
+    storedConfig = { provider: 'baileys', status: 'disconnected' }
+    storedSession = { status: 'logged_out', last_error: 'Logged out', reconnect_attempts: 0 }
+    const res = await GET()
+    expect(getPhoneNumberHealth).not.toHaveBeenCalled()
+    const body = await res.json()
+    expect(body).toMatchObject({
+      state: 'disconnected',
+      displayPhoneNumber: null,
+      quality: 'UNKNOWN',
+      limit: null,
+      provider: 'baileys',
+      session: { status: 'logged_out', lastError: 'Logged out' },
+    })
+  })
+
+  it('reports a missing Baileys session row as disconnected', async () => {
+    storedConfig = { provider: 'baileys', status: 'disconnected' }
+    storedSession = null
+    const res = await GET()
+    const body = await res.json()
+    expect(body).toMatchObject({
+      state: 'disconnected',
+      provider: 'baileys',
+      session: { status: 'disconnected' },
+    })
   })
 })

@@ -16,7 +16,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { ArrowLeft, Send, Loader2, Users, Save } from 'lucide-react';
+import { ArrowLeft, Info, Send, Loader2, Users, Save } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 
 interface Step4Props {
@@ -47,6 +47,20 @@ export function Step4ScheduleSend({
   const [showConfirm, setShowConfirm] = useState(false);
   const [estimatedReach, setEstimatedReach] = useState<number>(0);
   const [loadingReach, setLoadingReach] = useState(true);
+  const [localMode, setLocalMode] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/whatsapp/provider', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((view) => {
+        if (!cancelled && view?.provider === 'baileys') setLocalMode(true);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     async function calculateReach() {
@@ -132,6 +146,20 @@ export function Step4ScheduleSend({
           </div>
         </div>
       </div>
+
+      {localMode && (
+        <div className="flex items-start gap-2 rounded-xl border border-primary/20 bg-primary/5 p-4">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+          <div>
+            <p className="text-sm font-medium text-foreground">
+              {t('scheduleSend.pacingNoteTitle')}
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {t('scheduleSend.pacingNoteDesc')}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Processing overlay */}
       {isProcessing && (

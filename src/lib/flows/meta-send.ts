@@ -82,21 +82,25 @@ async function engineSendBase(
   const creds = await loadAccountMetaCredentials(db, args.accountId)
   const transport = await getTransport(args.accountId, { credentials: creds })
 
-  const waMessageId = await sendWithPhoneVariants(
+  const outcome = await sendWithPhoneVariants(
     db,
     recipient,
-    async (phone) => {
-      const r = await send(transport, phone)
-      return r.providerMessageId
-    },
+    async (phone) => send(transport, phone),
   )
+  const waMessageId = outcome.whatsappMessageId
 
   const persisted = message(waMessageId)
 
   await persistBotMessage(db, {
     accountId: args.accountId,
     conversationId: args.conversationId,
-    row: { ...persisted.row, provider: transport.provider },
+    row: {
+      ...persisted.row,
+      provider: transport.provider,
+      // Baileys rows keep their provider key so later quotes/reactions
+      // address the exact chat (PN vs LID) the message went out on.
+      ...(outcome.key ? { whatsapp_message_key: outcome.key } : {}),
+    },
     lastMessageText: persisted.lastMessageText,
   })
 

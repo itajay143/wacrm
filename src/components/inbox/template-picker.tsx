@@ -213,7 +213,9 @@ export function TemplatePicker({
           </DialogTitle>
           <DialogDescription className="text-muted-foreground">
             {selected
-              ? t("fillPlaceholders")
+              ? localMode
+                ? t("fillPlaceholdersLocal")
+                : t("fillPlaceholders")
               : t("pickTemplate")}
           </DialogDescription>
         </DialogHeader>

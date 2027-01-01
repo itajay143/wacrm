@@ -375,12 +375,17 @@ export async function sendMessageToConversation(
     if (resolved.malformed) {
       throw new SendMessageError(
         'template_malformed',
-        'Template row is malformed locally — run "Sync from Meta" in Settings to repair it.',
+        transport.provider === 'baileys'
+          ? 'Template row is malformed locally — edit it in Settings → Templates.'
+          : 'Template row is malformed locally — run "Sync from Meta" in Settings to repair it.',
         500
       );
     }
     templateRow = resolved.row;
     sendLanguage = resolved.language;
+    // WhatsApp Web renders templates locally (no Meta template engine),
+    // so the account's own row is required. Fail with an actionable
+    // message instead of the worker's opaque "not available locally".
     if (transport.provider === 'baileys' && !templateRow) {
       throw new SendMessageError(
         'template_not_found',
@@ -565,7 +570,7 @@ export async function sendMessageToConversation(
     console.error('[send-message] error inserting sent message:', msgError);
     throw new SendMessageError(
       'db_error',
-      `Message sent to Meta but failed to save to DB: ${msgError.message}`,
+      `Message sent but failed to save to DB: ${msgError.message}`,
       500
     );
   }

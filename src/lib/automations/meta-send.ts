@@ -3,7 +3,11 @@ import {
   engineSendInteractiveButtons,
   engineSendInteractiveList,
 } from '@/lib/flows/meta-send'
-import { getTransport, normalizeProvider } from '@/lib/whatsapp/transport'
+import {
+  getTransport,
+  normalizeProvider,
+  type ProviderSendResult,
+} from '@/lib/whatsapp/transport'
 import {
   persistBotMessage,
   resolveEngineRecipient,
@@ -154,9 +158,9 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
   }
   const templateRow = resolvedTemplate?.row ?? null;
 
-  const attempt = async (phone: string): Promise<string> => {
+  const attempt = async (phone: string): Promise<ProviderSendResult> => {
     if (input.kind === 'template') {
-      const r = await transport.sendTemplate({
+      return transport.sendTemplate({
         to: phone,
         accountId: input.accountId,
         templateName: input.templateName,
@@ -164,16 +168,15 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
         template: templateRow ?? undefined,
         params: input.params,
       })
-      return r.providerMessageId
     }
-    const r = await transport.sendText({
+    return transport.sendText({
       to: phone,
       text: input.text,
     })
-    return r.providerMessageId
   }
 
-  const waMessageId = await sendWithPhoneVariants(db, recipient, attempt)
+  const outcome = await sendWithPhoneVariants(db, recipient, attempt)
+  const waMessageId = outcome.whatsappMessageId
 
   const content_type = input.kind === 'template' ? 'template' : 'text'
   // Templates persist the substituted body, same as the manual and
@@ -196,6 +199,7 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
       message_id: waMessageId,
       status: 'sent',
       provider: transport.provider,
+      ...(outcome.key ? { whatsapp_message_key: outcome.key } : {}),
     },
     lastMessageText:
       input.kind === 'template'

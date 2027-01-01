@@ -23,6 +23,7 @@ import { getDateLocale } from "@/i18n/date-locale";
 
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { contactDisplayName } from "@/lib/contacts/display";
 
 /**
  * Run history viewer.
@@ -228,8 +229,7 @@ function RunCard({
   const meta = STATUS_META[run.status];
   const dateLocale = getDateLocale(useLocale());
   const StatusIcon = meta.icon;
-  const contactLabel =
-    run.contact?.name?.trim() || run.contact?.phone || t("unknownContact");
+  const contactLabel = contactDisplayName(run.contact, t("unknownContact"));
   const duration = run.ended_at
     ? formatDistance(new Date(run.ended_at), new Date(run.started_at), {
         locale: dateLocale,

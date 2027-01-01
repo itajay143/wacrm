@@ -13,6 +13,7 @@ import {
   type ExistingContact,
 } from '@/lib/contacts/dedupe';
 import { parseInternationalPhone } from '@/lib/whatsapp/phone-utils';
+import { contactDisplayName } from '@/lib/contacts/display';
 import {
   Dialog,
   DialogContent,
@@ -297,7 +298,7 @@ export function ContactForm({
                       onClick={() => onViewExisting(dupMatch.contact.id)}
                       className="font-medium underline underline-offset-2 hover:no-underline"
                     >
-                      {t('viewExisting', { name: dupMatch.contact.name || dupMatch.contact.phone })}
+                      {t('viewExisting', { name: contactDisplayName(dupMatch.contact, dupMatch.contact.phone || '') })}
                     </button>
                   )}
                 </div>

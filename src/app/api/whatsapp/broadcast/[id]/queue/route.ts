@@ -18,6 +18,7 @@ import { NextResponse } from 'next/server';
 
 import { requireRole, toErrorResponse } from '@/lib/auth/account';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
+import { finalizeBroadcastStatus } from '@/lib/whatsapp/broadcast-core';
 import {
   BroadcastQueueError,
   enqueuePendingBroadcastRecipients,
@@ -47,11 +48,25 @@ export async function POST(request: Request, { params }: RouteContext) {
       (body as { messageParams?: unknown } | null)?.messageParams,
     );
 
-    const result = await enqueuePendingBroadcastRecipients(supabaseAdmin(), {
+    const db = supabaseAdmin();
+    const result = await enqueuePendingBroadcastRecipients(db, {
       accountId,
       broadcastId: id,
       messageParams,
     });
+
+    // When nothing was queued (every pending recipient was unsendable —
+    // no phone or WhatsApp address), settle the broadcast now instead of
+    // leaving it in `sending` forever waiting for a worker row that
+    // will never exist.
+    if (result.enqueued + result.requeued === 0 && result.skipped === 0) {
+      await finalizeBroadcastStatus(db, id).catch((err) => {
+        console.error(
+          'Error finalizing broadcast after empty enqueue:',
+          err instanceof Error ? err.message : err,
+        );
+      });
+    }
 
     return NextResponse.json(
       {

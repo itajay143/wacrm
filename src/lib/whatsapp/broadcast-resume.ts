@@ -20,12 +20,16 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 
 import { BroadcastError, type BroadcastPlan } from '@/lib/whatsapp/broadcast-core';
-import { normalizeProvider } from '@/lib/whatsapp/transport';
+import {
+  normalizeProvider,
+  type WhatsAppProvider,
+} from '@/lib/whatsapp/transport';
 import { DELIVERY_LOCK_STALE_MS } from '@/lib/whatsapp/broadcast-delivery-lease';
 import { chunk } from '@/lib/supabase/paged-query';
 import { decrypt } from '@/lib/whatsapp/encryption';
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body';
 import { sanitizePhoneForMeta, isValidE164 } from '@/lib/whatsapp/phone-utils';
+import { resolveBaileysSendTarget } from '@/lib/whatsapp/wa-identity';
 
 /** Which recipients a resume pass picks up. */
 export type ResumeScope = 'pending' | 'failed' | 'all';
@@ -115,16 +119,47 @@ export interface ResumePlan {
   unsendable: number;
 }
 
+interface RecipientContact {
+  phone?: string | null;
+  wa_jid?: string | null;
+  wa_lid?: string | null;
+}
+
 interface RecipientRow {
   id: string;
   template_params: unknown;
-  contact: { phone?: string | null } | { phone?: string | null }[] | null;
+  contact: RecipientContact | RecipientContact[] | null;
 }
 
 /** Supabase renders an embedded to-one join as an object or a 1-array. */
-function contactPhone(row: RecipientRow): string | null {
+function contactOf(row: RecipientRow): RecipientContact | null {
   const c = Array.isArray(row.contact) ? row.contact[0] : row.contact;
-  return c?.phone ?? null;
+  return c ?? null;
+}
+
+interface RecipientTarget {
+  phone: string;
+  target?: string;
+}
+
+/**
+ * Resolve a recipient's send target. Cloud API accounts can only send
+ * to a phone number; WhatsApp Web (Baileys) accounts fall back to the
+ * contact's JID/LID when no usable phone number is on file, so a
+ * LID-only contact is still reachable.
+ */
+function contactSendTarget(
+  row: RecipientRow,
+  provider: WhatsAppProvider,
+): RecipientTarget | null {
+  const contact = contactOf(row);
+  const sanitized = sanitizePhoneForMeta(contact?.phone ?? '');
+  if (isValidE164(sanitized)) return { phone: sanitized };
+  if (provider === 'baileys') {
+    const jidTarget = resolveBaileysSendTarget(contact);
+    if (jidTarget) return { phone: '', target: jidTarget.jid };
+  }
+  return null;
 }
 
 /**
@@ -155,8 +190,22 @@ export async function planBroadcastResume(
     throw new BroadcastError('not_found', 'Broadcast not found', 404);
   }
 
+  const { data: config, error: configError } = await supabaseAdmin()
+    .from('whatsapp_config')
+    .select('*')
+    .eq('account_id', accountId)
+    .single();
+  if (configError || !config) {
+    throw new BroadcastError(
+      'whatsapp_not_configured',
+      'WhatsApp not configured. Please set up your WhatsApp integration first.',
+      400
+    );
+  }
+  const provider = normalizeProvider(config.provider);
+
   const statuses = scopeStatuses(scope);
-  const sendable: RecipientRow[] = [];
+  const sendable: { row: RecipientRow; target: RecipientTarget }[] = [];
   const unsendable: string[] = [];
   let inScopeCount: number | null = null;
   let scanned = 0;
@@ -173,7 +222,9 @@ export async function planBroadcastResume(
       error: recError,
     } = await db
       .from('broadcast_recipients')
-      .select('id, template_params, contact:contacts(phone)', { count: 'exact' })
+      .select('id, template_params, contact:contacts(phone, wa_jid, wa_lid)', {
+        count: 'exact',
+      })
       .eq('broadcast_id', broadcastId)
       .in('status', statuses)
       // Oldest first, so repeated capped passes chew through the backlog
@@ -191,24 +242,29 @@ export async function planBroadcastResume(
     if (page === 0) inScopeCount = count ?? null;
     scanned += rows.length;
 
-    // A recipient whose contact has no usable phone can never send. Stamp
-    // it failed now: leaving it 'pending' would keep the broadcast in
-    // 'sending' forever, which is the very symptom being fixed.
+    // A recipient whose contact has no usable phone (or, on WhatsApp
+    // Web, no JID/LID either) can never send. Stamp it failed now:
+    // leaving it 'pending' would keep the broadcast in 'sending'
+    // forever, which is the very symptom being fixed.
     for (const row of rows) {
-      const sanitized = sanitizePhoneForMeta(contactPhone(row) ?? '');
-      if (isValidE164(sanitized)) sendable.push(row);
+      const target = contactSendTarget(row, provider);
+      if (target) sendable.push({ row, target });
       else unsendable.push(row.id);
     }
 
     if (rows.length < RESUME_MAX_PER_REQUEST) break;
   }
 
+  const unsendableMessage =
+    provider === 'baileys'
+      ? 'No phone or WhatsApp address on contact'
+      : 'No valid phone number on contact';
   for (const ids of chunk(unsendable)) {
     await db
       .from('broadcast_recipients')
       .update({
         status: 'failed',
-        error_message: 'No valid phone number on contact',
+        error_message: unsendableMessage,
       })
       .in('id', ids);
   }
@@ -227,20 +283,6 @@ export async function planBroadcastResume(
     );
   }
 
-  const { data: config, error: configError } = await supabaseAdmin()
-    .from('whatsapp_config')
-    .select('*')
-    .eq('account_id', accountId)
-    .single();
-  if (configError || !config) {
-    throw new BroadcastError(
-      'whatsapp_not_configured',
-      'WhatsApp not configured. Please set up your WhatsApp integration first.',
-      400
-    );
-  }
-
-  const provider = normalizeProvider(config.provider);
   const resolvedTemplate = await resolveTemplateRow(
     db,
     accountId,
@@ -273,9 +315,10 @@ export async function planBroadcastResume(
     phoneNumberId: config.phone_number_id,
     accessToken: config.access_token ? decrypt(config.access_token) : '',
     templateRow: resolvedTemplate.row,
-    planned: slice.map((row) => ({
+    planned: slice.map(({ row, target }) => ({
       recipientRowId: row.id,
-      phone: sanitizePhoneForMeta(contactPhone(row) ?? ''),
+      phone: target.phone,
+      ...(target.target ? { target: target.target } : {}),
       params: Array.isArray(row.template_params)
         ? row.template_params.filter((p): p is string => typeof p === 'string')
         : [],

@@ -16,6 +16,10 @@ import { ManagedVersionNote } from './managed-version-note';
 import { SECTION_META, type SettingsSection } from './settings-sections';
 import { SettingsChip, StatusDot } from './settings-chip';
 import { ROLE_META } from './role-meta';
+import {
+  resolveWhatsAppTileState,
+  type WhatsAppTileState,
+} from '@/lib/settings/whatsapp-tile';
 
 interface OverviewCounts {
   members: number | null;
@@ -27,8 +31,7 @@ interface OverviewCounts {
 }
 
 interface WhatsAppStatus {
-  configured: boolean;
-  connected: boolean;
+  state: WhatsAppTileState;
 }
 
 export function SettingsOverview({
@@ -117,21 +120,31 @@ export function SettingsOverview({
       setCountsLoading(false);
     })();
 
-    // WhatsApp connection status — slower, independent.
+    // WhatsApp connection status — slower, independent. Provider-aware:
+    // WhatsApp Web (Baileys) accounts have no Meta phone_number_id, so
+    // "configured" means the config row exists and the state comes from
+    // the worker session reported by /api/whatsapp/config.
     (async () => {
       setWhatsappLoading(true);
       const [row, health] = await Promise.allSettled([
         supabase
           .from('whatsapp_config')
-          .select('phone_number_id')
+          .select('provider, phone_number_id')
           .eq('account_id', acctId)
           .maybeSingle(),
         fetch('/api/whatsapp/config', { cache: 'no-store' }).then((r) => r.json()),
       ]);
       if (cancelled) return;
+      const rowData = row.status === 'fulfilled' ? row.value.data : null;
+      const config = health.status === 'fulfilled' ? health.value : null;
       setWhatsapp({
-        configured: row.status === 'fulfilled' && !!row.value.data?.phone_number_id,
-        connected: health.status === 'fulfilled' && !!health.value?.connected,
+        state: resolveWhatsAppTileState({
+          configRowExists: !!rowData,
+          provider: rowData?.provider ?? config?.provider ?? null,
+          phoneNumberId: rowData?.phone_number_id ?? null,
+          configConnected: !!config?.connected,
+          sessionStatus: config?.session?.status ?? null,
+        }),
       });
       setWhatsappLoading(false);
     })();
@@ -160,11 +173,15 @@ export function SettingsOverview({
     {
       section: 'whatsapp',
       loading: whatsappLoading,
-      subtitle: !whatsapp?.configured ? (
+      subtitle: !whatsapp || whatsapp.state === 'notSetup' ? (
         t('notSetup')
-      ) : whatsapp.connected ? (
+      ) : whatsapp.state === 'connected' ? (
         <>
           <StatusDot tone="ok" /> {t('connected')}
+        </>
+      ) : whatsapp.state === 'notPaired' ? (
+        <>
+          <StatusDot tone="muted" /> {t('notPaired')}
         </>
       ) : (
         <>

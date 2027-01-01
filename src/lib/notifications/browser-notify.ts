@@ -1,3 +1,8 @@
+import {
+  cleanContactName,
+  isRawWhatsAppAddress,
+} from "@/lib/contacts/display";
+import { isBusinessScopedUserId } from "@/lib/whatsapp/wa-identity";
 import type { ContentType, SenderType } from "@/types";
 
 /**
@@ -164,11 +169,17 @@ export function pickContactDisplayName(contact: {
   name?: string | null;
   wa_username?: string | null;
   phone?: string | null;
+  wa_user_id?: string | null;
 } | null | undefined): string | null {
   if (!contact) return null;
-  if (contact.name?.trim()) return contact.name.trim();
-  if (contact.wa_username?.trim()) return `@${contact.wa_username.trim()}`;
-  if (contact.phone?.trim()) return contact.phone.trim();
+  const name = cleanContactName(contact.name);
+  if (name) return name;
+  const username = contact.wa_username?.trim().replace(/^@/, "");
+  if (username) return `@${username}`;
+  const phone = contact.phone?.trim();
+  if (phone && !isRawWhatsAppAddress(phone)) return phone;
+  const bsuid = contact.wa_user_id?.trim();
+  if (bsuid && isBusinessScopedUserId(bsuid)) return bsuid;
   return null;
 }
 

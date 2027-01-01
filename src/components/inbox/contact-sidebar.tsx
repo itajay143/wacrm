@@ -33,7 +33,10 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { format } from "date-fns";
 import { useLocale, useTranslations } from "next-intl";
 import { getDateLocale } from "@/i18n/date-locale";
-import { contactHandle } from "@/lib/whatsapp/wa-identity";
+import {
+  contactDisplayHandle,
+  contactDisplayName,
+} from "@/lib/contacts/display";
 import { addContactTag, deleteContactTag } from "@/lib/contacts/tag-api";
 
 interface ContactSidebarProps {
@@ -122,7 +125,7 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
   const handleCopyPhone = useCallback(async () => {
     // Copies whatever the row displays — a BSUID-only contact has no
     // phone number to copy, but its @username still identifies them.
-    const handle = contact ? contactHandle(contact) : '';
+    const handle = contact ? contactDisplayHandle(contact) : '';
     if (!handle) return;
     await navigator.clipboard.writeText(handle);
     setCopied(true);
@@ -169,7 +172,8 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
     );
   }
 
-  const displayName = contact.name || contactHandle(contact);
+  const displayName = contactDisplayName(contact, tSidebar("unnamed"));
+  const displayHandle = contactDisplayHandle(contact);
   const initials = displayName.charAt(0).toUpperCase();
 
   return (
@@ -206,7 +210,7 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
             >
               <Phone className="h-4 w-4 text-muted-foreground" />
               <span className="flex-1 text-left">
-                {contactHandle(contact)}
+                {displayHandle || tSidebar("noPhone")}
               </span>
               {copied ? (
                 <Check className="h-3 w-3 text-primary" />

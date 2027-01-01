@@ -315,6 +315,7 @@ describe('contactHandle', () => {
   it('never returns a raw WhatsApp Web LID / JID as the handle', () => {
     expect(contactHandle({ phone: '', wa_lid: '123456789012345@lid' })).toBe('')
     expect(contactHandle({ phone: '', wa_jid: '15551230000@s.whatsapp.net' })).toBe('')
+    // A real handle still wins over the routing address.
     expect(
       contactHandle({
         phone: '',
@@ -419,6 +420,11 @@ describe('resolveBaileysIdentity', () => {
     expect(
       identityDisplayName(resolveBaileysIdentity({ remoteJid: LID_JID }))
     ).toBe('')
+    expect(
+      identityDisplayName(
+        resolveBaileysIdentity({ remoteJid: LID_JID, pushName: 'Ada' })
+      )
+    ).toBe('Ada')
     expect(
       identityDisplayName(
         resolveBaileysIdentity({ remoteJid: PN_JID, remoteJidAlt: LID_JID })

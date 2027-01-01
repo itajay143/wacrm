@@ -41,6 +41,7 @@ import {
   isValidE164,
   sanitizePhoneForMeta,
 } from '@/lib/whatsapp/phone-utils';
+import { resolveBaileysSendTarget } from '@/lib/whatsapp/wa-identity';
 import { chunk, IN_CHUNK_SIZE } from '@/lib/supabase/paged-query';
 
 export const OUTBOUND_QUEUE_TABLE = 'whatsapp_outbound_queue';
@@ -91,8 +92,13 @@ export interface BroadcastTemplateQueuePayload {
 
 export interface EnqueueRecipient {
   recipientRowId: string;
-  /** Sanitized E.164 digits (no leading '+'). */
+  /** Sanitized E.164 digits (no leading '+'), or '' when `target` is set. */
   phone: string;
+  /**
+   * Explicit WhatsApp Web send target (JID) for a contact with no usable
+   * phone number. Takes precedence over `phone` when building `payload.to`.
+   */
+  target?: string;
   params: string[];
   messageParams?: SendTimeParams;
 }
@@ -226,7 +232,7 @@ export async function enqueueBroadcastRecipients(
           accountId: input.accountId,
           broadcastId: input.broadcastId,
           recipientId: recipient.recipientRowId || null,
-          to: recipient.phone,
+          to: recipient.target ?? recipient.phone,
           templateName: input.templateName,
           templateLanguage: input.templateLanguage,
           params: recipient.params,
@@ -356,15 +362,33 @@ export interface EnqueuePendingResult extends EnqueueResult {
   remaining: number;
 }
 
+interface PendingContact {
+  phone?: string | null;
+  wa_jid?: string | null;
+  wa_lid?: string | null;
+}
+
 interface PendingRecipientRow {
   id: string;
   template_params: unknown;
-  contact: { phone?: string | null } | { phone?: string | null }[] | null;
+  contact: PendingContact | PendingContact[] | null;
 }
 
-function contactPhone(row: PendingRecipientRow): string | null {
+/**
+ * Resolve a recipient's send target: sanitized E.164 digits when the
+ * contact has a valid phone, otherwise the contact's WhatsApp Web JID
+ * (stored `wa_jid` / phone-derived / `wa_lid`) so LID-only contacts can
+ * receive broadcasts too. Null when the contact has no address at all.
+ */
+function contactSendTarget(
+  row: PendingRecipientRow,
+): { phone: string; target?: string } | null {
   const c = Array.isArray(row.contact) ? row.contact[0] : row.contact;
-  return c?.phone ?? null;
+  const sanitized = sanitizePhoneForMeta(c?.phone ?? '');
+  if (isValidE164(sanitized)) return { phone: sanitized };
+  const jidTarget = resolveBaileysSendTarget(c ?? null);
+  if (jidTarget) return { phone: '', target: jidTarget.jid };
+  return null;
 }
 
 /**
@@ -438,7 +462,7 @@ export async function enqueuePendingBroadcastRecipients(
     const from = page * ENQUEUE_SCAN_PAGE_SIZE;
     const { data: rawRows, count, error: recError } = await db
       .from('broadcast_recipients')
-      .select('id, template_params, contact:contacts(phone)', {
+      .select('id, template_params, contact:contacts(phone, wa_jid, wa_lid)', {
         count: page === 0 ? 'exact' : undefined,
       })
       .eq('broadcast_id', params.broadcastId)
@@ -457,14 +481,15 @@ export async function enqueuePendingBroadcastRecipients(
     scanned += rows.length;
 
     for (const row of rows) {
-      const sanitized = sanitizePhoneForMeta(contactPhone(row) ?? '');
-      if (!isValidE164(sanitized)) {
+      const target = contactSendTarget(row);
+      if (!target) {
         unsendable.push(row.id);
         continue;
       }
       sendable.push({
         recipientRowId: row.id,
-        phone: sanitized,
+        phone: target.phone,
+        ...(target.target ? { target: target.target } : {}),
         params: Array.isArray(row.template_params)
           ? row.template_params.filter(
               (p): p is string => typeof p === 'string',

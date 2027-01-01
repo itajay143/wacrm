@@ -8,11 +8,17 @@ import {
   parseQualityRating,
   type PhoneHealth,
 } from '@/lib/whatsapp/phone-health'
+import { normalizeProvider } from '@/lib/whatsapp/transport'
+import {
+  baileysHealthFromRow,
+  type SessionHealthRow,
+  type WhatsAppHealth,
+} from '@/lib/health/whatsapp-health'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 
 const CACHE_HEADERS = { 'Cache-Control': 'private, max-age=300' }
 
-function reply(body: PhoneHealth) {
+function reply(body: WhatsAppHealth) {
   return NextResponse.json(body, { headers: CACHE_HEADERS })
 }
 
@@ -21,6 +27,9 @@ const EMPTY: Omit<PhoneHealth, 'state'> = {
   quality: 'UNKNOWN',
   limit: null,
 }
+
+const SESSION_HEALTH_COLUMNS =
+  'status, phone_e164, push_name, me_jid, last_connected_at, last_disconnect_code, last_error, reconnect_attempts'
 
 export async function GET() {
   try {
@@ -31,11 +40,26 @@ export async function GET() {
 
     const { data: config } = await supabaseAdmin()
       .from('whatsapp_config')
-      .select('phone_number_id, access_token, status')
+      .select('provider, phone_number_id, access_token, status')
       .eq('account_id', accountId)
       .maybeSingle()
 
-    if (!config || config.status !== 'connected' || !config.phone_number_id) {
+    if (!config) {
+      return reply({ state: 'disconnected', ...EMPTY })
+    }
+
+    // WhatsApp Web (Baileys) accounts have no Meta phone number or token:
+    // their health is the worker session state in `whatsapp_sessions`.
+    if (normalizeProvider(config.provider) === 'baileys') {
+      const { data: session } = await supabaseAdmin()
+        .from('whatsapp_sessions')
+        .select(SESSION_HEALTH_COLUMNS)
+        .eq('account_id', accountId)
+        .maybeSingle()
+      return reply(baileysHealthFromRow((session ?? null) as SessionHealthRow | null))
+    }
+
+    if (config.status !== 'connected' || !config.phone_number_id) {
       return reply({ state: 'disconnected', ...EMPTY })
     }
 

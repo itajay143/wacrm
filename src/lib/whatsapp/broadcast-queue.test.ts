@@ -442,6 +442,49 @@ describe('enqueuePendingBroadcastRecipients', () => {
     });
   });
 
+  it('enqueues a LID-only contact by its WhatsApp Web JID', async () => {
+    const { db, state } = fixture({
+      broadcast_recipients: [
+        {
+          id: 'r-lid',
+          broadcast_id: 'bc-1',
+          status: 'pending',
+          created_at: '2027-01-01T00:00:01Z',
+          template_params: ['Lid'],
+          contact: { phone: '', wa_lid: '123456789012345@lid' },
+        },
+        {
+          id: 'r-jid',
+          broadcast_id: 'bc-1',
+          status: 'pending',
+          created_at: '2027-01-01T00:00:02Z',
+          template_params: ['Jid'],
+          contact: { phone: '', wa_jid: '15551230000@s.whatsapp.net' },
+        },
+        {
+          id: 'r-none',
+          broadcast_id: 'bc-1',
+          status: 'pending',
+          created_at: '2027-01-01T00:00:03Z',
+          template_params: [],
+          contact: { phone: '', wa_jid: null, wa_lid: null },
+        },
+      ],
+    });
+    const result = await enqueuePendingBroadcastRecipients(db, {
+      accountId: 'acct-1',
+      broadcastId: 'bc-1',
+    });
+    expect(result).toMatchObject({ enqueued: 2, unsendable: 1, remaining: 0 });
+    const queue = state.tables[OUTBOUND_QUEUE_TABLE];
+    expect(queue.map((q) => (q.payload as { to: string }).to)).toEqual([
+      '123456789012345@lid',
+      '15551230000@s.whatsapp.net',
+    ]);
+    const failed = state.tables.broadcast_recipients.find((r) => r.id === 'r-none');
+    expect(failed).toMatchObject({ status: 'failed' });
+  });
+
   it('is idempotent on a second call while the worker has not finished', async () => {
     const { db, state } = fixture();
     const first = await enqueuePendingBroadcastRecipients(db, {

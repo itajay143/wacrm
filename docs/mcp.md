@@ -23,7 +23,9 @@ from the account's library (Meta-approved for Cloud API accounts,
 locally stored for WhatsApp Web accounts); the 24-hour window is a
 product guardrail for both; and `send_broadcast` on WhatsApp Web
 accounts is queued and paced by the worker, so poll `get_broadcast` for
-progress.
+progress. Text sends work over WhatsApp Web today; template, media and
+interactive sends over WhatsApp Web return `baileys_unsupported` (501)
+until the post-merge wiring pass lands.
 
 ## Quick start
 

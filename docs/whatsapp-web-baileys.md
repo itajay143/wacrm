@@ -1,13 +1,21 @@
 # WhatsApp Web (Baileys) provider
 
-> **Status — Phase 2 implemented.** The worker service, session manager,
-> auth-state store, QR pairing, admin session API/UI and text
-> send/receive path are in the repository. The Cloud API remains the
-> default and every existing account keeps working unchanged. Media,
-> local templates and interactive messages over Baileys, inbound media
-> download and broadcast enqueueing land in later phases; until then
-> those calls fail with a typed "not available yet" error rather than
-> silently falling back to Meta.
+> **Status — Phases 1–4 implemented.** The worker service, session
+> manager, auth-state store, QR pairing, admin session API/UI, shared
+> inbound pipeline, identity helpers, local templates, the provider-aware
+> 24-hour guardrail and the app-side broadcast queue are in the
+> repository. The Cloud API remains the default and every existing
+> account keeps working unchanged.
+>
+> **Wiring status:** text send/receive, reactions and typing work end to
+> end over WhatsApp Web. The media persistence, status/receipt, template
+> rendering and interactive helpers are implemented and unit-tested, but
+> the post-merge wiring pass still has to connect them to the worker's
+> event normalizer / outbound queue and to `transport-baileys.ts`
+> (see [Wiring status](#wiring-status-after-phases-14)). Until that
+> lands, media, template and interactive sends over Baileys fail with a
+> typed `baileys_unsupported` (501) error rather than silently falling
+> back to Meta.
 
 wacrm can run a WhatsApp number through the **official Meta Cloud API**
 (`provider = 'cloud_api'`, default) or through **WhatsApp Web via
@@ -94,7 +102,8 @@ replica only** (with a startup warning and a DB lease).
 - **Pinned dependencies** — `baileys` `7.4.0`, `qrcode` `1.5.4`, `pg`
   `8.23.1` (plus `@types/qrcode`, `@types/pg`) are exact-pinned in
   `package.json`. CI runs `npm audit --omit=dev --audit-level=high` as a
-  separate **Dependency audit (production)** job. The worker is bundled
+  separate **Dependency audit (production)** job for both the root app
+  and the published `mcp-server` package. The worker is bundled
   with `esbuild` (`npm run worker:build` → `dist/worker/index.mjs`,
   npm packages external).
 - **Schema** — additive, idempotent migrations:
@@ -113,9 +122,15 @@ replica only** (with a startup warning and a DB lease).
   - `078_whatsapp_commands_queue.sql` — `whatsapp_session_commands`,
     `whatsapp_outbound_queue`, their claim/complete RPCs, and an updated
     `redeem_invitation` that also guards the new account-scoped tables.
+  - `079_whatsapp_templates_local.sql` — `message_templates.source`
+    (`meta` default / `local`, CHECK) and
+    `whatsapp_config.enforce_24h_window` (boolean, default true; member
+    read grant, service-role write).
   - `080_messages_provider_key.sql` — `messages.provider` and
     `messages.whatsapp_message_key` (Baileys key JSONB) plus a partial
     expression index.
+  - `081_contacts_jid_lid.sql` — `contacts.wa_jid` / `contacts.wa_lid`
+    with per-account partial unique indexes.
   All are covered by `supabase/ci/verify-schema.sql`,
   `secret-columns-checks.sql` and `new-project-grants-after.sql`.
 - **Shared inbound pipeline** — `src/lib/whatsapp/inbound-pipeline.ts`
@@ -131,9 +146,55 @@ replica only** (with a startup warning and a DB lease).
   `WhatsAppTransport` and `getTransport(accountId, options)` reading
   `whatsapp_config.provider`. `transport-meta.ts` wraps the Meta calls
   unchanged; `transport-baileys.ts` sends text, reactions and typing
-  through the worker's internal RPC. Media, template and interactive
-  methods throw `BaileysUnsupportedError` (HTTP 501,
-  `baileys_unsupported`) — never a silent Meta fallback.
+  through the worker's internal RPC (with quoted-message keys for
+  replies). Media, template and interactive methods currently throw
+  `BaileysUnsupportedError` (HTTP 501, `baileys_unsupported`) — never a
+  silent Meta fallback.
+- **Identity (Phase 3)** — `src/lib/whatsapp/jid.ts` (PN/LID parsing,
+  `areJidsSameUser`, target resolution), `wa-identity.ts` (contact
+  send-target resolution: phone → PN JID → stored LID), `phone-utils.ts`
+  JID helpers, and `inbound-pipeline.ts` contact resolution by
+  `wa_jid` / `wa_lid` with write-back on match (Cloud API rows never
+  write those columns).
+- **Message keys, status and interactive helpers (Phase 3)** —
+  `message-keys.ts` (Baileys key lookup for replies/reactions/quotes),
+  `baileys-status.ts` (message status + receipt normalization onto the
+  existing status ladder), `baileys-interactive.ts` (native
+  reply-buttons/list payloads, localized numbered-text fallback, inbound
+  button/list/numeric reply normalization), `baileys-errors.ts`
+  (send/disconnect/rate-limit errors → `error_code`/`error_title`/
+  `error_details` + actionable explanation), `interactive-limits.ts`
+  (provider-neutral limits).
+- **Media helpers (Phase 3)** — `baileys-media.ts` (MIME allow-list,
+  16 MB cap, deterministic object names, placeholders) and
+  `worker/media.ts` (download + decrypt via `downloadMediaMessage`,
+  upload to private `chat-media/account-<id>/inbound/`, placeholder with
+  reason on failure).
+- **Local templates (Phase 4)** — `template-render.ts` renders a
+  `message_templates` row + params into media/text/buttons parts
+  (quick-reply buttons native when they fit the limits, otherwise a
+  localized numbered-text fallback; URL/phone/copy buttons appended as
+  text lines). Template routes are provider-aware: for `baileys`
+  accounts submit/edit/delete store `source = 'local'` rows as
+  `APPROVED` with no Meta calls, sync is a no-op, and the manager /
+  picker / broadcast wizard switch to local-mode copy. Cloud API
+  accounts keep the Meta lifecycle unchanged.
+- **24-hour guardrail (Phase 4)** — `session-window.ts` centralizes the
+  customer-service window; enforced by default for both providers,
+  per-account off switch `whatsapp_config.enforce_24h_window` (admin
+  `PATCH /api/whatsapp/provider`) and global kill switch
+  `WHATSAPP_ENFORCE_24H_WINDOW=false|0|off`. The inbox timer/template
+  gate and composer honour it.
+- **Broadcast queue (Phase 4)** — `broadcast-queue.ts` builds queue
+  payloads (rendered template snapshot, sanitized params, idempotency
+  key) and writes `whatsapp_outbound_queue` rows. For `baileys` accounts
+  `POST /api/whatsapp/broadcast` and `/resume` enqueue recipients and
+  return `202`; `POST/GET /api/whatsapp/broadcast/{id}/queue` re-queues
+  failed/cancelled recipients and reports progress; the wizard hook and
+  broadcast detail page poll the queue instead of driving browser
+  batches. Cloud API accounts keep the existing browser/Meta path.
+  `src/app/api/whatsapp/provider` exposes `{provider, local_templates,
+  enforce_24h_window}` (member read; admin PATCH).
 - **Worker service** (`worker/`):
   - `session.ts` — `BaileysSession`: `makeWASocket` with
     `autoConnect: false`, `reconnect: false`, `syncFullHistory: false`,
@@ -150,6 +211,10 @@ replica only** (with a startup warning and a DB lease).
   - `event-normalizer.ts` — text inbound (`conversation` /
     `extendedTextMessage`) plus placeholders for non-text; ignores
     `fromMe`, groups, broadcasts, newsletters; maps PN/LID identities.
+    The full Baileys → normalized-event translation (media, reactions,
+    receipts, interactive replies, quotes) lives in
+    `src/lib/whatsapp/baileys-events.ts` + `baileys-status.ts` and is
+    ready to replace this text-only path in the wiring pass.
   - `event-forwarder.ts` — retrying HTTP sink to the app; embedded mode
     uses a direct pipeline sink.
   - `command-consumer.ts` — claims `whatsapp_session_commands` rows
@@ -159,7 +224,9 @@ replica only** (with a startup warning and a DB lease).
     rows with a lease, paces per account (token bucket), sends text and
     reactions, marks other kinds failed as unsupported, requeues
     retryable failures with exponential backoff and fails terminal
-    errors/exhausted attempts.
+    errors/exhausted attempts. Template queue rows produced by the Phase
+    4 broadcast enqueue are picked up once the wiring pass renders and
+    dispatches them (`template-render.ts`).
   - `internal-server.ts` — authenticated internal HTTP server.
   - `runtime.ts`, `index.ts`, `embedded.ts` — shared runtime assembly,
     standalone entry with graceful shutdown, embedded fallback.
@@ -177,11 +244,12 @@ replica only** (with a startup warning and a DB lease).
 
 Apply, in order, before restarting on this version:
 `075_whatsapp_provider.sql`, `076_whatsapp_sessions.sql`,
-`077_whatsapp_auth_state.sql`, `078_whatsapp_commands_queue.sql` and
-`080_messages_provider_key.sql`. All are additive and idempotent. The
-new code reads/writes the new tables and the `messages` columns, so they
-must exist first. `076`–`078` are verified by replaying every migration
-on a clean Postgres 16 database and by the CI SQL checks.
+`077_whatsapp_auth_state.sql`, `078_whatsapp_commands_queue.sql`,
+`079_whatsapp_templates_local.sql`, `080_messages_provider_key.sql` and
+`081_contacts_jid_lid.sql`. All are additive and idempotent. The new
+code reads/writes the new tables and columns, so they must exist first.
+The migrations are verified by replaying every migration on a clean
+Postgres 16 database and by the CI SQL checks.
 
 ## Worker deployment
 
@@ -235,6 +303,7 @@ Environment variables (names only — never commit values):
 | `WHATSAPP_QUEUE_POLL_MS` | Outbound-queue poller interval (default 1000) |
 | `WHATSAPP_EVENT_MAX_ATTEMPTS` | Event-forward retry attempts (default 5) |
 | `WHATSAPP_SEND_RATE_PER_SEC`, `WHATSAPP_SEND_BURST` | Per-account pacing for the outbound queue (default 1/s, burst 3) |
+| `WHATSAPP_ENFORCE_24H_WINDOW` | Global kill switch for the 24-hour customer-service guardrail (`false`/`0`/`off` disables it for every account; default enforced) |
 
 Meta variables (`META_APP_SECRET`, `META_APP_ID`, `META_API_VERSION`,
 `WHATSAPP_TEMPLATES_DRY_RUN`) stay required while any Cloud API account
@@ -331,15 +400,96 @@ logout clears auth state and identity. Sessions that were
 "pair this number again" error. Leases are renewed by a heartbeat; a
 lease lost to another worker stops the local session.
 
-## Outbound queue (foundation)
+## Templates, interactive messages and the 24-hour window
 
-`whatsapp_outbound_queue` (migration 078) is consumed by the worker:
-claim with a lease, pace per account, send text and reactions through
-the session manager, complete as `sent` with the provider result,
-requeue retryable failures with exponential backoff, or fail terminal
-errors / exhausted attempts. Media, template and interactive rows are
-marked `failed` with an unsupported message until their phases land.
-Broadcast enqueueing itself is Phase 4; the queue is ready.
+- **Local templates.** For `baileys` accounts the template library is
+  local: `POST /api/whatsapp/templates/submit` validates against the
+  product limits (no Meta review-only fields), inserts
+  `source = 'local'`, `status = 'APPROVED'`, `meta_template_id = null`
+  and never calls Meta; `PATCH`/`DELETE` edit the local row; `sync` is a
+  200 no-op. The table, picker, broadcast/automation/flow/API/MCP
+  contracts and `UNIQUE(account_id, name, language)` are unchanged.
+  Cloud API accounts keep the Meta submit/sync/approval lifecycle.
+- **Renderer.** `template-render.ts` turns a template row + params into
+  media/text/buttons parts: header text/media, substituted body,
+  footer, quick-reply buttons native when they fit the interactive
+  limits (≤3, ≤20-char labels, body ≤1024, no media header) and a
+  localized numbered-text fallback otherwise; URL/phone/copy-code
+  buttons become text lines. Broadcast queue payloads carry a rendered
+  template snapshot; `transport-baileys.sendTemplate` will use the same
+  renderer in the wiring pass.
+- **Interactive messages.** The stored `InteractiveMessagePayload` and
+  its limits are unchanged (`interactive-limits.ts`). Native Baileys
+  reply-buttons/list content, numbered-text fallback and inbound
+  response normalization (`buttonsResponseMessage`,
+  `listResponseMessage`, `templateButtonReplyMessage`, numeric replies)
+  live in `baileys-interactive.ts`, producing the same
+  `interactive_reply_id` / `content_text` the Cloud API webhook
+  produces so flows `collect_input`, automations `wait_for_reply` and
+  the inbox render unchanged.
+- **24-hour guardrail.** WhatsApp Web has no Meta-enforced
+  customer-service window; wacrm keeps its existing 24-hour timer and
+  template gate as a configurable product guardrail for both providers
+  (default enforced). `whatsapp_config.enforce_24h_window` (admin
+  `PATCH /api/whatsapp/provider`) and the global
+  `WHATSAPP_ENFORCE_24H_WINDOW=false|0|off` can turn it off per account
+  or deployment. The inbox shows a guardrail-off badge and
+  provider-aware copy.
+- **Inbound media.** Baileys media is encrypted inside the message and
+  downloadable only with its keys, so persistence at ingest is
+  mandatory for Baileys accounts (`worker/media.ts` → private
+  `chat-media/account-<id>/inbound/`, deterministic names, 16 MB cap and
+  MIME allow-list, readable placeholder + `error_*` columns on failure).
+  `mirror_inbound_media` remains a Cloud API toggle; the Baileys path
+  always stores the file and serves it through the existing
+  `/api/media/...` proxy.
+
+## Broadcasts over the queue
+
+For `baileys` accounts the browser no longer drives batches:
+
+- `POST /api/whatsapp/broadcast` and
+  `POST /api/whatsapp/broadcast/{id}/resume` enqueue the recipients into
+  `whatsapp_outbound_queue` (idempotency key
+  `broadcast:<broadcastId>:<recipientId>`) and return `202` with queued
+  counts. `POST /api/whatsapp/broadcast/{id}/queue` re-queues
+  failed/cancelled recipients; `GET` returns queue depth and recipient
+  counts.
+- The worker's outbound queue claims rows with a lease, paces per
+  account (`WHATSAPP_SEND_RATE_PER_SEC` / `WHATSAPP_SEND_BURST`),
+  retries retryable failures with exponential backoff and fails
+  terminal errors. The queue currently executes text and reaction rows;
+  the wiring pass adds the template renderer and broadcast-recipient /
+  aggregate count updates for template rows.
+- The wizard hook and broadcast detail page poll queue progress; the
+  broadcast tables, wizard, statuses, resume endpoint and public
+  API/MCP contracts stay unchanged. Cloud API accounts keep the
+  existing browser-batch / `after()` fan-out.
+
+## Wiring status after Phases 1–4
+
+The following pieces are implemented and unit-tested but need the
+post-merge wiring pass before they work end to end on a live number:
+
+1. **Worker inbound normalizer** — `worker/event-normalizer.ts` is
+   text-only (non-text becomes a placeholder). Replace it with the full
+   translation in `src/lib/whatsapp/baileys-events.ts` +
+   `baileys-status.ts`, persisting media first with `worker/media.ts`.
+2. **Worker outbound queue** — add template rows (render with
+   `template-render.ts`, dispatch parts, update `broadcast_recipients`
+   and call `finalizeBroadcastStatus`) and media/interactive kinds;
+   text and reactions already work.
+3. **`transport-baileys.ts`** — wire `sendMedia`, `sendTemplate`
+   (via `template-render.ts`), `sendInteractiveButtons` and
+   `sendInteractiveList` (via `baileys-interactive.ts`) through the
+   worker RPC; today they throw `BaileysUnsupportedError` (501).
+4. **Worker session** — expose the matching `sendMedia` / template /
+   interactive primitives on `BaileysSession`.
+
+Everything else — pairing, text send/receive, reactions, typing,
+identity write-back, local template CRUD/UI, the 24-hour guardrail, the
+app-side broadcast enqueue/polling, and the Cloud API paths — is wired
+today.
 
 ## Manual verification checklist (live deployment)
 
@@ -371,9 +521,12 @@ applied and a real WhatsApp number; they are not covered by CI.
    phone, the row stores `provider = 'baileys'` and
    `whatsapp_message_key`. Reactions and typing indicators work from
    the inbox.
-7. **Unsupported paths** — sending media/template/interactive from a
-   Baileys account returns a clear "not available yet" error (501),
-   not a Meta call.
+7. **Unsupported paths (before the wiring pass)** — sending media /
+   template / interactive from a Baileys account returns a clear
+   "not available yet" error (501), not a Meta call. After the wiring
+   pass, run the media, template, interactive and broadcast checks in
+   the [verification doc](./whatsapp-web-baileys-verification.md) and
+   the rollout soak checklist instead.
 8. **Restart reconnect** — restart the worker container; the session
    resumes automatically from the auth store and status returns to
    `connected` without a new QR.
@@ -389,26 +542,39 @@ applied and a real WhatsApp number; they are not covered by CI.
     `ENABLE_EMBEDDED_WHATSAPP_WORKER=true` and no `WHATSAPP_WORKER_URL`,
     health reports `embedded: true` and pairing/send/receive work the
     same way.
+12. **Local templates** — on a Baileys account create a template in
+    Settings → Templates (text/image header, variables, quick replies):
+    it is saved `Active` (`source = local`) with no Meta call, appears in
+    the picker, and the template manager hides Meta-only fields and
+    sync.
+13. **24-hour guardrail** — the inbox timer/template gate is enforced by
+    default; an admin can turn it off for the account
+    (`PATCH /api/whatsapp/provider {"enforce_24h_window": false}`) or
+    the deployment with `WHATSAPP_ENFORCE_24H_WINDOW=false`, after which
+    the composer stays enabled and shows the guardrail-off badge.
+14. **Broadcast enqueue** — start a broadcast on a Baileys account; the
+    API returns `202` with queued counts, the recipients land in
+    `whatsapp_outbound_queue`, and the detail page polls queue status.
+    Template dispatch itself completes with the wiring pass (step 2
+    above).
 
-## Planned for later phases
+## Verification and rollout
 
-- **Inbound media, non-text content and contacts identity (Phase 3):**
-  download inbound media to the private `chat-media` bucket at ingest
-  (mandatory for Baileys, since message keys are the only way to decrypt
-  later), map all message types, store full JID/LID identity on
-  contacts. Phase 2 normalizes text and inserts placeholders for
-  non-text; LID-only senders are keyed on their full LID JID in
-  `wa_user_id`.
-- **Templates and interactive messages (Phase 3/4):** local templates in
-  `message_templates` without Meta approval, rendered to text/media/
-  interactive content; native interactive payloads where supported,
-  numbered-text fallback otherwise. The 24-hour timer/template gate
-  stays as a product/compliance guardrail.
-- **Broadcast enqueueing (Phase 4):** dashboard/API/resume broadcasts
-  for Baileys accounts enqueue into `whatsapp_outbound_queue` and the
-  browser polls status instead of driving batches. Existing broadcast
-  tables, wizard, statuses, resume endpoint and public API/MCP contracts
-  stay unchanged.
+- **Automated:** `npm test` (unit/route/SQL-adjacent tests), `npm run
+  typecheck`, `npm run lint`, `npm run build`, the CI **Dependency
+  audit (production)** job (root app + `mcp-server`), and the
+  `supabase/ci/*.sql` checks run by the Migrations workflow.
+- **Live verification harness:** `npm run verify:whatsapp-web` checks
+  app/worker health, schema facts for migrations `075`–`081`, per-account
+  session status and an optional guarded API v1 smoke send. See
+  [docs/whatsapp-web-baileys-verification.md](./whatsapp-web-baileys-verification.md)
+  for the audit §8.1 coverage matrix and the harness options.
+- **Rollout and rollback:** staged rollout stages, the soak checklist
+  (S1–S34), the rollback drill (flip `provider` back to `cloud_api`),
+  monitoring queries and the Meta-sunset criteria live in
+  [docs/whatsapp-web-baileys-rollout.md](./whatsapp-web-baileys-rollout.md)
+  and the short
+  [quick-start](./whatsapp-web-baileys-quickstart.md).
 
 ## Dependency pinning and upgrade cadence
 
@@ -449,6 +615,13 @@ applied and a real WhatsApp number; they are not covered by CI.
   network.
 - **Sends fail with `whatsapp_provider_unavailable`** — the app cannot
   reach the worker or `WHATSAPP_WORKER_URL`/`WHATSAPP_WORKER_SECRET` are
-  missing; check the worker service and the app's env. Media/template/
-  interactive sends over Baileys fail with `baileys_unsupported` (501)
-  until their phases land — use the Cloud API provider for those.
+  missing; check the worker service and the app's env.
+- **`whatsapp_not_connected` (503)** — the session is not connected
+  (disconnected, pairing, logged out, banned or in conflict); check the
+  session status panel or `whatsapp_sessions`.
+- **`baileys_unsupported` (501)** — media, template or interactive
+  sends over Baileys before the wiring pass described above; use the
+  Cloud API provider until then.
+- **`baileys_error` (400/409/502)** — the worker rejected the send; 409
+  means another worker holds the session lease, 400 a bad request. The
+  error details and `baileys-errors.ts` explain the provider code.

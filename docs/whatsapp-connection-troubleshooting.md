@@ -265,10 +265,16 @@ error. Do not keep retrying: the worker stops the session on 403.
 
 - Sends for a `baileys` account go to the worker. If the session is
   disconnected, logged out or banned, sends fail with a provider error
-  and queued broadcast recipients pause until the session is back.
+  (`whatsapp_not_connected`, 503) and queued broadcast recipients wait
+  until the session is back.
 - If single sends fail immediately with `whatsapp_provider_unavailable`,
   the worker is down or unreachable; check the worker container and its
   `/health` endpoint on the internal network.
+- `baileys_unsupported` (501) means the message type (media, template or
+  interactive) is not available over WhatsApp Web in this build yet —
+  see the wiring status in
+  [WhatsApp Web (Baileys)](./whatsapp-web-baileys.md#wiring-status-after-phases-14).
+  Text, reactions and typing work today.
 - Broadcast sends are paced per account (rate limit + randomized delay
   + retry/backoff); a large broadcast draining slowly is expected. Poll
   the broadcast status in the dashboard or `GET /api/v1/broadcasts/{id}`.

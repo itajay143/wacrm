@@ -362,6 +362,11 @@ below with the exact external prerequisites.
 
 ### Local verification executed in Phase 19
 
+- **Full local suite on final main:** `npm test` 321 files / 3,673
+  tests passed; `npx tsc --noEmit` clean; `npm run lint` 0 errors
+  (40 pre-existing warnings); `npm run build` passed with CI dummy
+  build args; `npm run worker:build` passed (275,758 bytes / 269.3 kb,
+  45 modules, bundle guard green).
 - **Static config checks:** `scripts/deploy-config.test.ts` (6 tests)
   guards Dockerfile stages/build args/scripts copy, Compose worker
   profile/healthchecks/internal-only port/pinned URLs/`stop_grace_period`,

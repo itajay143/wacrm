@@ -1154,6 +1154,43 @@ describe('BaileysSession outbound Phase 3/4 sends', () => {
     expect(mediaContent.caption).toContain('Reply with a number')
   })
 
+  it('marks a multi-part template failure after the first part as partial and non-retryable', async () => {
+    ctx.sock.sendMessage
+      .mockResolvedValueOnce({
+        key: { remoteJid: '15551230000@s.whatsapp.net', id: 'TPL-P1', fromMe: true },
+        messageTimestamp: 1_700_000_200,
+      })
+      .mockRejectedValueOnce({
+        message: 'rate-overlimit',
+        output: { statusCode: 500 },
+      })
+    const err = (await ctx.session
+      .sendTemplate({
+        to: '15551230000',
+        templateName: 'long-promo',
+        template: {
+          id: 'tpl-long',
+          user_id: 'user-1',
+          name: 'long-promo',
+          category: 'Marketing',
+          language: 'en',
+          header_type: 'image',
+          header_media_url: '/api/media/chat-media/account-acc-1/inbound/promo.jpg',
+          body_text: 'x'.repeat(1100),
+          created_at: '2027-01-01T00:00:00Z',
+        },
+      })
+      .catch((e: unknown) => e)) as {
+      code: string
+      retryable: boolean | null
+      message: string
+    }
+    expect(ctx.sock.sendMessage).toHaveBeenCalledTimes(2)
+    expect(err.code).toBe('send_failed')
+    expect(err.retryable).toBe(false)
+    expect(err.message).toContain('partially sent')
+  })
+
   it('reloads a missing template snapshot through the template loader and fails on render errors', async () => {
     const loadTemplate = vi.fn(async ({ name }: { name: string }) =>
       name === 'hello'

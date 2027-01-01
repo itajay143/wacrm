@@ -200,7 +200,7 @@ describe('GET /api/automations/cron', () => {
 
       const res = await call();
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ processed: 1, expired: 0, requeued: 0 });
+      expect(await res.json()).toEqual({ processed: 1, expired: 0, requeued: 0, scheduled: 0 });
       expect(h.claimPendingExecution).toHaveBeenCalledTimes(1);
       expect(h.claimPendingExecution).toHaveBeenCalledWith('pe-1');
       expect(h.resumePendingExecution).toHaveBeenCalledTimes(1);

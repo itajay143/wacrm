@@ -123,6 +123,7 @@ beforeEach(() => {
     assigned_agent_id: null,
     ai_autoreply_disabled: false,
     ai_reply_count: 0,
+    status: 'open',
   }
   h.state.autoResponders = []
   h.state.claim = true
@@ -220,6 +221,7 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
       assigned_agent_id: 'agent-9',
       ai_autoreply_disabled: false,
       ai_reply_count: 0,
+      status: 'open',
     }
     await dispatchInboundToAiReply(ARGS)
     expect(h.engineSendText).not.toHaveBeenCalled()
@@ -231,16 +233,34 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
       assigned_agent_id: null,
       ai_autoreply_disabled: true,
       ai_reply_count: 0,
+      status: 'open',
     }
     await dispatchInboundToAiReply(ARGS)
     expect(h.engineSendText).not.toHaveBeenCalled()
   })
+
+  it.each(['pending', 'closed'])(
+    'skips when the conversation status is %s (e.g. after a flow handoff)',
+    async (status) => {
+      h.state.conv = {
+        assigned_agent_id: null,
+        ai_autoreply_disabled: false,
+        ai_reply_count: 0,
+        status,
+      }
+      await dispatchInboundToAiReply(ARGS)
+      expect(h.generateReply).not.toHaveBeenCalled()
+      expect(h.engineSendText).not.toHaveBeenCalled()
+      expect(h.sendTypingIndicator).not.toHaveBeenCalled()
+    },
+  )
 
   it('skips when the per-conversation cap is reached', async () => {
     h.state.conv = {
       assigned_agent_id: null,
       ai_autoreply_disabled: false,
       ai_reply_count: 3,
+      status: 'open',
     }
     await dispatchInboundToAiReply(ARGS)
     expect(h.engineSendText).not.toHaveBeenCalled()

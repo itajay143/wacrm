@@ -103,6 +103,7 @@ beforeEach(() => {
     assigned_agent_id: null,
     ai_autoreply_disabled: false,
     ai_reply_count: 0,
+    status: 'open',
   };
   h.state.autoResponders = [];
   h.state.claim = true;

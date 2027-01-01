@@ -1408,7 +1408,7 @@
         "tagLabel": "Etiqueta",
         "modeLabel": "Modo",
         "modes": {
-          "round_robin": "Rotativo",
+          "round_robin": "Primer miembro",
           "specific": "Agente específico"
         },
         "agentLabel": "Agente",
@@ -1561,6 +1561,9 @@
         "varKeyHelp": "Interpólala en preguntas posteriores y notas de transferencia con",
         "advanceAfterCapture": "Después de capturar, avanzar a",
         "internalNote": "Nota interna (para el agente que la tome)",
+        "assignToLabel": "Asignar a (opcional)",
+        "assignToPlaceholder": "Elige un compañero…",
+        "unassignedQueue": "Cola sin asignar (cualquier agente puede tomarla)",
         "endNodeHelp": "Nodo terminal. Cuando el ejecutor llega a este nodo, la ejecución se marca como completada. No requiere configuración.",
         "bodyText": "Texto del cuerpo",
         "footerText": "Pie (opcional, 60 caracteres)",
@@ -3062,7 +3065,7 @@
       "headerEmpty": "El encabezado {kind} está vacío.",
       "headerTooLarge": "El encabezado {kind} pesa más de {max} MB, que es el límite de Meta.",
       "headerTextValueRequired": "La variable {var} del encabezado de texto requiere un valor; envía headerText.",
-      "mediaHeaderSendSource": "El encabezado {type} requiere un enlace o id de medio al enviar; define header_media_url en la plantilla o envía headerMediaUrl/headerMediaId.",
+      "mediaHeaderSendSource": "El encabezado {type} requiere un enlace de medio al enviar; define header_media_url en la plantilla o envía headerMediaUrl.",
       "bodyValuesMissing": "El cuerpo tiene {count} variable(s), pero solo se proporcionaron {got} valor(es).",
       "urlButtonParamRequired": "El botón URL #{n} usa {var}; requiere un valor en buttonParams[{index}].",
       "localMediaHeaderRequiresUrl": "El encabezado {type} requiere una URL de medio (header_media_url)."

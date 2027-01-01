@@ -40,6 +40,7 @@ import {
   engineSendText,
 } from "./meta-send";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
+import { runAutomationsForTrigger } from "@/lib/automations/engine";
 import { addContactTagAndDispatch } from "@/lib/contacts/tag-events";
 import { removeContactTag } from "@/lib/contacts/tag-write";
 import { checkRunTimeout, markRunTimedOut, type RunTimeoutCheck } from "./timeout";
@@ -501,6 +502,9 @@ async function executeHandoff(
   const note = interpolateOptionalVars(cfg.note, run.vars);
   const convUpdate: Record<string, unknown> = {
     status: "pending",
+    // A handoff means a human owns the thread now: pause the AI
+    // auto-reply bot even when no specific agent was assigned.
+    ai_autoreply_disabled: true,
     updated_at: new Date().toISOString(),
   };
   if (cfg.assign_to) convUpdate.assigned_agent_id = cfg.assign_to;
@@ -509,6 +513,17 @@ async function executeHandoff(
       .from("conversations")
       .update(convUpdate)
       .eq("id", run.conversation_id);
+    if (cfg.assign_to && run.contact_id) {
+      await runAutomationsForTrigger({
+        accountId: run.account_id,
+        triggerType: "conversation_assigned",
+        contactId: run.contact_id,
+        context: {
+          conversation_id: run.conversation_id,
+          agent_id: cfg.assign_to,
+        },
+      });
+    }
   }
   await logEvent(db, run.id, "handoff", node.node_key, {
     note: note ?? null,
@@ -1201,7 +1216,11 @@ async function handleReplyForActiveRun(
     if (run.conversation_id) {
       await db
         .from("conversations")
-        .update({ status: "pending", updated_at: new Date().toISOString() })
+        .update({
+          status: "pending",
+          ai_autoreply_disabled: true,
+          updated_at: new Date().toISOString(),
+        })
         .eq("id", run.conversation_id);
     }
     await logEvent(db, run.id, "handoff", run.current_node_key, {

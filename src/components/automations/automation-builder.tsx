@@ -285,15 +285,7 @@ function ResourcesProvider({ children }: { children: ReactNode }) {
     // actually be sent (anything else 400s at send time), matching the
     // broadcast picker.
     void (async () => {
-      // Templates are split by provider source: Baileys sends local rows,
-      // Cloud API sends Meta rows (same split as the broadcast picker).
-      const providerView = await fetch("/api/whatsapp/provider", {
-        cache: "no-store",
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .catch(() => null)
-      const templateSource =
-        providerView?.local_templates === true ? "local" : "meta"
+      // Templates are local rows on WhatsApp Web.
       const [tagsRes, templatesRes, customFieldsRes, pipelinesRes, stagesRes] =
         await Promise.all([
           supabase.from("tags").select("*").order("name"),
@@ -301,7 +293,7 @@ function ResourcesProvider({ children }: { children: ReactNode }) {
             .from("message_templates")
             .select("*")
             .eq("status", "APPROVED")
-            .eq("source", templateSource)
+            .eq("source", "local")
             .order("name"),
           supabase.from("custom_fields").select("*").order("field_name"),
           supabase.from("pipelines").select("id, name").order("name"),

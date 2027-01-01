@@ -9,18 +9,16 @@
 //   - "Retry failed" — the reporter's ask.
 //   - Both at once (`scope: 'all'`).
 //
-// Responds 202 as soon as the pass is claimed and planned; the fan-out
-// runs in `after()`. Poll the broadcast row for progress, same as the
-// public API's create endpoint.
+// Responds 202 as soon as the pass is claimed, planned and enqueued for
+// the worker. Poll the broadcast row for progress, same as the public
+// API's create endpoint.
 // ============================================================
 
 import { NextResponse } from 'next/server';
-import { after } from 'next/server';
 
 import { requireRole, toErrorResponse } from '@/lib/auth/account';
 import {
   BroadcastError,
-  deliverBroadcast,
   enqueueBroadcastPlan,
   finalizeBroadcastStatus,
 } from '@/lib/whatsapp/broadcast-core';
@@ -53,14 +51,12 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   let claimedId: string | null = null;
-  let accountIdForCleanup: string | null = null;
 
   try {
     // Same gate as the batch send endpoint: running a broadcast is a
     // write, and viewers are read-only. Resuming is no different — it
     // puts real messages on real phones.
     const { supabase, accountId, userId } = await requireRole('agent');
-    accountIdForCleanup = accountId;
 
     const limit = checkRateLimit(
       `broadcast-resume:${userId}`,
@@ -108,69 +104,31 @@ export async function POST(
 
     const admin = supabaseAdmin();
 
-    // Baileys: enqueue synchronously so the response reports what was
-    // actually queued (not just planned) and an all-skipped / empty pass
-    // can settle the broadcast immediately. The worker sends in the
+    // Enqueue synchronously so the response reports what was actually
+    // queued (not just planned) and an all-skipped / empty pass can
+    // settle the broadcast immediately. The worker sends in the
     // background and finalizes when the queue drains.
-    if (plan.provider === 'baileys') {
-      if (force) {
-        await cancelActiveBroadcastQueueRows(admin, accountId, id);
-      }
-      const enqueued = await enqueueBroadcastPlan(admin, plan);
-      await markBroadcastSending(supabase, id);
-      const queued = enqueued.enqueued + enqueued.requeued;
-      if (queued === 0 && enqueued.skipped === 0) {
-        await finalizeBroadcastStatus(admin, accountId, id).catch(() => {});
-      }
-      claimedId = null;
-      await releaseBroadcastDelivery(admin, id).catch(() => {});
-      return NextResponse.json(
-        {
-          success: true,
-          broadcast_id: id,
-          scope,
-          force,
-          resuming: plan.planned.length,
-          queued,
-          skipped: enqueued.skipped,
-          remaining,
-          unsendable,
-        },
-        { status: 202 }
-      );
+    if (force) {
+      await cancelActiveBroadcastQueueRows(admin, accountId, id);
     }
-
+    const enqueued = await enqueueBroadcastPlan(admin, plan);
     await markBroadcastSending(supabase, id);
-    claimedId = null; // ownership passes to the after() block
-
-    // Service-role client for the fan-out: it outlives the request, and
-    // every id in the plan was already resolved through an
-    // account-scoped read above.
-    after(async () => {
-      try {
-        await deliverBroadcast(admin, plan);
-      } catch (err) {
-        console.error(
-          '[broadcast-resume] delivery threw:',
-          err instanceof Error ? err.message : err
-        );
-        // Don't leave it mid-flight — settle whatever did land.
-        await finalizeBroadcastStatus(admin, accountId, id).catch(() => {});
-      } finally {
-        await releaseBroadcastDelivery(admin, id);
-      }
-    });
-
+    const queued = enqueued.enqueued + enqueued.requeued;
+    if (queued === 0 && enqueued.skipped === 0) {
+      await finalizeBroadcastStatus(admin, accountId, id).catch(() => {});
+    }
+    claimedId = null;
+    await releaseBroadcastDelivery(admin, id).catch(() => {});
     return NextResponse.json(
       {
         success: true,
         broadcast_id: id,
         scope,
+        force,
         resuming: plan.planned.length,
-        // > 0 when the backlog exceeded one pass's cap; the UI offers
-        // Resume again rather than silently dropping them.
+        queued,
+        skipped: enqueued.skipped,
         remaining,
-        // Recipients stamped failed up front for want of a phone number.
         unsendable,
       },
       { status: 202 }

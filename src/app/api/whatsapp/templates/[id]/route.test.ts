@@ -8,7 +8,6 @@ const TEMPLATE = {
   name: 'order_update',
   status: 'APPROVED',
   category: 'Marketing',
-  meta_template_id: null,
   language: 'en_US',
   source: 'local',
 }
@@ -156,7 +155,6 @@ describe('PATCH local template', () => {
       category: 'Utility',
       status: 'APPROVED',
       source: 'local',
-      meta_template_id: null,
     })
   })
 

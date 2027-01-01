@@ -104,7 +104,6 @@ describe('POST /api/whatsapp/templates/submit (local templates)', () => {
       language: 'en_US',
       status: 'APPROVED',
       source: 'local',
-      meta_template_id: null,
     })
   })
 

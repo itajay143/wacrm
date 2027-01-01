@@ -6,10 +6,7 @@ import {
   requireRole,
   toErrorResponse,
 } from '@/lib/auth/account'
-import {
-  normalizeProvider,
-  type WhatsAppProvider,
-} from '@/lib/whatsapp/transport'
+import type { WhatsAppProvider } from '@/lib/whatsapp/transport'
 import { resolveWindowGuardrail } from '@/lib/whatsapp/session-window'
 import {
   checkRateLimit,
@@ -41,14 +38,13 @@ async function loadProviderView(accountId: string): Promise<AccountProviderView>
     .maybeSingle()
 
   const row = (!error && data ? data : {}) as ProviderConfigRow
-  const provider = normalizeProvider(row.provider)
   const guardrail = resolveWindowGuardrail({
-    provider,
+    provider: 'baileys',
     enforce24hWindow: row.enforce_24h_window,
   })
   return {
-    provider,
-    local_templates: provider === 'baileys',
+    provider: 'baileys',
+    local_templates: true,
     enforce_24h_window: guardrail.enforced,
   }
 }
@@ -56,9 +52,8 @@ async function loadProviderView(accountId: string): Promise<AccountProviderView>
 /**
  * GET /api/whatsapp/provider
  *
- * Lightweight, member-readable view of the account's provider mode for
- * UI branching: template manager/picker local mode and the inbox's
- * provider-aware 24-hour guardrail copy.
+ * Lightweight, member-readable view of the account's WhatsApp mode for
+ * UI branching (local templates + the resolved 24-hour guardrail).
  */
 export async function GET() {
   try {
@@ -112,18 +107,6 @@ export async function PATCH(request: Request) {
         { error: t('provider.invalidBody') },
         { status: 400 },
       )
-    }
-
-    // Cloud API accounts are governed by Meta's own 24-hour window; the
-    // per-account guardrail switch only applies to WhatsApp Web accounts.
-    if (value === false) {
-      const current = await loadProviderView(accountId)
-      if (current.provider !== 'baileys') {
-        return NextResponse.json(
-          { error: t('provider.guardrailLocked') },
-          { status: 400 },
-        )
-      }
     }
 
     const { error } = await supabaseAdmin()

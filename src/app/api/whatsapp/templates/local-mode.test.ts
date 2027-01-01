@@ -154,9 +154,6 @@ describe('POST /api/whatsapp/templates/submit — local (Baileys) mode', () => {
       name: 'promo_local',
       status: 'APPROVED',
       source: 'local',
-      meta_template_id: null,
-      submission_error: null,
-      last_submitted_at: null,
     });
   });
 
@@ -208,7 +205,6 @@ describe('POST /api/whatsapp/templates/submit — local (Baileys) mode', () => {
     existingTemplate = {
       id: 'tpl-existing',
       status: 'APPROVED',
-      meta_template_id: null,
       source: 'local',
     };
     const res = await submit();
@@ -225,7 +221,6 @@ describe('PATCH/DELETE /api/whatsapp/templates/[id] — local (Baileys) mode', (
       name: 'promo_local',
       status: 'APPROVED',
       category: 'Marketing',
-      meta_template_id: null,
       language: 'en_US',
       source: 'local',
     };
@@ -243,7 +238,6 @@ describe('PATCH/DELETE /api/whatsapp/templates/[id] — local (Baileys) mode', (
       category: 'Utility',
       status: 'APPROVED',
       source: 'local',
-      meta_template_id: null,
     });
   });
 

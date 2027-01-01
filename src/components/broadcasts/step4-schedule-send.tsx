@@ -47,20 +47,6 @@ export function Step4ScheduleSend({
   const [showConfirm, setShowConfirm] = useState(false);
   const [estimatedReach, setEstimatedReach] = useState<number>(0);
   const [loadingReach, setLoadingReach] = useState(true);
-  const [localMode, setLocalMode] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch('/api/whatsapp/provider', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((view) => {
-        if (!cancelled && view?.provider === 'baileys') setLocalMode(true);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   useEffect(() => {
     async function calculateReach() {
@@ -147,8 +133,7 @@ export function Step4ScheduleSend({
         </div>
       </div>
 
-      {localMode && (
-        <div className="flex items-start gap-2 rounded-xl border border-primary/20 bg-primary/5 p-4">
+      <div className="flex items-start gap-2 rounded-xl border border-primary/20 bg-primary/5 p-4">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
           <div>
             <p className="text-sm font-medium text-foreground">
@@ -159,7 +144,6 @@ export function Step4ScheduleSend({
             </p>
           </div>
         </div>
-      )}
 
       {/* Processing overlay */}
       {isProcessing && (

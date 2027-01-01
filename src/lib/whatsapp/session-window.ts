@@ -1,16 +1,13 @@
 // ============================================================
 // Customer-service window guardrail (24 hours).
 //
-// Cloud API accounts have Meta's own 24-hour messaging window behind the
-// UI gate; WhatsApp Web (Baileys) does not enforce one server-side. The
-// product keeps the existing UI timer / template gate as a configurable
-// guardrail for both providers:
+// WhatsApp Web (Baileys) does not enforce a 24-hour window server-side.
+// The product keeps the UI timer / template gate as a configurable
+// business guardrail:
 //
-//   - default: enforced for every provider (Cloud API behavior unchanged),
+//   - default: enforced,
 //   - per-account off switch: `whatsapp_config.enforce_24h_window`,
-//   - global off switch: `WHATSAPP_ENFORCE_24H_WINDOW=false|0|off`,
-//   - provider-aware copy: Baileys wording says it is a business
-//     guardrail rather than a Meta rule.
+//   - global off switch: `WHATSAPP_ENFORCE_24H_WINDOW=false|0|off`.
 //
 // Pure module — shared by the inbox UI and route handlers.
 // ============================================================
@@ -76,20 +73,16 @@ export function isWindowGuardrailDisabledByEnv(
 }
 
 /**
- * Resolve whether the guardrail is enforced for an account. Cloud API
- * accounts default to enforced (existing behavior); Baileys accounts
- * also default to enforced as a product guardrail, with no Meta
- * enforcement behind it.
+ * Resolve whether the guardrail is enforced for an account. Default
+ * enforced as a product guardrail, with no provider-side enforcement
+ * behind it.
  */
 export function resolveWindowGuardrail(
   config: WindowGuardrailConfig,
   env: Record<string, string | undefined> = process.env,
 ): WindowGuardrailResolution {
   const envDisabled = isWindowGuardrailDisabledByEnv(env);
-  // Cloud API is governed by Meta's own 24-hour window, so the
-  // per-account switch only applies to WhatsApp Web accounts.
-  const accountDisabled =
-    config.provider !== 'cloud_api' && config.enforce24hWindow === false;
+  const accountDisabled = config.enforce24hWindow === false;
   return {
     enforced: !envDisabled && !accountDisabled,
     windowMs: CUSTOMER_SERVICE_WINDOW_MS,
@@ -135,9 +128,7 @@ export function checkFreeFormSendGuardrail(
   return { allowed: true };
 }
 
-/** Provider-aware copy for a server-rejected out-of-window send. */
-export function windowExpiredMessage(provider: WhatsAppProvider): string {
-  return provider === 'cloud_api'
-    ? 'The 24-hour customer service window has expired — send an approved template to reopen the conversation.'
-    : 'The 24-hour customer service window has expired — send a template to reopen the conversation.';
+/** Copy for a server-rejected out-of-window send. */
+export function windowExpiredMessage(_provider?: WhatsAppProvider): string {
+  return 'The 24-hour customer service window has expired — send a template to reopen the conversation.';
 }

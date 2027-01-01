@@ -296,7 +296,6 @@ describe('resolveTemplateRow — local-only templates', () => {
     id: 'tpl-meta',
     name: 'promo',
     source: 'meta',
-    meta_template_id: 'meta-1',
   });
 
   it('returns only local rows, ignoring archived legacy Meta rows', async () => {

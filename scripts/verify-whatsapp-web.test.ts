@@ -3,8 +3,12 @@ import {
   EXIT_FAILED,
   EXIT_OK,
   EXIT_USAGE,
+  FEATURE_SCHEMA_PROBES,
+  GUARD_PROBES,
   buildSmokeText,
   classifyRestProbe,
+  describeGuardExpectation,
+  evaluateGuardResult,
   findMissingMigrations,
   formatHumanReport,
   formatJsonReport,
@@ -13,6 +17,7 @@ import {
   isReplyAfterOutbound,
   main,
   makeRunId,
+  migrationRangeLabel,
   normalizeMigrationVersion,
   normalizeWorkerQueue,
   normalizeWorkerSessions,
@@ -24,6 +29,7 @@ import {
   selectExitCode,
   summarizeAccounts,
   summarizeChecks,
+  summarizeRecovery,
   workerSessionCount,
 } from './verify-whatsapp-web.mjs';
 
@@ -73,6 +79,24 @@ function makeFetch(
   return { fetchImpl: fetchImpl as unknown as typeof fetch, calls };
 }
 
+const ALL_MIGRATION_VERSIONS = [
+  '075',
+  '076',
+  '077',
+  '078',
+  '079',
+  '080',
+  '081',
+  '082',
+  '083',
+  '084',
+  '085',
+  '086',
+  '087',
+  '088',
+  '089',
+];
+
 function makeDbProbe(overrides: Record<string, unknown> = {}) {
   return {
     mode: 'pg',
@@ -81,6 +105,7 @@ function makeDbProbe(overrides: Record<string, unknown> = {}) {
       ok: true,
       columns: {
         configProvider: { exists: true, defaultValue: "'cloud_api'::text" },
+        enforce24hWindow: { exists: true, defaultValue: 'true' },
         messagesProvider: { exists: true },
         messagesKey: { exists: true },
       },
@@ -98,7 +123,37 @@ function makeDbProbe(overrides: Record<string, unknown> = {}) {
     }),
     migrations: async () => ({
       available: true,
-      versions: ['075', '076', '077', '078', '079', '080', '081'],
+      versions: ALL_MIGRATION_VERSIONS,
+    }),
+    featureSchema: async (
+      probes: Array<{ key: string }> = FEATURE_SCHEMA_PROBES
+    ) => ({
+      ok: true,
+      probed: { columns: true, tables: true, rpcs: true, constraints: true },
+      results: Object.fromEntries(probes.map((probe) => [probe.key, true])),
+    }),
+    recovery: async () => ({
+      ok: true,
+      staleLeases: 0,
+      pendingCommands: 0,
+      staleCommands: 0,
+      queue: {
+        queued: 0,
+        processing: 0,
+        failed: 0,
+        cancelled: 0,
+        staleProcessing: 0,
+        oldestQueuedSeconds: null,
+      },
+      inboundEvents: {
+        pending: 0,
+        processing: 0,
+        dead: 0,
+        staleProcessing: 0,
+        oldestPendingSeconds: null,
+      },
+      messageCache: { rows: 0, expired: 0, bytes: 0 },
+      pendingReactions: { active: 0, expired: 0 },
     }),
     accounts: async () => ({
       ok: true,
@@ -146,8 +201,32 @@ function healthyHandler(call: FetchCall): FakeResponse {
       authStore: 'postgres',
       embedded: false,
       sessions: 1,
+      sessionSummaries: [
+        {
+          accountId: 'acc-web',
+          status: 'connected',
+          phoneE164: '+15550001111',
+          pushName: 'Test Account',
+          lastDisconnectCode: null,
+          lastError: null,
+        },
+      ],
+      queue: {
+        queued: 0,
+        processing: 0,
+        failed: 0,
+        oldestQueuedAgeMs: null,
+      },
       uptimeSeconds: 42,
     });
+  }
+  for (const probe of GUARD_PROBES) {
+    if (call.url === `https://crm.example.com${probe.path}`) {
+      const status = probe.accepted[0];
+      return jsonResponse(status, {
+        error: status === 401 ? 'Unauthorized' : 'Rejected',
+      });
+    }
   }
   return jsonResponse(404, { error: { code: 'not_found', message: 'nope' } });
 }
@@ -311,15 +390,148 @@ describe('pure helpers', () => {
     expect(normalizeMigrationVersion('075')).toBe('75');
     expect(normalizeMigrationVersion(' 0075 ')).toBe('75');
     expect(normalizeMigrationVersion('')).toBe('');
-    const all = ['075', '076', '077', '078', '079', '080', '081'];
-    expect(findMissingMigrations(all)).toEqual([]);
+    expect(findMissingMigrations(ALL_MIGRATION_VERSIONS)).toEqual([]);
     const missing = findMissingMigrations(['75', '076', '078', '080']);
-    expect(missing.map((m) => m.version)).toEqual(['077', '079', '081']);
+    expect(missing.map((m) => m.version)).toEqual([
+      '077',
+      '079',
+      '081',
+      '082',
+      '083',
+      '084',
+      '085',
+      '086',
+      '087',
+      '088',
+      '089',
+    ]);
     expect(
       findMissingMigrations(['075', '076', '078', '080']).filter(
         (m) => m.requirement === 'required'
       ).map((m) => m.version)
-    ).toEqual(['077']);
+    ).toEqual([
+      '077',
+      '079',
+      '081',
+      '082',
+      '083',
+      '084',
+      '085',
+      '086',
+      '087',
+      '088',
+      '089',
+    ]);
+    expect(
+      findMissingMigrations(['075'], [
+        { version: '075', file: '075_x.sql', requirement: 'required', description: '' },
+        { version: '076', file: '076_x.sql', requirement: 'expected', description: '' },
+      ]).map((m) => `${m.version}:${m.requirement}`)
+    ).toEqual(['076:expected']);
+    expect(migrationRangeLabel()).toBe('075–089');
+  });
+
+  it('evaluates endpoint guard responses and recovery snapshots', () => {
+    const probe = { path: '/x', accepted: [401], description: 'auth' };
+    expect(evaluateGuardResult(probe, 401)).toBe('pass');
+    expect(evaluateGuardResult(probe, 200)).toBe('fail');
+    expect(evaluateGuardResult(probe, 500)).toBe('fail');
+    expect(describeGuardExpectation(probe)).toBe('HTTP 401');
+    expect(GUARD_PROBES.length).toBeGreaterThanOrEqual(8);
+
+    expect(
+      summarizeRecovery({
+        ok: true,
+        staleLeases: 0,
+        pendingCommands: 0,
+        staleCommands: 0,
+        queue: {
+          queued: 0,
+          processing: 0,
+          failed: 0,
+          cancelled: 0,
+          staleProcessing: 0,
+          oldestQueuedSeconds: null,
+        },
+        inboundEvents: null,
+        pendingReactions: null,
+      })
+    ).toMatchObject({ status: 'pass' });
+    const backlog = summarizeRecovery({
+      ok: true,
+      staleLeases: 1,
+      pendingCommands: 2,
+      staleCommands: 1,
+      queue: {
+        queued: 60,
+        processing: 1,
+        failed: 2,
+        cancelled: 3,
+        staleProcessing: 1,
+        oldestQueuedSeconds: 400,
+      },
+      inboundEvents: {
+        pending: 4,
+        processing: 1,
+        dead: 2,
+        staleProcessing: 1,
+        oldestPendingSeconds: 350,
+      },
+      pendingReactions: 3,
+    });
+    expect(backlog.status).toBe('warn');
+    expect(backlog.detail).toContain('stale session leases: 1');
+    expect(backlog.detail).toContain('outbound queue: 60 queued');
+    expect(backlog.detail).toContain('inbound events: 4 pending');
+    expect(backlog.detail).toContain('pending reactions: 3');
+    expect(backlog.hint).toContain('Recovery backlog detected');
+    const cacheBacklog = summarizeRecovery({
+      ok: true,
+      staleLeases: 0,
+      pendingCommands: 0,
+      staleCommands: 0,
+      queue: {
+        queued: 0,
+        processing: 0,
+        failed: 0,
+        cancelled: 0,
+        staleProcessing: 0,
+        oldestQueuedSeconds: null,
+      },
+      inboundEvents: {
+        pending: 0,
+        processing: 0,
+        dead: 0,
+        staleProcessing: 0,
+        oldestPendingSeconds: null,
+      },
+      messageCache: { rows: 12, expired: 2, bytes: 4096 },
+      pendingReactions: { active: 101, expired: 1 },
+    });
+    expect(cacheBacklog.status).toBe('warn');
+    expect(cacheBacklog.detail).toContain(
+      'message cache: 12 row(s) (2 expired), 4096 bytes'
+    );
+    expect(cacheBacklog.detail).toContain(
+      'pending reactions: 101 unresolved, 1 expired'
+    );
+    expect(cacheBacklog.hint).toContain('expired message cache');
+    expect(cacheBacklog.hint).toContain('expired pending reaction');
+    expect(
+      summarizeRecovery({
+        ok: true,
+        staleLeases: 0,
+        pendingCommands: 0,
+        staleCommands: 0,
+        queue: null,
+        inboundEvents: null,
+        messageCache: { rows: 0, expired: 0, bytes: 0 },
+        pendingReactions: { active: 0, expired: 0 },
+      })
+    ).toMatchObject({ status: 'pass' });
+    expect(summarizeRecovery({ ok: false, error: 'boom' })).toMatchObject({
+      status: 'fail',
+    });
   });
 
   it('classifies PostgREST probe responses', () => {
@@ -406,12 +618,26 @@ describe('pure helpers', () => {
 });
 
 describe('account and worker normalization', () => {
-  it('normalizes worker session arrays and maps', () => {
+  it('normalizes worker session summaries from the /health contract', () => {
     expect(
       normalizeWorkerSessions({
-        sessions: [
-          { account_id: 'a', status: 'connected', phone_e164: '+1' },
-          { accountId: 'b', status: 'logged_out', last_disconnect_code: 401 },
+        sessionSummaries: [
+          {
+            accountId: 'a',
+            status: 'connected',
+            phoneE164: '+1',
+            pushName: 'A',
+            lastDisconnectCode: null,
+            lastError: null,
+          },
+          {
+            accountId: 'b',
+            status: 'logged_out',
+            phoneE164: null,
+            pushName: null,
+            lastDisconnectCode: 401,
+            lastError: 'logged out',
+          },
         ],
       })
     ).toEqual([
@@ -419,7 +645,7 @@ describe('account and worker normalization', () => {
         accountId: 'a',
         status: 'connected',
         phone: '+1',
-        pushName: null,
+        pushName: 'A',
         lastDisconnectCode: null,
         lastError: null,
       },
@@ -429,44 +655,49 @@ describe('account and worker normalization', () => {
         phone: null,
         pushName: null,
         lastDisconnectCode: 401,
-        lastError: null,
+        lastError: 'logged out',
       },
     ]);
-    expect(
-      normalizeWorkerSessions({ sessions: { a: { status: 'pairing' } } })
-    ).toMatchObject([{ accountId: 'a', status: 'pairing' }]);
+    expect(normalizeWorkerSessions({ sessionSummaries: [null, {}] })).toEqual(
+      []
+    );
+    expect(normalizeWorkerSessions({ sessions: 2 })).toEqual([]);
     expect(normalizeWorkerSessions(null)).toEqual([]);
     expect(normalizeWorkerSessions({})).toEqual([]);
   });
 
-  it('counts worker sessions from numeric or list shapes', () => {
+  it('counts worker sessions from the numeric count or summaries', () => {
     expect(workerSessionCount({ sessions: 3 })).toBe(3);
     expect(workerSessionCount({ sessions: 0 })).toBe(0);
-    expect(workerSessionCount({ sessions: [{ account_id: 'a' }] })).toBe(1);
     expect(
-      workerSessionCount({ sessions: { a: { status: 'connected' } } })
+      workerSessionCount({
+        sessionSummaries: [{ accountId: 'a', status: 'connected' }],
+      })
     ).toBe(1);
+    expect(workerSessionCount({ sessionSummaries: [] })).toBe(0);
+    expect(workerSessionCount({ sessions: [] })).toBeNull();
     expect(workerSessionCount({})).toBeNull();
     expect(workerSessionCount(null)).toBeNull();
   });
 
-  it('normalizes worker queue stats', () => {
+  it('normalizes worker queue stats from the /health contract', () => {
     expect(
       normalizeWorkerQueue({
         queue: {
           queued: 3,
           processing: 1,
           failed: 0,
-          oldest_queued_age_ms: 1200,
+          oldestQueuedAgeMs: 1200,
         },
       })
     ).toEqual({ queued: 3, processing: 1, failed: 0, oldestAgeMs: 1200 });
-    expect(normalizeWorkerQueue({ outbound_queue: { pending: 2 } })).toEqual({
-      queued: 2,
-      processing: null,
-      failed: null,
-      oldestAgeMs: null,
-    });
+    expect(
+      normalizeWorkerQueue({
+        queue: { queued: 2, processing: 0, failed: 0, oldestQueuedAgeMs: null },
+      })
+    ).toEqual({ queued: 2, processing: 0, failed: 0, oldestAgeMs: null });
+    expect(normalizeWorkerQueue({ queue: null })).toBeNull();
+    expect(normalizeWorkerQueue({ outbound_queue: { pending: 2 } })).toBeNull();
     expect(normalizeWorkerQueue({})).toBeNull();
     expect(normalizeWorkerQueue(null)).toBeNull();
   });
@@ -579,21 +810,28 @@ describe('runVerification — read-only checks', () => {
     expect(result.checks.map((c: { id: string }) => c.id)).toEqual([
       'app.health',
       'worker.health',
+      'app.guards',
       'db.provider_columns',
       'db.worker_tables',
       'db.migrations',
+      'db.feature_schema',
+      'db.recovery',
       'accounts.sessions',
       'smoke.send',
       'smoke.receipt',
       'smoke.receive',
       'smoke.persistence',
+      'smoke.inbound_persistence',
     ]);
     for (const id of [
       'app.health',
       'worker.health',
+      'app.guards',
       'db.provider_columns',
       'db.worker_tables',
       'db.migrations',
+      'db.feature_schema',
+      'db.recovery',
       'accounts.sessions',
     ]) {
       expect(checkById(result, id).status).toBe('pass');
@@ -603,9 +841,20 @@ describe('runVerification — read-only checks', () => {
       'smoke.receipt',
       'smoke.receive',
       'smoke.persistence',
+      'smoke.inbound_persistence',
     ]) {
       expect(checkById(result, id).status).toBe('skip');
     }
+    expect(checkById(result, 'app.guards').detail).toContain('guarded endpoints');
+    expect(checkById(result, 'db.feature_schema').detail).toContain(
+      `${FEATURE_SCHEMA_PROBES.length}/${FEATURE_SCHEMA_PROBES.length}`
+    );
+    expect(checkById(result, 'db.recovery').detail).toContain(
+      'stale session leases: 0'
+    );
+    expect(checkById(result, 'db.provider_columns').detail).toContain(
+      'enforce_24h_window default true'
+    );
     expect(checkById(result, 'app.health').detail).toContain('version 0.8.2');
     expect(checkById(result, 'worker.health').detail).toContain(
       'worker worker-test'
@@ -713,7 +962,7 @@ describe('runVerification — read-only checks', () => {
   it('warns when the worker reports a non-ok status', async () => {
     const { fetchImpl } = makeFetch((call) =>
       call.url.includes('worker:3100')
-        ? jsonResponse(200, { status: 'degraded' })
+        ? jsonResponse(200, { ok: false })
         : healthyHandler(call)
     );
     const result = await runVerification({
@@ -724,6 +973,7 @@ describe('runVerification — read-only checks', () => {
     });
     const check = checkById(result, 'worker.health');
     expect(check.status).toBe('warn');
+    expect(check.detail).toContain('not ok');
     expect(result.ok).toBe(true);
   });
 
@@ -869,12 +1119,12 @@ describe('runVerification — read-only checks', () => {
     expect(result.ok).toBe(false);
   });
 
-  it('warns when only Phase 3/4 migrations are missing', async () => {
+  it('fails db.migrations when a later WhatsApp migration is missing', async () => {
     const { fetchImpl } = makeFetch(healthyHandler);
     const dbProbe = makeDbProbe({
       migrations: async () => ({
         available: true,
-        versions: ['075', '076', '077', '078', '080'],
+        versions: ['075', '076', '077', '078', '079', '080', '081', '082', '083'],
       }),
     });
     const result = await runVerification({
@@ -884,10 +1134,28 @@ describe('runVerification — read-only checks', () => {
       log: () => {},
     });
     const check = checkById(result, 'db.migrations');
-    expect(check.status).toBe('warn');
+    expect(check.status).toBe('fail');
+    expect(check.detail).toContain('084');
+    expect(result.ok).toBe(false);
+  });
+
+  it('fails db.migrations when the guardrail migration 079 is missing', async () => {
+    const { fetchImpl } = makeFetch(healthyHandler);
+    const dbProbe = makeDbProbe({
+      migrations: async () => ({
+        available: true,
+        versions: ALL_MIGRATION_VERSIONS.filter((v) => v !== '079'),
+      }),
+    });
+    const result = await runVerification({
+      env: HEALTHY_ENV,
+      fetchImpl,
+      dbProbe,
+      log: () => {},
+    });
+    const check = checkById(result, 'db.migrations');
+    expect(check.status).toBe('fail');
     expect(check.detail).toContain('079');
-    expect(check.detail).toContain('081');
-    expect(result.ok).toBe(true);
   });
 
   it('warns on an unrecognized migration history format instead of failing', async () => {
@@ -916,6 +1184,12 @@ describe('runVerification — read-only checks', () => {
       mode: 'rest',
       label: 'Supabase REST (service role)',
       migrations: async () => ({ available: false }),
+      recovery: async () => ({
+        ok: false,
+        unavailable: true,
+        error:
+          'recovery state requires a direct Postgres connection (SUPABASE_DB_URL)',
+      }),
     });
     const result = await runVerification({
       env: HEALTHY_ENV,
@@ -924,6 +1198,163 @@ describe('runVerification — read-only checks', () => {
       log: () => {},
     });
     expect(checkById(result, 'db.migrations').status).toBe('skip');
+    expect(checkById(result, 'db.recovery').status).toBe('skip');
+  });
+
+  it('fails db.feature_schema when a required schema object is missing', async () => {
+    const { fetchImpl } = makeFetch(healthyHandler);
+    const dbProbe = makeDbProbe({
+      featureSchema: async (probes: Array<{ key: string }>) => ({
+        ok: true,
+        probed: { columns: true, tables: true, rpcs: true, constraints: true },
+        results: Object.fromEntries(
+          probes.map((probe) => [probe.key, probe.key !== 'rpc.cancel_broadcast'])
+        ),
+      }),
+    });
+    const result = await runVerification({
+      env: HEALTHY_ENV,
+      fetchImpl,
+      dbProbe,
+      log: () => {},
+    });
+    const check = checkById(result, 'db.feature_schema');
+    expect(check.status).toBe('fail');
+    expect(check.detail).toContain('rpc.cancel_broadcast');
+    expect(check.detail).toContain('085_broadcast_cancellation.sql');
+  });
+
+  it('notes skipped RPC/constraint probes in REST mode', async () => {
+    const { fetchImpl } = makeFetch(healthyHandler);
+    const dbProbe = makeDbProbe({
+      mode: 'rest',
+      featureSchema: async (probes: Array<{ key: string; kind: string }>) => ({
+        ok: true,
+        probed: { columns: true, tables: true, rpcs: false, constraints: false },
+        results: Object.fromEntries(
+          probes
+            .filter((probe) => probe.kind === 'column' || probe.kind === 'table')
+            .map((probe) => [probe.key, true])
+        ),
+      }),
+    });
+    const result = await runVerification({
+      env: HEALTHY_ENV,
+      fetchImpl,
+      dbProbe,
+      log: () => {},
+    });
+    const check = checkById(result, 'db.feature_schema');
+    expect(check.status).toBe('pass');
+    expect(check.detail).toContain('RPC probe(s) need direct Postgres');
+    expect(check.detail).toContain('constraint probe(s) need direct Postgres');
+  });
+
+  it('warns db.recovery on a backlog and fails on probe errors', async () => {
+    const { fetchImpl } = makeFetch(healthyHandler);
+    const backlog = makeDbProbe({
+      recovery: async () => ({
+        ok: true,
+        staleLeases: 1,
+        pendingCommands: 0,
+        staleCommands: 0,
+        queue: {
+          queued: 0,
+          processing: 0,
+          failed: 0,
+          cancelled: 0,
+          staleProcessing: 0,
+          oldestQueuedSeconds: null,
+        },
+        inboundEvents: null,
+        pendingReactions: null,
+      }),
+    });
+    const warnResult = await runVerification({
+      env: HEALTHY_ENV,
+      fetchImpl,
+      dbProbe: backlog,
+      log: () => {},
+    });
+    expect(checkById(warnResult, 'db.recovery').status).toBe('warn');
+    expect(checkById(warnResult, 'db.recovery').hint).toContain(
+      'Recovery backlog'
+    );
+    expect(warnResult.ok).toBe(true);
+
+    const errored = makeDbProbe({
+      recovery: async () => ({ ok: false, error: 'permission denied' }),
+    });
+    const failResult = await runVerification({
+      env: HEALTHY_ENV,
+      fetchImpl,
+      dbProbe: errored,
+      log: () => {},
+    });
+    expect(checkById(failResult, 'db.recovery').status).toBe('fail');
+    expect(failResult.ok).toBe(false);
+  });
+
+  it('fails db.provider_columns when the guardrail column is missing', async () => {
+    const { fetchImpl } = makeFetch(healthyHandler);
+    const dbProbe = makeDbProbe({
+      columns: async () => ({
+        ok: true,
+        columns: {
+          configProvider: { exists: true },
+          enforce24hWindow: { exists: false },
+          messagesProvider: { exists: true },
+          messagesKey: { exists: true },
+        },
+      }),
+    });
+    const result = await runVerification({
+      env: HEALTHY_ENV,
+      fetchImpl,
+      dbProbe,
+      log: () => {},
+    });
+    const check = checkById(result, 'db.provider_columns');
+    expect(check.status).toBe('fail');
+    expect(check.detail).toContain('enforce_24h_window');
+    expect(check.hint).toContain('079_whatsapp_templates_local.sql');
+  });
+
+  it('fails app.guards when an endpoint is not guarded', async () => {
+    const { fetchImpl } = makeFetch((call) =>
+      call.url.endsWith('/api/whatsapp/health')
+        ? jsonResponse(200, { state: 'connected' })
+        : healthyHandler(call)
+    );
+    const result = await runVerification({
+      env: HEALTHY_ENV,
+      fetchImpl,
+      dbProbe: makeDbProbe(),
+      log: () => {},
+    });
+    const check = checkById(result, 'app.guards');
+    expect(check.status).toBe('fail');
+    expect(check.detail).toContain('/api/whatsapp/health');
+    expect(check.detail).toContain('HTTP 200');
+    expect(result.ok).toBe(false);
+  });
+
+  it('fails app.guards when a guarded endpoint errors', async () => {
+    const { fetchImpl } = makeFetch((call) =>
+      call.url.endsWith('/api/whatsapp/provider')
+        ? jsonResponse(500, { error: 'boom' })
+        : healthyHandler(call)
+    );
+    const result = await runVerification({
+      env: HEALTHY_ENV,
+      fetchImpl,
+      dbProbe: makeDbProbe(),
+      log: () => {},
+    });
+    const check = checkById(result, 'app.guards');
+    expect(check.status).toBe('fail');
+    expect(check.detail).toContain('/api/whatsapp/provider');
+    expect(check.detail).toContain('HTTP 500');
   });
 
   it('fails accounts.sessions when a Baileys session is in an attention state', async () => {
@@ -1004,6 +1435,8 @@ describe('runVerification — read-only checks', () => {
     expect(checkById(result, 'db.provider_columns').status).toBe('skip');
     expect(checkById(result, 'db.worker_tables').status).toBe('skip');
     expect(checkById(result, 'db.migrations').status).toBe('skip');
+    expect(checkById(result, 'db.feature_schema').status).toBe('skip');
+    expect(checkById(result, 'db.recovery').status).toBe('skip');
     expect(checkById(result, 'accounts.sessions').status).toBe('skip');
     expect(result.ok).toBe(true);
   });
@@ -1012,7 +1445,12 @@ describe('runVerification — read-only checks', () => {
     const { fetchImpl } = makeFetch((call) =>
       call.url.includes('worker:3100')
         ? jsonResponse(200, {
-            sessions: [{ account_id: 'acc-web', status: 'connected' }],
+            ok: true,
+            sessions: 1,
+            sessionSummaries: [
+              { accountId: 'acc-web', status: 'connected' },
+            ],
+            queue: null,
           })
         : healthyHandler(call)
     );
@@ -1041,6 +1479,9 @@ describe('runVerification — guarded API v1 smoke test', () => {
   }): (call: FetchCall) => FakeResponse {
     return (call) => {
       if (call.url === 'https://crm.example.com/api/v1/me') {
+        if (!call.headers.authorization) {
+          return jsonResponse(401, { error: 'Unauthorized' });
+        }
         return jsonResponse(200, {
           data: {
             account: { id: 'acc-web', name: 'Acme' },
@@ -1150,6 +1591,13 @@ describe('runVerification — guarded API v1 smoke test', () => {
     expect(checkById(result, 'smoke.persistence').detail).toContain(
       'whatsapp_message_key present'
     );
+    expect(checkById(result, 'smoke.inbound_persistence').status).toBe('pass');
+    expect(checkById(result, 'smoke.inbound_persistence').detail).toContain(
+      'inbound messages.provider=baileys'
+    );
+    expect(checkById(result, 'smoke.inbound_persistence').detail).toContain(
+      'whatsapp_message_key present'
+    );
 
     const post = calls.find(
       (c) => c.method === 'POST' && c.url.endsWith('/api/v1/messages')
@@ -1161,8 +1609,14 @@ describe('runVerification — guarded API v1 smoke test', () => {
     expect(body.type).toBe('text');
     expect(body.text).toContain('[wacrm-verify ');
     expect(body.text).toContain('20270101T120000Z');
-    const meCall = calls.find((c) => c.url.endsWith('/api/v1/me'));
+    const meCall = calls.find(
+      (c) => c.url.endsWith('/api/v1/me') && c.headers.authorization
+    );
     expect(meCall?.headers.authorization).toBe('Bearer wacrm_live_test_key');
+    const guardMeCall = calls.find(
+      (c) => c.url.endsWith('/api/v1/me') && !c.headers.authorization
+    );
+    expect(guardMeCall).toBeDefined();
   });
 
   it('never sends when --smoke is not passed', async () => {
@@ -1226,6 +1680,9 @@ describe('runVerification — guarded API v1 smoke test', () => {
   it('fails smoke.send when the key lacks required scopes', async () => {
     const { fetchImpl } = makeFetch((call) => {
       if (call.url.endsWith('/api/v1/me')) {
+        if (!call.headers.authorization) {
+          return jsonResponse(401, { error: 'Unauthorized' });
+        }
         return jsonResponse(200, {
           data: {
             account: { id: 'acc-web', name: 'Acme' },
@@ -1259,6 +1716,9 @@ describe('runVerification — guarded API v1 smoke test', () => {
         });
       }
       if (call.url.endsWith('/api/v1/me')) {
+        if (!call.headers.authorization) {
+          return jsonResponse(401, { error: 'Unauthorized' });
+        }
         return jsonResponse(200, {
           data: {
             account: { id: 'acc-web', name: 'Acme' },
@@ -1297,6 +1757,9 @@ describe('runVerification — guarded API v1 smoke test', () => {
         });
       }
       if (call.url.endsWith('/api/v1/me')) {
+        if (!call.headers.authorization) {
+          return jsonResponse(401, { error: 'Unauthorized' });
+        }
         return jsonResponse(200, {
           data: {
             account: { id: 'acc-web', name: 'Acme' },
@@ -1327,6 +1790,9 @@ describe('runVerification — guarded API v1 smoke test', () => {
     const state = { listCalls: 0 };
     const { fetchImpl } = makeFetch((call) => {
       if (call.url.endsWith('/api/v1/me')) {
+        if (!call.headers.authorization) {
+          return jsonResponse(401, { error: 'Unauthorized' });
+        }
         return jsonResponse(200, {
           data: {
             account: { id: 'acc-web', name: 'Acme' },
@@ -1389,6 +1855,9 @@ describe('runVerification — guarded API v1 smoke test', () => {
   it('warns when the delivery receipt times out', async () => {
     const { fetchImpl } = makeFetch((call) => {
       if (call.url.endsWith('/api/v1/me')) {
+        if (!call.headers.authorization) {
+          return jsonResponse(401, { error: 'Unauthorized' });
+        }
         return jsonResponse(200, {
           data: {
             account: { id: 'acc-web', name: 'Acme' },
@@ -1505,7 +1974,147 @@ describe('runVerification — guarded API v1 smoke test', () => {
       log: () => {},
     });
     expect(checkById(result, 'smoke.persistence').status).toBe('skip');
+    expect(checkById(result, 'smoke.inbound_persistence').status).toBe('skip');
     expect(checkById(result, 'smoke.send').status).toBe('pass');
+  });
+
+  it('fails smoke.inbound_persistence when the inbound row has the wrong provider', async () => {
+    const state = { listCalls: 0 };
+    const { fetchImpl } = makeFetch(smokeHandler(state));
+    const dbProbe = makeDbProbe({
+      message: async (id: string) =>
+        id === 'msg-2'
+          ? {
+              provider: 'cloud_api',
+              whatsapp_message_key: null,
+              message_id: 'wamid.inbound',
+              status: 'delivered',
+            }
+          : {
+              provider: 'baileys',
+              whatsapp_message_key: { id: 'BAE5' },
+              message_id: 'BAE5',
+              status: 'sent',
+            },
+    });
+    let clock = Date.parse('2027-01-01T12:00:00.000Z');
+    const result = await runVerification({
+      options: {
+        ...parseOptions(['--smoke', '--wait-reply', '10']),
+      },
+      env: SMOKE_ENV,
+      fetchImpl,
+      dbProbe,
+      now: () => clock,
+      sleep: async (ms: number) => {
+        clock += ms;
+      },
+      log: () => {},
+    });
+    const check = checkById(result, 'smoke.inbound_persistence');
+    expect(check.status).toBe('fail');
+    expect(check.detail).toContain('inbound messages.provider=cloud_api');
+    expect(check.detail).toContain('expected baileys');
+    expect(checkById(result, 'smoke.persistence').status).toBe('pass');
+  });
+
+  it('warns when the inbound Baileys row has no message key', async () => {
+    const state = { listCalls: 0 };
+    const { fetchImpl } = makeFetch(smokeHandler(state));
+    const dbProbe = makeDbProbe({
+      message: async (id: string) =>
+        id === 'msg-2'
+          ? {
+              provider: 'baileys',
+              whatsapp_message_key: null,
+              message_id: 'BAE6',
+              status: 'delivered',
+            }
+          : {
+              provider: 'baileys',
+              whatsapp_message_key: { id: 'BAE5' },
+              message_id: 'BAE5',
+              status: 'sent',
+            },
+    });
+    let clock = Date.parse('2027-01-01T12:00:00.000Z');
+    const result = await runVerification({
+      options: { ...parseOptions(['--smoke', '--wait-reply', '10']) },
+      env: SMOKE_ENV,
+      fetchImpl,
+      dbProbe,
+      now: () => clock,
+      sleep: async (ms: number) => {
+        clock += ms;
+      },
+      log: () => {},
+    });
+    const check = checkById(result, 'smoke.inbound_persistence');
+    expect(check.status).toBe('warn');
+    expect(check.detail).toContain('whatsapp_message_key is null');
+    expect(result.ok).toBe(true);
+  });
+
+  it('skips smoke.inbound_persistence when no reply arrives', async () => {
+    const { fetchImpl } = makeFetch((call) => {
+      if (call.url.endsWith('/api/v1/me')) {
+        if (!call.headers.authorization) {
+          return jsonResponse(401, { error: 'Unauthorized' });
+        }
+        return jsonResponse(200, {
+          data: {
+            account: { id: 'acc-web', name: 'Acme' },
+            key: {
+              id: 'key-1',
+              scopes: ['messages:send', 'messages:read', 'conversations:read'],
+            },
+          },
+        });
+      }
+      if (call.method === 'POST') {
+        return jsonResponse(201, {
+          data: {
+            message_id: 'msg-1',
+            whatsapp_message_id: 'BAE5',
+            conversation_id: 'conv-1',
+            contact_id: 'contact-1',
+            contact_created: false,
+          },
+        });
+      }
+      if (call.url.includes('/conversations/conv-1/messages')) {
+        return jsonResponse(200, {
+          data: [
+            {
+              id: 'msg-1',
+              conversation_id: 'conv-1',
+              direction: 'outbound',
+              content_type: 'text',
+              content_text: 'hi',
+              status: 'delivered',
+              whatsapp_message_id: 'BAE5',
+              created_at: '2027-01-01T12:00:00.500Z',
+            },
+          ],
+          meta: { next_cursor: null },
+        });
+      }
+      return healthyHandler(call);
+    });
+    let clock = Date.parse('2027-01-01T12:00:00.000Z');
+    const result = await runVerification({
+      options: { ...parseOptions(['--smoke', '--wait-reply', '4']) },
+      env: SMOKE_ENV,
+      fetchImpl,
+      dbProbe: makeDbProbe(),
+      now: () => clock,
+      sleep: async (ms: number) => {
+        clock += ms;
+      },
+      log: () => {},
+    });
+    expect(checkById(result, 'smoke.inbound_persistence').status).toBe('skip');
+    expect(checkById(result, 'smoke.receive').status).toBe('fail');
   });
 });
 

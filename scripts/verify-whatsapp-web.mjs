@@ -5,15 +5,20 @@
 // Runs against a deployed wacrm instance and checks, in order:
 //   1. App   GET {app}/api/health
 //   2. Worker GET {worker}/health (sessions + queue snapshot)
-//   3. Database schema facts for migrations 075-081 (provider
-//      columns, session/command/queue tables, auth-state store,
-//      migration history when a direct Postgres connection exists)
-//   4. Per-account provider + session status
-//   5. Optional, guarded API v1 smoke test: send ONE clearly tagged
+//   3. Endpoint guards: unauthenticated GETs are rejected (session,
+//      provider health/settings, legacy media, verify-registration,
+//      internal events, Meta webhook, API v1)
+//   4. Database schema facts for the WhatsApp Web migrations (provider
+//      + guardrail columns, session/command/queue tables, auth-state
+//      store, feature schema/RPCs/constraints, migration history,
+//      recovery state) when a direct Postgres/REST connection exists
+//   5. Per-account provider + session status
+//   6. Optional, guarded API v1 smoke test: send ONE clearly tagged
 //      text message to an explicitly configured test phone
 //      (WACRM_SMOKE_TO), confirm it persisted, optionally wait for a
 //      delivery receipt and an inbound reply, and confirm the stored
-//      row carries the right provider + Baileys message key.
+//      outbound and inbound rows carry the right provider + Baileys
+//      message key.
 //
 // Read-only by default. Nothing is ever deleted, no contacts or
 // conversations are modified beyond the single smoke message to the
@@ -49,11 +54,10 @@ export const OPTIONAL_AUTH_TABLES = [
   'whatsapp_auth_keys',
 ];
 
-// Migrations 075-081 of the migration plan. `required` checks fail when
-// the version is not recorded; `expected` checks warn (Phase 3/4 may not
-// be deployed yet). 077 is required because both auth-store backends need
-// it (schema `whatsapp_auth` + encrypted fallback tables); without it the
-// worker has nowhere to persist paired credentials.
+// WhatsApp Web migrations. `required` checks fail when the version is
+// not recorded; `expected` checks warn. Every migration the deployed
+// code depends on is required — the schema probes are authoritative and
+// report the same objects independently of the history format.
 export const MIGRATION_EXPECTATIONS = [
   {
     version: '075',
@@ -82,8 +86,8 @@ export const MIGRATION_EXPECTATIONS = [
   {
     version: '079',
     file: '079_whatsapp_templates_local.sql',
-    requirement: 'expected',
-    description: 'local templates',
+    requirement: 'required',
+    description: 'local templates + 24h guardrail column',
   },
   {
     version: '080',
@@ -94,10 +98,327 @@ export const MIGRATION_EXPECTATIONS = [
   {
     version: '081',
     file: '081_contacts_jid_lid.sql',
-    requirement: 'expected',
+    requirement: 'required',
     description: 'contacts JID/LID identity',
   },
+  {
+    version: '082',
+    file: '082_hide_api_key_hashes.sql',
+    requirement: 'required',
+    description: 'hide api_keys.key_hash from PostgREST',
+  },
+  {
+    version: '083',
+    file: '083_phase8_contact_and_reply_fixes.sql',
+    requirement: 'required',
+    description: 'contact search, reply timestamps, reply-wait uniqueness',
+  },
+  {
+    version: '084',
+    file: '084_whatsapp_worker_reliability.sql',
+    requirement: 'required',
+    description: 'command leases, queue lease renewal/defer, atomic finalize',
+  },
+  {
+    version: '085',
+    file: '085_broadcast_cancellation.sql',
+    requirement: 'required',
+    description: 'broadcast cancellation RPC + cancelled statuses',
+  },
+  {
+    version: '086',
+    file: '086_contact_identity_map.sql',
+    requirement: 'required',
+    description: 'contact identity aliases, LID mappings, merge RPC',
+  },
+  {
+    version: '087',
+    file: '087_whatsapp_outbound_queue_links_kinds.sql',
+    requirement: 'required',
+    description: 'outbound queue kinds and same-account links',
+  },
+  {
+    version: '088',
+    file: '088_whatsapp_inbound_reliability.sql',
+    requirement: 'required',
+    description: 'durable inbound events, message cache, pending reactions',
+  },
+  {
+    version: '089',
+    file: '089_whatsapp_message_parts.sql',
+    requirement: 'required',
+    description: 'all-part template keys and ids',
+  },
 ];
+
+// Schema objects the deployed app/worker code relies on beyond the
+// columns/tables checked by `db.provider_columns` and `db.worker_tables`.
+// Direct Postgres probes all kinds; Supabase REST can only probe columns
+// and tables (RPC/constraint probes are reported as skipped notes).
+export const FEATURE_SCHEMA_PROBES = [
+  {
+    key: 'config.enforce_24h_window',
+    kind: 'column',
+    table: 'whatsapp_config',
+    column: 'enforce_24h_window',
+    migration: '079_whatsapp_templates_local.sql',
+    description: 'per-account 24h guardrail toggle',
+  },
+  {
+    key: 'commands.lease_until',
+    kind: 'column',
+    table: 'whatsapp_session_commands',
+    column: 'lease_until',
+    migration: '084_whatsapp_worker_reliability.sql',
+    description: 'session-command processing lease',
+  },
+  {
+    key: 'commands.attempts',
+    kind: 'column',
+    table: 'whatsapp_session_commands',
+    column: 'attempts',
+    migration: '084_whatsapp_worker_reliability.sql',
+    description: 'session-command attempt counter',
+  },
+  {
+    key: 'rpc.defer_whatsapp_outbound_queue',
+    kind: 'rpc',
+    name: 'defer_whatsapp_outbound_queue',
+    migration: '084_whatsapp_worker_reliability.sql',
+    description: 'requeue a not_connected send without burning attempts',
+  },
+  {
+    key: 'rpc.renew_whatsapp_outbound_queue_lease',
+    kind: 'rpc',
+    name: 'renew_whatsapp_outbound_queue_lease',
+    migration: '084_whatsapp_worker_reliability.sql',
+    description: 'outbound-queue lease renewal during slow sends',
+  },
+  {
+    key: 'rpc.cancel_broadcast',
+    kind: 'rpc',
+    name: 'cancel_broadcast',
+    migration: '085_broadcast_cancellation.sql',
+    description: 'atomic broadcast cancellation',
+  },
+  {
+    key: 'constraint.broadcasts_status_cancelled',
+    kind: 'constraint',
+    name: 'broadcasts_status_check',
+    contains: 'cancelled',
+    migration: '085_broadcast_cancellation.sql',
+    description: 'broadcasts status allows cancelled',
+  },
+  {
+    key: 'constraint.broadcast_recipients_status_cancelled',
+    kind: 'constraint',
+    name: 'broadcast_recipients_status_check',
+    contains: 'cancelled',
+    migration: '085_broadcast_cancellation.sql',
+    description: 'broadcast_recipients status allows cancelled',
+  },
+  {
+    key: 'table.contact_identities',
+    kind: 'table',
+    table: 'contact_identities',
+    migration: '086_contact_identity_map.sql',
+    description: 'account-scoped contact identity aliases',
+  },
+  {
+    key: 'table.contact_lid_mappings',
+    kind: 'table',
+    table: 'contact_lid_mappings',
+    migration: '086_contact_identity_map.sql',
+    description: 'persisted LID ↔ PN mappings',
+  },
+  {
+    key: 'rpc.canonical_contact_identity',
+    kind: 'rpc',
+    name: 'canonical_contact_identity',
+    migration: '086_contact_identity_map.sql',
+    description: 'canonical phone/BSUID/JID/LID identity form',
+  },
+  {
+    key: 'rpc.merge_contacts',
+    kind: 'rpc',
+    name: 'merge_contacts',
+    migration: '086_contact_identity_map.sql',
+    description: 'transactional no-data-loss contact merge',
+  },
+  {
+    key: 'rpc.record_contact_lid_mapping',
+    kind: 'rpc',
+    name: 'record_contact_lid_mapping',
+    migration: '086_contact_identity_map.sql',
+    description: 'persist learned LID ↔ PN mappings',
+  },
+  {
+    key: 'table.whatsapp_inbound_events',
+    kind: 'table',
+    table: 'whatsapp_inbound_events',
+    migration: '088_whatsapp_inbound_reliability.sql',
+    description: 'durable inbound event outbox + processed receipts',
+  },
+  {
+    key: 'table.whatsapp_message_cache',
+    kind: 'table',
+    table: 'whatsapp_message_cache',
+    migration: '088_whatsapp_inbound_reliability.sql',
+    description: 'encrypted persistent message protocol cache',
+  },
+  {
+    key: 'table.whatsapp_pending_reactions',
+    kind: 'table',
+    table: 'whatsapp_pending_reactions',
+    migration: '088_whatsapp_inbound_reliability.sql',
+    description: 'reactions waiting for their target message',
+  },
+  {
+    key: 'rpc.claim_whatsapp_inbound_events',
+    kind: 'rpc',
+    name: 'claim_whatsapp_inbound_events',
+    migration: '088_whatsapp_inbound_reliability.sql',
+    description: 'lease ordered inbound event batches',
+  },
+  {
+    key: 'rpc.complete_whatsapp_inbound_event',
+    kind: 'rpc',
+    name: 'complete_whatsapp_inbound_event',
+    migration: '088_whatsapp_inbound_reliability.sql',
+    description: 'ack / retry / dead-letter an inbound event',
+  },
+  {
+    key: 'rpc.release_whatsapp_inbound_event',
+    kind: 'rpc',
+    name: 'release_whatsapp_inbound_event',
+    migration: '088_whatsapp_inbound_reliability.sql',
+    description: 'release an inbound event without burning attempts',
+  },
+  {
+    key: 'rpc.cleanup_whatsapp_inbound_events',
+    kind: 'rpc',
+    name: 'cleanup_whatsapp_inbound_events',
+    migration: '088_whatsapp_inbound_reliability.sql',
+    description: 'prune processed and dead-lettered inbound events',
+  },
+  {
+    key: 'rpc.cleanup_whatsapp_message_cache',
+    kind: 'rpc',
+    name: 'cleanup_whatsapp_message_cache',
+    migration: '088_whatsapp_inbound_reliability.sql',
+    description: 'prune expired/oversized message cache rows',
+  },
+  {
+    key: 'constraint.whatsapp_inbound_events_event_type',
+    kind: 'constraint',
+    name: 'whatsapp_inbound_events_event_type_check',
+    contains: 'reaction',
+    migration: '088_whatsapp_inbound_reliability.sql',
+    description: 'inbound event types include reaction',
+  },
+  {
+    key: 'constraint.whatsapp_inbound_events_status',
+    kind: 'constraint',
+    name: 'whatsapp_inbound_events_status_check',
+    contains: 'dead_letter',
+    migration: '088_whatsapp_inbound_reliability.sql',
+    description: 'inbound event status includes dead_letter',
+  },
+  {
+    key: 'column.messages.whatsapp_message_parts',
+    kind: 'column',
+    table: 'messages',
+    column: 'whatsapp_message_parts',
+    migration: '089_whatsapp_message_parts.sql',
+    description: 'all template part keys/ids on message rows',
+  },
+  {
+    key: 'column.broadcast_recipients.whatsapp_message_ids',
+    kind: 'column',
+    table: 'broadcast_recipients',
+    column: 'whatsapp_message_ids',
+    migration: '089_whatsapp_message_parts.sql',
+    description: 'all template part ids on broadcast recipients',
+  },
+  {
+    key: 'constraint.whatsapp_outbound_queue_kinds',
+    kind: 'constraint',
+    name: 'whatsapp_outbound_queue_kind_check',
+    contains: 'reaction',
+    excludes: 'media',
+    migration: '087_whatsapp_outbound_queue_links_kinds.sql',
+    description: 'outbound queue kinds narrowed to text/template/reaction',
+  },
+  {
+    key: 'constraint.whatsapp_outbound_queue_broadcast_account_fk',
+    kind: 'constraint',
+    name: 'whatsapp_outbound_queue_broadcast_id_fkey',
+    contains: 'account_id',
+    migration: '087_whatsapp_outbound_queue_links_kinds.sql',
+    description: 'account-scoped broadcast link on queue rows',
+  },
+  {
+    key: 'function.enforce_whatsapp_outbound_queue_links',
+    kind: 'rpc',
+    name: 'enforce_whatsapp_outbound_queue_links',
+    migration: '087_whatsapp_outbound_queue_links_kinds.sql',
+    description: 'trigger enforcing same-account queue links',
+  },
+];
+
+// Unauthenticated/invalid GET probes that must be rejected by the app.
+// Read-only: each probe is a plain GET with no credentials.
+export const GUARD_PROBES = [
+  {
+    path: '/api/whatsapp/session/status',
+    accepted: [401],
+    description: 'session status requires an admin session',
+  },
+  {
+    path: '/api/whatsapp/health',
+    accepted: [401],
+    description: 'provider-aware WhatsApp health requires auth',
+  },
+  {
+    path: '/api/whatsapp/provider',
+    accepted: [401],
+    description: 'provider settings endpoint requires auth',
+  },
+  {
+    path: '/api/whatsapp/media/1234567890',
+    accepted: [401],
+    description: 'legacy media route requires auth before provider checks',
+  },
+  {
+    path: '/api/whatsapp/config/verify-registration',
+    accepted: [401],
+    description: 'verify-registration diagnostic requires auth',
+  },
+  {
+    path: '/api/internal/whatsapp/events',
+    accepted: [405],
+    description: 'internal events route exists and accepts POST only',
+  },
+  {
+    path: '/api/whatsapp/webhook',
+    accepted: [400],
+    description: 'Meta webhook GET rejects missing verification params',
+  },
+  {
+    path: '/api/v1/me',
+    accepted: [401],
+    description: 'public API v1 requires an API key',
+  },
+];
+
+export function migrationRangeLabel(
+  expectations = MIGRATION_EXPECTATIONS
+) {
+  if (!expectations.length) return 'migrations';
+  const first = expectations[0].version;
+  const last = expectations[expectations.length - 1].version;
+  return `${first}–${last}`;
+}
 
 export const ATTENTION_SESSION_STATUSES = new Set([
   'logged_out',
@@ -294,29 +615,24 @@ export function normalizeSessionRow(row) {
 
 export function normalizeWorkerSessions(body) {
   const raw =
-    body && typeof body === 'object'
-      ? (body.sessions ?? body.accounts ?? null)
+    body && typeof body === 'object' && Array.isArray(body.sessionSummaries)
+      ? body.sessionSummaries
       : null;
   if (!raw) return [];
-  const entries = Array.isArray(raw)
-    ? raw.map((session, index) => [
-        session?.account_id ?? session?.accountId ?? `#${index}`,
-        session,
-      ])
-    : typeof raw === 'object'
-      ? Object.entries(raw)
-      : [];
-  return entries
-    .filter(([, session]) => session && typeof session === 'object')
-    .map(([key, session]) => ({
-      accountId: String(session.account_id ?? session.accountId ?? key),
+  return raw
+    .filter((session) => session && typeof session === 'object')
+    .map((session) => ({
+      accountId: String(session.accountId ?? ''),
       status: typeof session.status === 'string' ? session.status : null,
-      phone: session.phone_e164 ?? session.phone ?? null,
-      pushName: session.push_name ?? session.pushName ?? null,
+      phone: session.phoneE164 ?? null,
+      pushName: session.pushName ?? null,
       lastDisconnectCode:
-        session.last_disconnect_code ?? session.lastDisconnectCode ?? null,
-      lastError: session.last_error ?? session.lastError ?? null,
-    }));
+        typeof session.lastDisconnectCode === 'number'
+          ? session.lastDisconnectCode
+          : null,
+      lastError: typeof session.lastError === 'string' ? session.lastError : null,
+    }))
+    .filter((session) => session.accountId.length > 0);
 }
 
 export function workerSessionCount(body) {
@@ -324,30 +640,163 @@ export function workerSessionCount(body) {
   if (typeof body.sessions === 'number' && Number.isFinite(body.sessions)) {
     return body.sessions;
   }
-  const sessions = normalizeWorkerSessions(body);
-  return sessions.length > 0 ? sessions.length : null;
+  if (Array.isArray(body.sessionSummaries)) {
+    return normalizeWorkerSessions(body).length;
+  }
+  return null;
 }
 
 export function normalizeWorkerQueue(body) {
   if (!body || typeof body !== 'object') return null;
-  const queue = body.queue ?? body.outbound_queue ?? body.queue_stats ?? null;
+  const queue = body.queue;
   if (!queue || typeof queue !== 'object') return null;
-  const pick = (...keys) => {
-    for (const key of keys) {
-      const value = queue[key];
-      if (typeof value === 'number' && Number.isFinite(value)) return value;
-    }
-    return null;
+  const pick = (key) => {
+    const value = queue[key];
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
   };
   const normalized = {
-    queued: pick('queued', 'pending', 'waiting'),
-    processing: pick('processing', 'in_flight', 'active'),
-    failed: pick('failed', 'dead'),
-    oldestAgeMs: pick('oldest_queued_age_ms', 'oldest_age_ms', 'oldest_ms'),
+    queued: pick('queued'),
+    processing: pick('processing'),
+    failed: pick('failed'),
+    oldestAgeMs: pick('oldestQueuedAgeMs'),
   };
   return Object.values(normalized).some((value) => value !== null)
     ? normalized
     : null;
+}
+
+export function evaluateGuardResult(probe, status) {
+  return probe.accepted.includes(status) ? 'pass' : 'fail';
+}
+
+export function describeGuardExpectation(probe) {
+  return `HTTP ${probe.accepted.join('/')}`;
+}
+
+/**
+ * Turn the recovery snapshot from the database probe into a check
+ * result. Backlogs and dead-lettered rows are warnings (they need an
+ * operator look, not a failed verification); probe errors fail.
+ */
+export function summarizeRecovery(snapshot) {
+  if (!snapshot || snapshot.ok === false) {
+    return {
+      status: 'fail',
+      detail: `could not inspect recovery state: ${
+        snapshot?.error ?? 'no data'
+      }`,
+    };
+  }
+  const warnings = [];
+  const parts = [];
+  const staleLeases = snapshot.staleLeases ?? 0;
+  if (staleLeases > 0) {
+    warnings.push(`${staleLeases} stale session lease(s)`);
+  }
+  parts.push(`stale session leases: ${staleLeases}`);
+
+  const pendingCommands = snapshot.pendingCommands ?? 0;
+  const staleCommands = snapshot.staleCommands ?? 0;
+  if (staleCommands > 0) {
+    warnings.push(`${staleCommands} stale session command(s)`);
+  }
+  parts.push(
+    `session commands: ${pendingCommands} pending, ${staleCommands} stale`
+  );
+
+  const queue = snapshot.queue ?? null;
+  if (queue) {
+    const queued = queue.queued ?? 0;
+    const processing = queue.processing ?? 0;
+    const failed = queue.failed ?? 0;
+    const cancelled = queue.cancelled ?? 0;
+    const staleProcessing = queue.staleProcessing ?? 0;
+    const oldestQueuedSeconds = queue.oldestQueuedSeconds ?? null;
+    if (failed > 0) warnings.push(`${failed} failed queue row(s)`);
+    if (staleProcessing > 0)
+      warnings.push(`${staleProcessing} stale processing queue row(s)`);
+    if (queued > 50) warnings.push(`${queued} queued outbound row(s)`);
+    if (oldestQueuedSeconds !== null && oldestQueuedSeconds > 300) {
+      warnings.push(`oldest queued row is ${oldestQueuedSeconds}s old`);
+    }
+    parts.push(
+      `outbound queue: ${queued} queued, ${processing} processing, ${failed} failed, ${cancelled} cancelled${
+        oldestQueuedSeconds !== null
+          ? ` (oldest queued ${oldestQueuedSeconds}s)`
+          : ''
+      }`
+    );
+  }
+
+  const events = snapshot.inboundEvents ?? null;
+  if (events) {
+    const pending = events.pending ?? 0;
+    const processing = events.processing ?? 0;
+    const dead = events.dead ?? 0;
+    const staleProcessing = events.staleProcessing ?? 0;
+    const oldestPendingSeconds = events.oldestPendingSeconds ?? null;
+    if (dead > 0) warnings.push(`${dead} dead-lettered inbound event(s)`);
+    if (staleProcessing > 0)
+      warnings.push(`${staleProcessing} stale processing inbound event(s)`);
+    if (pending > 1000) warnings.push(`${pending} pending inbound events`);
+    if (oldestPendingSeconds !== null && oldestPendingSeconds > 300) {
+      warnings.push(
+        `oldest pending inbound event is ${oldestPendingSeconds}s old`
+      );
+    }
+    parts.push(
+      `inbound events: ${pending} pending, ${processing} processing, ${dead} dead-lettered${
+        oldestPendingSeconds !== null
+          ? ` (oldest pending ${oldestPendingSeconds}s)`
+          : ''
+      }`
+    );
+  }
+
+  const reactions = snapshot.pendingReactions;
+  if (typeof reactions === 'number') {
+    parts.push(`pending reactions: ${reactions}`);
+  } else if (reactions && typeof reactions === 'object') {
+    const active = reactions.active ?? 0;
+    const expired = reactions.expired ?? 0;
+    if (expired > 0) {
+      warnings.push(`${expired} expired pending reaction(s) not swept`);
+    }
+    if (active > 100) {
+      warnings.push(`${active} unresolved pending reactions`);
+    }
+    parts.push(
+      `pending reactions: ${active} unresolved${
+        expired > 0 ? `, ${expired} expired` : ''
+      }`
+    );
+  }
+
+  const cache = snapshot.messageCache;
+  if (cache && typeof cache === 'object') {
+    const rows = cache.rows ?? 0;
+    const expired = cache.expired ?? 0;
+    const bytes = cache.bytes ?? 0;
+    if (expired > 0) {
+      warnings.push(`${expired} expired message cache row(s) not cleaned`);
+    }
+    parts.push(
+      `message cache: ${rows} row(s)${
+        expired > 0 ? ` (${expired} expired)` : ''
+      }${bytes > 0 ? `, ${bytes} bytes` : ''}`
+    );
+  }
+
+  return {
+    status: warnings.length > 0 ? 'warn' : 'pass',
+    detail: parts.join('; '),
+    hint:
+      warnings.length > 0
+        ? `Recovery backlog detected (${warnings.join(
+            '; '
+          )}). Inspect the queries in docs/whatsapp-web-baileys-rollout.md §7.2; the worker reconciles stale leases every 15 s after they expire.`
+        : undefined,
+  };
 }
 
 export function summarizeAccounts(configRows, sessionRows) {
@@ -646,7 +1095,7 @@ async function createPgProbe(connectionString, timeoutMs) {
              FROM information_schema.columns
             WHERE table_schema = 'public'
               AND (
-                (table_name = 'whatsapp_config' AND column_name = 'provider')
+                (table_name = 'whatsapp_config' AND column_name IN ('provider', 'enforce_24h_window'))
                 OR (table_name = 'messages' AND column_name IN ('provider', 'whatsapp_message_key'))
               )`
         );
@@ -656,9 +1105,195 @@ async function createPgProbe(connectionString, timeoutMs) {
           ok: true,
           columns: {
             configProvider: mapPgColumn(find('whatsapp_config', 'provider')),
+            enforce24hWindow: mapPgColumn(
+              find('whatsapp_config', 'enforce_24h_window')
+            ),
             messagesProvider: mapPgColumn(find('messages', 'provider')),
             messagesKey: mapPgColumn(find('messages', 'whatsapp_message_key')),
           },
+        };
+      } catch (err) {
+        return { ok: false, error: errorMessage(err) };
+      }
+    },
+    async featureSchema(probes) {
+      try {
+        const results = {};
+        const columnProbes = probes.filter((p) => p.kind === 'column');
+        const tableProbes = probes.filter((p) => p.kind === 'table');
+        const rpcProbes = probes.filter((p) => p.kind === 'rpc');
+        const constraintProbes = probes.filter((p) => p.kind === 'constraint');
+        if (columnProbes.length > 0) {
+          const { rows } = await query(
+            `SELECT table_name, column_name
+               FROM information_schema.columns
+              WHERE table_schema = 'public'
+                AND (table_name || '.' || column_name) = ANY($1)`,
+            [columnProbes.map((p) => `${p.table}.${p.column}`)]
+          );
+          const found = new Set(
+            rows.map((r) => `${r.table_name}.${r.column_name}`)
+          );
+          for (const probe of columnProbes) {
+            results[probe.key] = found.has(`${probe.table}.${probe.column}`);
+          }
+        }
+        for (const probe of tableProbes) {
+          const { rows } = await query(
+            `SELECT to_regclass($1) IS NOT NULL AS present`,
+            [`public.${probe.table}`]
+          );
+          results[probe.key] = Boolean(rows[0]?.present);
+        }
+        if (rpcProbes.length > 0) {
+          const { rows } = await query(
+            `SELECT proname FROM pg_proc
+              WHERE pronamespace = 'public'::regnamespace
+                AND proname = ANY($1)`,
+            [rpcProbes.map((p) => p.name)]
+          );
+          const found = new Set(rows.map((r) => r.proname));
+          for (const probe of rpcProbes) {
+            results[probe.key] = found.has(probe.name);
+          }
+        }
+        if (constraintProbes.length > 0) {
+          const { rows } = await query(
+            `SELECT conname, pg_get_constraintdef(oid) AS def
+               FROM pg_constraint
+              WHERE conname = ANY($1)`,
+            [constraintProbes.map((p) => p.name)]
+          );
+          for (const probe of constraintProbes) {
+            const row = rows.find((r) => r.conname === probe.name);
+            let present = Boolean(row);
+            if (present && probe.contains) {
+              present = Boolean(row?.def?.includes(probe.contains));
+            }
+            if (present && probe.excludes) {
+              present = !row?.def?.includes(probe.excludes);
+            }
+            results[probe.key] = present;
+          }
+        }
+        return {
+          ok: true,
+          probed: {
+            columns: true,
+            tables: true,
+            rpcs: true,
+            constraints: true,
+          },
+          results,
+        };
+      } catch (err) {
+        return { ok: false, error: errorMessage(err) };
+      }
+    },
+    async recovery() {
+      try {
+        const leases = await query(
+          `SELECT count(*)::int AS stale_leases
+             FROM whatsapp_sessions
+            WHERE lock_owner IS NOT NULL
+              AND locked_until IS NOT NULL
+              AND locked_until < now()`
+        );
+        const commands = await query(
+          `SELECT count(*) FILTER (WHERE status IN ('pending', 'processing'))::int AS pending,
+                  count(*) FILTER (
+                    WHERE (status = 'processing' AND (lease_until IS NULL OR lease_until < now()))
+                       OR (status = 'pending' AND created_at < now() - interval '10 minutes')
+                  )::int AS stale
+             FROM whatsapp_session_commands`
+        );
+        const queue = await query(
+          `SELECT count(*) FILTER (WHERE status = 'queued')::int AS queued,
+                  count(*) FILTER (WHERE status = 'processing')::int AS processing,
+                  count(*) FILTER (WHERE status = 'failed')::int AS failed,
+                  count(*) FILTER (WHERE status = 'cancelled')::int AS cancelled,
+                  count(*) FILTER (
+                    WHERE status = 'processing'
+                      AND lease_until IS NOT NULL
+                      AND lease_until < now()
+                  )::int AS stale_processing,
+                  extract(epoch FROM now() - min(created_at) FILTER (WHERE status = 'queued'))::int AS oldest_queued_seconds
+             FROM whatsapp_outbound_queue`
+        );
+        const queueRow = queue.rows[0] ?? {};
+        let inboundEvents = null;
+        try {
+          const events = await query(
+            `SELECT count(*) FILTER (WHERE status = 'pending')::int AS pending,
+                    count(*) FILTER (WHERE status = 'processing')::int AS processing,
+                    count(*) FILTER (WHERE status = 'dead_letter')::int AS dead,
+                    count(*) FILTER (
+                      WHERE status = 'processing'
+                        AND lease_until IS NOT NULL
+                        AND lease_until < now()
+                    )::int AS stale_processing,
+                    extract(epoch FROM now() - min(created_at) FILTER (WHERE status = 'pending'))::int AS oldest_pending_seconds
+               FROM whatsapp_inbound_events`
+          );
+          const row = events.rows[0] ?? {};
+          inboundEvents = {
+            pending: row.pending ?? 0,
+            processing: row.processing ?? 0,
+            dead: row.dead ?? 0,
+            staleProcessing: row.stale_processing ?? 0,
+            oldestPendingSeconds: row.oldest_pending_seconds ?? null,
+          };
+        } catch {
+          inboundEvents = null;
+        }
+        let messageCache = null;
+        try {
+          const cache = await query(
+            `SELECT count(*)::int AS rows,
+                    count(*) FILTER (WHERE expires_at < now())::int AS expired,
+                    coalesce(sum(payload_bytes), 0)::bigint AS bytes
+               FROM whatsapp_message_cache`
+          );
+          const row = cache.rows[0] ?? {};
+          messageCache = {
+            rows: row.rows ?? 0,
+            expired: row.expired ?? 0,
+            bytes: Number(row.bytes ?? 0),
+          };
+        } catch {
+          messageCache = null;
+        }
+        let pendingReactions = null;
+        try {
+          const reactions = await query(
+            `SELECT count(*) FILTER (WHERE expires_at >= now())::int AS active,
+                    count(*) FILTER (WHERE expires_at < now())::int AS expired
+               FROM whatsapp_pending_reactions`
+          );
+          const row = reactions.rows[0] ?? {};
+          pendingReactions = {
+            active: row.active ?? 0,
+            expired: row.expired ?? 0,
+          };
+        } catch {
+          pendingReactions = null;
+        }
+        return {
+          ok: true,
+          staleLeases: leases.rows[0]?.stale_leases ?? 0,
+          pendingCommands: commands.rows[0]?.pending ?? 0,
+          staleCommands: commands.rows[0]?.stale ?? 0,
+          queue: {
+            queued: queueRow.queued ?? 0,
+            processing: queueRow.processing ?? 0,
+            failed: queueRow.failed ?? 0,
+            cancelled: queueRow.cancelled ?? 0,
+            staleProcessing: queueRow.stale_processing ?? 0,
+            oldestQueuedSeconds: queueRow.oldest_queued_seconds ?? null,
+          },
+          inboundEvents,
+          messageCache,
+          pendingReactions,
         };
       } catch (err) {
         return { ok: false, error: errorMessage(err) };
@@ -790,14 +1425,23 @@ function createRestProbe(supabaseUrl, serviceKey, fetchImpl, timeoutMs) {
     mode: 'rest',
     label: 'Supabase REST (service role)',
     async columns() {
-      const [configProvider, messagesProvider, messagesKey] = await Promise.all(
-        [
-          probeColumn('whatsapp_config', 'provider'),
-          probeColumn('messages', 'provider'),
-          probeColumn('messages', 'whatsapp_message_key'),
-        ]
-      );
-      const probes = { configProvider, messagesProvider, messagesKey };
+      const [
+        configProvider,
+        enforce24hWindow,
+        messagesProvider,
+        messagesKey,
+      ] = await Promise.all([
+        probeColumn('whatsapp_config', 'provider'),
+        probeColumn('whatsapp_config', 'enforce_24h_window'),
+        probeColumn('messages', 'provider'),
+        probeColumn('messages', 'whatsapp_message_key'),
+      ]);
+      const probes = {
+        configProvider,
+        enforce24hWindow,
+        messagesProvider,
+        messagesKey,
+      };
       const errored = Object.entries(probes).filter(
         ([, probe]) => probe.state === 'error'
       );
@@ -813,9 +1457,54 @@ function createRestProbe(supabaseUrl, serviceKey, fetchImpl, timeoutMs) {
         ok: true,
         columns: {
           configProvider: { exists: configProvider.state === 'present' },
+          enforce24hWindow: { exists: enforce24hWindow.state === 'present' },
           messagesProvider: { exists: messagesProvider.state === 'present' },
           messagesKey: { exists: messagesKey.state === 'present' },
         },
+      };
+    },
+    async featureSchema(probes) {
+      try {
+        const results = {};
+        let skipped = 0;
+        for (const probe of probes) {
+          if (probe.kind === 'column') {
+            const result = await probeColumn(probe.table, probe.column);
+            if (result.state === 'error') {
+              return { ok: false, error: `${probe.key}: ${result.detail}` };
+            }
+            results[probe.key] = result.state === 'present';
+          } else if (probe.kind === 'table') {
+            const result = await probeTable(probe.table);
+            if (result.state === 'error') {
+              return { ok: false, error: `${probe.key}: ${result.detail}` };
+            }
+            results[probe.key] = result.state === 'present';
+          } else {
+            skipped += 1;
+          }
+        }
+        return {
+          ok: true,
+          probed: {
+            columns: true,
+            tables: true,
+            rpcs: false,
+            constraints: false,
+          },
+          skipped,
+          results,
+        };
+      } catch (err) {
+        return { ok: false, error: errorMessage(err) };
+      }
+    },
+    async recovery() {
+      return {
+        ok: false,
+        unavailable: true,
+        error:
+          'recovery state requires a direct Postgres connection (SUPABASE_DB_URL)',
       };
     },
     async tables() {
@@ -1040,13 +1729,8 @@ export async function runVerification(input = {}) {
           }
           const sessionCount = workerSessionCount(body);
           const queue = normalizeWorkerQueue(body);
-          const status =
-            typeof body?.status === 'string'
-              ? body.status
-              : body?.ok === true
-                ? 'ok'
-                : null;
-          const parts = [`200 ${status ?? 'ok'}`];
+          const healthy = body?.ok === true;
+          const parts = [`200 ${healthy ? 'ok' : 'not ok'}`];
           if (typeof body?.workerId === 'string' && body.workerId) {
             parts.push(`worker ${body.workerId}`);
           }
@@ -1055,6 +1739,27 @@ export async function runVerification(input = {}) {
           }
           if (sessionCount !== null) {
             parts.push(`${sessionCount} active session(s)`);
+          }
+          if (workerSessions.length > 0) {
+            const attention = workerSessions.filter((session) =>
+              ATTENTION_SESSION_STATUSES.has(session.status)
+            );
+            const listed = workerSessions
+              .slice(0, 5)
+              .map(
+                (session) =>
+                  `${session.accountId}=${session.status ?? 'unknown'}`
+              )
+              .join(', ');
+            parts.push(
+              `sessions: ${listed}${
+                workerSessions.length > 5 ? ', …' : ''
+              }${
+                attention.length > 0
+                  ? ` (attention: ${attention.length})`
+                  : ''
+              }`
+            );
           }
           if (body?.embedded === true) parts.push('embedded mode');
           if (queue) {
@@ -1065,10 +1770,15 @@ export async function runVerification(input = {}) {
               queueParts.push(`${queue.processing} processing`);
             if (queue.failed !== null)
               queueParts.push(`${queue.failed} failed`);
+            if (queue.oldestAgeMs !== null) {
+              queueParts.push(
+                `oldest queued ${Math.round(queue.oldestAgeMs / 1000)}s`
+              );
+            }
             parts.push(`queue: ${queueParts.join(', ')}`);
+          } else if (body && body.queue === null) {
+            parts.push('queue: unavailable');
           }
-          const healthy =
-            status === null || ['ok', 'healthy', 'up'].includes(status);
           push(
             'worker.health',
             'Worker health endpoint',
@@ -1076,7 +1786,7 @@ export async function runVerification(input = {}) {
             parts.join('; '),
             healthy
               ? undefined
-              : 'Worker reports a non-ok status — inspect the session list and worker logs.'
+              : 'Worker reports not ok — inspect `docker compose logs worker` and the session summaries.'
           );
         }
       } catch (err) {
@@ -1090,7 +1800,54 @@ export async function runVerification(input = {}) {
       }
     }
 
+    // ---- 2b. Endpoint guards (unauthenticated GETs must be rejected) ----
+    {
+      const results = [];
+      for (const probe of GUARD_PROBES) {
+        try {
+          const res = await fetchJson(
+            fetchImpl,
+            `${targets.appUrl}${probe.path}`,
+            { headers: { accept: 'application/json' } },
+            options.timeoutMs
+          );
+          results.push({ probe, status: res.status, error: null });
+        } catch (err) {
+          results.push({ probe, status: null, error: errorMessage(err) });
+        }
+      }
+      const failed = results.filter(
+        ({ probe, status }) =>
+          status === null || evaluateGuardResult(probe, status) !== 'pass'
+      );
+      if (failed.length > 0) {
+        push(
+          'app.guards',
+          'Endpoint guards (unauthenticated GETs rejected)',
+          'fail',
+          failed
+            .map(({ probe, status, error }) =>
+              status === null
+                ? `GET ${probe.path} failed: ${error}`
+                : `GET ${probe.path} returned HTTP ${status} (expected ${describeGuardExpectation(probe)})`
+            )
+            .join('; '),
+          'An endpoint that should require auth/signature answered differently — check the route guards and whether the app is behind an auth proxy.'
+        );
+      } else {
+        push(
+          'app.guards',
+          'Endpoint guards (unauthenticated GETs rejected)',
+          'pass',
+          `${results.length}/${results.length} guarded endpoints rejected unauthenticated/invalid GETs (${results
+            .map(({ probe, status }) => `${probe.path} → ${status}`)
+            .join(', ')})`
+        );
+      }
+    }
+
     // ---- 3. Database checks ----
+    const migrationTitle = `Migration history ${migrationRangeLabel()}`;
     if (!dbProbe) {
       const detail = options.noDb
         ? 'skipped by --no-db'
@@ -1103,7 +1860,7 @@ export async function runVerification(input = {}) {
         : 'Set SUPABASE_DB_URL (direct Postgres) or NEXT_PUBLIC_SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY for schema checks.';
       push(
         'db.provider_columns',
-        'Provider columns (migrations 075/080)',
+        'Provider columns (migrations 075/079/080)',
         status,
         detail,
         hint
@@ -1115,7 +1872,21 @@ export async function runVerification(input = {}) {
         detail,
         hint
       );
-      push('db.migrations', 'Migration history 075–081', status, detail, hint);
+      push('db.migrations', migrationTitle, status, detail, hint);
+      push(
+        'db.feature_schema',
+        'Feature schema (guardrails, identity, reliability, cancellation)',
+        status,
+        detail,
+        hint
+      );
+      push(
+        'db.recovery',
+        'Recovery state (leases, commands, queue, events, cache, reactions)',
+        status,
+        detail,
+        hint
+      );
     } else {
       // 3a. Provider columns
       try {
@@ -1123,14 +1894,18 @@ export async function runVerification(input = {}) {
         if (!result.ok) {
           push(
             'db.provider_columns',
-            'Provider columns (migrations 075/080)',
+            'Provider columns (migrations 075/079/080)',
             'fail',
             `could not inspect columns: ${result.error}`,
             'Check the database credentials / connection.'
           );
         } else {
-          const { configProvider, messagesProvider, messagesKey } =
-            result.columns;
+          const {
+            configProvider,
+            enforce24hWindow,
+            messagesProvider,
+            messagesKey,
+          } = result.columns;
           const missing = [];
           if (!configProvider.exists) missing.push('whatsapp_config.provider');
           if (!messagesProvider.exists) missing.push('messages.provider');
@@ -1139,7 +1914,7 @@ export async function runVerification(input = {}) {
           if (missing.length > 0) {
             push(
               'db.provider_columns',
-              'Provider columns (migrations 075/080)',
+              'Provider columns (migrations 075/079/080)',
               'fail',
               `missing column(s): ${missing.join(', ')}`,
               'Apply migrations 075_whatsapp_provider.sql and 080_messages_provider_key.sql.'
@@ -1150,18 +1925,33 @@ export async function runVerification(input = {}) {
                   .replace(/::text$/, '')
                   .replace(/'/g, '')})`
               : '';
+            const guardrailNote =
+              enforce24hWindow && !enforce24hWindow.exists
+                ? '; whatsapp_config.enforce_24h_window missing (apply 079_whatsapp_templates_local.sql)'
+                : enforce24hWindow?.defaultValue
+                  ? `; enforce_24h_window default ${String(
+                      enforce24hWindow.defaultValue
+                    )
+                      .replace(/::[a-z ]+$/, '')
+                      .replace(/'/g, '')}`
+                  : '';
+            const guardrailMissing =
+              enforce24hWindow && !enforce24hWindow.exists;
             push(
               'db.provider_columns',
-              'Provider columns (migrations 075/080)',
-              'pass',
-              `whatsapp_config.provider${defaultNote}, messages.provider, messages.whatsapp_message_key present`
+              'Provider columns (migrations 075/079/080)',
+              guardrailMissing ? 'fail' : 'pass',
+              `whatsapp_config.provider${defaultNote}, messages.provider, messages.whatsapp_message_key present${guardrailNote}`,
+              guardrailMissing
+                ? 'Apply 079_whatsapp_templates_local.sql (local templates + enforce_24h_window column).'
+                : undefined
             );
           }
         }
       } catch (err) {
         push(
           'db.provider_columns',
-          'Provider columns (migrations 075/080)',
+          'Provider columns (migrations 075/079/080)',
           'fail',
           `could not inspect columns: ${errorMessage(err)}`
         );
@@ -1241,7 +2031,7 @@ export async function runVerification(input = {}) {
       if (dbProbe.mode !== 'pg') {
         push(
           'db.migrations',
-          'Migration history 075–081',
+          migrationTitle,
           'skip',
           'migration history requires a direct Postgres connection (SUPABASE_DB_URL); schema probes above are authoritative',
           'Set SUPABASE_DB_URL to verify the supabase_migrations.schema_migrations history.'
@@ -1252,7 +2042,7 @@ export async function runVerification(input = {}) {
           if (!result.available) {
             push(
               'db.migrations',
-              'Migration history 075–081',
+              migrationTitle,
               'skip',
               result.error
                 ? `migration history unavailable: ${result.error}`
@@ -1272,21 +2062,22 @@ export async function runVerification(input = {}) {
             const requiredCount = MIGRATION_EXPECTATIONS.filter(
               (m) => m.requirement === 'required'
             ).length;
+            const range = migrationRangeLabel();
             if (
               result.versions.length > 0 &&
               missingRequired.length === requiredCount
             ) {
               push(
                 'db.migrations',
-                'Migration history 075–081',
+                migrationTitle,
                 'warn',
-                `migration history format not recognized (found ${result.versions.length} row(s), none matching 075–081)`,
+                `migration history format not recognized (found ${result.versions.length} row(s), none matching ${range})`,
                 'Schema probes above remain authoritative; check supabase_migrations.schema_migrations.version values.'
               );
             } else if (missingRequired.length > 0) {
               push(
                 'db.migrations',
-                'Migration history 075–081',
+                migrationTitle,
                 'fail',
                 `missing required migration(s): ${missingRequired
                   .map((m) => `${m.version} (${m.file})`)
@@ -1296,12 +2087,12 @@ export async function runVerification(input = {}) {
             } else if (missingExpected.length > 0) {
               push(
                 'db.migrations',
-                'Migration history 075–081',
+                migrationTitle,
                 'warn',
                 `required migrations present; missing: ${missingExpected
                   .map((m) => `${m.version} (${m.description})`)
                   .join(', ')}`,
-                'Phase 3/4 migrations may not be deployed yet — apply them before the full rollout.'
+                'Apply the pending migrations before the full rollout.'
               );
             } else {
               const notes = [];
@@ -1316,18 +2107,122 @@ export async function runVerification(input = {}) {
               }
               push(
                 'db.migrations',
-                'Migration history 075–081',
+                migrationTitle,
                 'pass',
-                `075–081 applied${notes.length ? `; ${notes.join('; ')}` : ''}`
+                `${range} applied${notes.length ? `; ${notes.join('; ')}` : ''}`
               );
             }
           }
         } catch (err) {
           push(
             'db.migrations',
-            'Migration history 075–081',
+            migrationTitle,
             'fail',
             `could not read migration history: ${errorMessage(err)}`
+          );
+        }
+      }
+
+      // 3d. Feature schema (columns/tables/RPCs/constraints the code relies on)
+      try {
+        const result = await dbProbe.featureSchema(FEATURE_SCHEMA_PROBES);
+        if (!result.ok) {
+          push(
+            'db.feature_schema',
+            'Feature schema (guardrails, identity, reliability, cancellation)',
+            'fail',
+            `could not inspect feature schema: ${result.error}`,
+            'Check the database credentials / connection.'
+          );
+        } else {
+          const missing = FEATURE_SCHEMA_PROBES.filter(
+            (probe) =>
+              result.results[probe.key] === false
+          );
+          const notes = [];
+          if (!result.probed.rpcs) {
+            const skippedRpcs = FEATURE_SCHEMA_PROBES.filter(
+              (p) => p.kind === 'rpc' && !(p.key in result.results)
+            ).length;
+            if (skippedRpcs > 0) notes.push(`${skippedRpcs} RPC probe(s) need direct Postgres`);
+          }
+          if (!result.probed.constraints) {
+            const skippedConstraints = FEATURE_SCHEMA_PROBES.filter(
+              (p) => p.kind === 'constraint' && !(p.key in result.results)
+            ).length;
+            if (skippedConstraints > 0)
+              notes.push(`${skippedConstraints} constraint probe(s) need direct Postgres`);
+          }
+          if (missing.length > 0) {
+            push(
+              'db.feature_schema',
+              'Feature schema (guardrails, identity, reliability, cancellation)',
+              'fail',
+              `missing: ${missing
+                .map(
+                  (probe) =>
+                    `${probe.key} (${probe.description}; ${probe.migration})`
+                )
+                .join('; ')}`,
+              'Apply the pending migrations listed above before verifying.'
+            );
+          } else {
+            const checked = Object.keys(result.results).length;
+            push(
+              'db.feature_schema',
+              'Feature schema (guardrails, identity, reliability, cancellation)',
+              'pass',
+              `${checked}/${FEATURE_SCHEMA_PROBES.length} feature schema probe(s) present${
+                notes.length ? `; ${notes.join('; ')}` : ''
+              }`
+            );
+          }
+        }
+      } catch (err) {
+        push(
+          'db.feature_schema',
+          'Feature schema (guardrails, identity, reliability, cancellation)',
+          'fail',
+          `could not inspect feature schema: ${errorMessage(err)}`
+        );
+      }
+
+      // 3e. Recovery state (stale leases, pending commands, queue/event backlog)
+      if (dbProbe.mode !== 'pg') {
+        push(
+          'db.recovery',
+          'Recovery state (leases, commands, queue, events, cache, reactions)',
+          'skip',
+          'recovery state requires a direct Postgres connection (SUPABASE_DB_URL)',
+          'Set SUPABASE_DB_URL to inspect stale leases and queue/event backlog.'
+        );
+      } else {
+        try {
+          const snapshot = await dbProbe.recovery();
+          if (snapshot?.unavailable) {
+            push(
+              'db.recovery',
+              'Recovery state (leases, commands, queue, events, cache, reactions)',
+              'skip',
+              snapshot.error ?? 'recovery state unavailable',
+              'Set SUPABASE_DB_URL to inspect stale leases and queue/event backlog.'
+            );
+          } else {
+            const summary = summarizeRecovery(snapshot);
+            push(
+              'db.recovery',
+              'Recovery state (leases, commands, queue, events, cache, reactions)',
+              summary.status,
+              summary.detail,
+              summary.hint
+            );
+          }
+        } catch (err) {
+          push(
+            'db.recovery',
+            'Recovery state (leases, commands, queue, events, cache, reactions)',
+            'fail',
+            `could not inspect recovery state: ${errorMessage(err)}`
           );
         }
       }
@@ -1459,6 +2354,7 @@ export async function runVerification(input = {}) {
 
     // ---- 5. API v1 smoke test (guarded) ----
     let smokeResult = null;
+    let smokeInbound = null;
     const authHeaders = targets.apiKey
       ? {
           authorization: `Bearer ${targets.apiKey}`,
@@ -1784,6 +2680,7 @@ export async function runVerification(input = {}) {
         }
         const elapsed = ((now() - started) / 1000).toFixed(1);
         if (inbound) {
+          smokeInbound = inbound;
           push(
             'smoke.receive',
             'Inbound reply to smoke message',
@@ -1879,6 +2776,85 @@ export async function runVerification(input = {}) {
           'Stored provider + message key for smoke message',
           'fail',
           `could not read the messages row: ${errorMessage(err)}`
+        );
+      }
+    }
+
+    // 5d. Persistence of the inbound reply (provider + Baileys key)
+    const inboundTitle = 'Stored provider + message key for inbound reply';
+    if (!options.smoke) {
+      push(
+        'smoke.inbound_persistence',
+        inboundTitle,
+        'skip',
+        'requires --smoke with --wait-reply and database access'
+      );
+    } else if (!smokeInbound || !smokeInbound.id) {
+      push(
+        'smoke.inbound_persistence',
+        inboundTitle,
+        'skip',
+        'no inbound reply observed (requires --wait-reply and a reply from WACRM_SMOKE_TO)'
+      );
+    } else if (!dbProbe) {
+      push(
+        'smoke.inbound_persistence',
+        inboundTitle,
+        'skip',
+        'requires database access (SUPABASE_DB_URL or Supabase REST env)'
+      );
+    } else {
+      try {
+        const row = await dbProbe.message(smokeInbound.id);
+        if (!row) {
+          push(
+            'smoke.inbound_persistence',
+            inboundTitle,
+            'fail',
+            `messages row ${smokeInbound.id} for the inbound reply not found in the database`,
+            'Check the inbound pipeline persists worker events (POST /api/internal/whatsapp/events) against the same database.'
+          );
+        } else {
+          const expectedProvider = accountsSummary?.accounts.find(
+            (account) => account.accountId === smokeResult?.accountId
+          )?.provider;
+          const provider = row.provider ?? null;
+          if (expectedProvider && provider !== expectedProvider) {
+            push(
+              'smoke.inbound_persistence',
+              inboundTitle,
+              'fail',
+              `inbound messages.provider=${provider ?? 'null'}, expected ${expectedProvider}`,
+              'The inbound pipeline must stamp messages.provider with the account provider.'
+            );
+          } else if (
+            expectedProvider === 'baileys' &&
+            !row.whatsapp_message_key
+          ) {
+            push(
+              'smoke.inbound_persistence',
+              inboundTitle,
+              'warn',
+              'inbound messages.provider=baileys but whatsapp_message_key is null',
+              'Baileys rows should keep the message key for reactions, quotes and replies.'
+            );
+          } else {
+            push(
+              'smoke.inbound_persistence',
+              inboundTitle,
+              'pass',
+              `inbound messages.provider=${provider ?? 'null'}${
+                row.whatsapp_message_key ? ', whatsapp_message_key present' : ''
+              }`
+            );
+          }
+        }
+      } catch (err) {
+        push(
+          'smoke.inbound_persistence',
+          inboundTitle,
+          'fail',
+          `could not read the inbound messages row: ${errorMessage(err)}`
         );
       }
     }

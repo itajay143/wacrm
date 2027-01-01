@@ -48,6 +48,12 @@ describe('deployment configuration', () => {
       'WHATSAPP_COMMAND_POLL_MS',
       'WHATSAPP_QUEUE_POLL_MS',
       'WHATSAPP_EVENT_MAX_ATTEMPTS',
+      'WHATSAPP_MESSAGE_CACHE_TTL_HOURS',
+      'WHATSAPP_MESSAGE_CACHE_MAX_ROWS',
+      'WHATSAPP_MESSAGE_CACHE_MAX_BYTES',
+      'WHATSAPP_MESSAGE_CACHE_CLEANUP_MS',
+      'WHATSAPP_MEDIA_CONCURRENCY',
+      'WHATSAPP_PENDING_REACTION_SWEEP_MS',
       'TRUSTED_CLIENT_IP_HEADER',
     ]) {
       expect(documented.has(name), name).toBe(true);
@@ -74,12 +80,16 @@ describe('deployment configuration', () => {
     expect(worker).toContain('127.0.0.1:3100/health');
     expect(worker).toContain('WHATSAPP_WORKER_SECRET');
     expect(worker).not.toMatch(/\bvolumes:/);
+    expect(worker).toMatch(/stop_grace_period:\s*30s/);
+    expect(worker).toContain('restart: unless-stopped');
 
     const app = compose.slice(0, workerStart);
     expect(app).toContain('WHATSAPP_WORKER_URL: http://worker:3100');
     expect(app).not.toContain('${WHATSAPP_WORKER_URL');
     expect(app).toContain('/api/health');
     expect(app).toContain("'${HOST_PORT:-3000}:3000'");
+    expect(app).toMatch(/stop_grace_period:\s*30s/);
+    expect(app).toContain('restart: unless-stopped');
   });
 
   it('ships the worker and app runtime stages in the Dockerfile', () => {
@@ -94,6 +104,11 @@ describe('deployment configuration', () => {
       expect(dockerfileStage(stage), stage).not.toBe('');
     }
 
+    const dockerfile = read('Dockerfile');
+    for (const match of dockerfile.matchAll(/^FROM\s+(\S+)\s+AS\s+(\S+)$/gm)) {
+      expect(match[1], match[2]).toBe('node:22-alpine');
+    }
+
     const worker = dockerfileStage('worker');
     expect(worker).toContain(
       'COPY --from=worker-deps --chown=worker:worker /app/node_modules ./node_modules'
@@ -104,6 +119,7 @@ describe('deployment configuration', () => {
     expect(worker).toContain('COPY --chown=worker:worker package.json ./');
     expect(worker).toContain('USER worker');
     expect(worker).toContain('CMD ["node", "dist/worker/index.mjs"]');
+    expect(worker).not.toMatch(/ENCRYPTION_KEY|SUPABASE_SERVICE_ROLE_KEY|META_APP_SECRET/);
 
     expect(dockerfileStage('worker-deps')).toContain('RUN npm ci --omit=dev');
     expect(dockerfileStage('worker-builder')).toContain(
@@ -117,8 +133,60 @@ describe('deployment configuration', () => {
     expect(runner).toContain('/app/.next/standalone ./');
     expect(runner).toContain('/app/.next/static ./.next/static');
     expect(runner).toContain('/app/public ./public');
+    expect(runner).toContain(
+      '/app/scripts/verify-whatsapp-web.mjs ./scripts/verify-whatsapp-web.mjs'
+    );
     expect(runner).toContain('USER nextjs');
     expect(runner).toContain('CMD ["node", "server.js"]');
+    expect(runner).not.toMatch(/ENCRYPTION_KEY|SUPABASE_SERVICE_ROLE_KEY|META_APP_SECRET/);
+
+    const builder = dockerfileStage('builder');
+    for (const arg of [
+      'NEXT_PUBLIC_SUPABASE_URL',
+      'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+      'NEXT_PUBLIC_SITE_URL',
+      'NEXT_PUBLIC_APP_LOCALE',
+    ]) {
+      expect(builder).toContain(`ARG ${arg}`);
+    }
+    expect(builder).not.toMatch(
+      /ARG\s+(?:SUPABASE_SERVICE_ROLE_KEY|ENCRYPTION_KEY|META_APP_SECRET|WHATSAPP_WORKER_SECRET)\b/
+    );
+  });
+
+  it('documents every env var the app and worker read in .env.example', () => {
+    const documented = envExampleNames();
+    for (const name of [
+      'ENABLE_EMBEDDED_WHATSAPP_WORKER',
+      'WHATSAPP_WORKER_URL',
+      'WHATSAPP_WORKER_SECRET',
+      'WHATSAPP_WORKER_PORT',
+      'WHATSAPP_WORKER_HOST',
+      'WHATSAPP_WORKER_ID',
+      'WHATSAPP_WORKER_LOG_LEVEL',
+      'WHATSAPP_APP_URL',
+      'WHATSAPP_ENFORCE_24H_WINDOW',
+      'WHATSAPP_SEND_RATE_PER_SEC',
+      'WHATSAPP_SEND_BURST',
+      'SUPABASE_DB_URL',
+      'SUPABASE_URL',
+      'SUPABASE_SERVICE_ROLE_KEY',
+      'ENCRYPTION_KEY',
+      'ENCRYPTION_KEYS',
+      'TRUSTED_CLIENT_IP_HEADER',
+    ]) {
+      expect(documented.has(name), name).toBe(true);
+    }
+    // The app-side 24h kill switch is read through an env object, not
+    // process.env directly — make sure it stays documented and wired.
+    expect(read('src/lib/whatsapp/session-window.ts')).toContain(
+      'WHATSAPP_ENFORCE_24H_WINDOW'
+    );
+    // Compose pins the internal URLs, so the template must explain the
+    // embedded-mode override.
+    expect(read('.env.example')).toContain(
+      'WHATSAPP_WORKER_URL=http://127.0.0.1:3100'
+    );
   });
 
   it('excludes secrets and build noise from the Docker build context', () => {

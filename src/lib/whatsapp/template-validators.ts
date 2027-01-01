@@ -52,6 +52,19 @@ export interface TemplatePayload {
   sample_values?: TemplateSampleValues;
 }
 
+/**
+ * `meta` runs the full Meta submission validation (Cloud API accounts);
+ * `local` keeps the same product limits but drops Meta-review-only
+ * requirements (sample values for human review, URL-button example
+ * suffixes, Resumable-Upload header handles) because local templates are
+ * rendered by `template-render.ts` and never submitted to Meta.
+ */
+export type TemplateValidationMode = 'meta' | 'local';
+
+export interface TemplateValidationOptions {
+  mode?: TemplateValidationMode;
+}
+
 export function validateTemplateName(name: string): void {
   if (!name) throw new Error(t('nameRequired'));
   if (!TEMPLATE_LIMITS.nameRegex.test(name)) {
@@ -151,6 +164,7 @@ export function validateHeader(
     TemplatePayload,
     'header_type' | 'header_content' | 'header_media_url' | 'header_handle'
   >,
+  options: TemplateValidationOptions = {},
 ): HeaderValidationResult {
   const { header_type, header_content, header_media_url, header_handle } = payload;
   if (!header_type) return { variableCount: 0 };
@@ -179,9 +193,15 @@ export function validateHeader(
     return { variableCount: indices.length };
   }
 
-  // image / video / document need either a public URL or a Resumable
-  // Upload handle. Either one — Meta accepts both example forms.
-  if (!header_media_url && !header_handle) {
+  if (options.mode === 'local') {
+    // Local templates render the header from header_media_url at send
+    // time; a Meta Resumable-Upload handle is unusable without Meta.
+    if (!header_media_url) {
+      throw new Error(t('localMediaHeaderRequiresUrl', { type: header_type }));
+    }
+  } else if (!header_media_url && !header_handle) {
+    // image / video / document need either a public URL or a Resumable
+    // Upload handle. Either one — Meta accepts both example forms.
     throw new Error(
       t('mediaHeaderRequiresSource', { type: header_type }),
     );
@@ -212,7 +232,10 @@ function countButtonsByType(
   return counts;
 }
 
-export function validateButtons(buttons: TemplateButton[] | undefined): void {
+export function validateButtons(
+  buttons: TemplateButton[] | undefined,
+  options: TemplateValidationOptions = {},
+): void {
   if (!buttons || buttons.length === 0) return;
   if (buttons.length > TEMPLATE_LIMITS.maxButtonsTotal) {
     throw new Error(
@@ -291,7 +314,7 @@ export function validateButtons(buttons: TemplateButton[] | undefined): void {
               t('urlButtonVariableMustBeFirst', { n: i + 1, var: '{{1}}' }),
             );
           }
-          if (!b.example?.trim()) {
+          if (options.mode !== 'local' && !b.example?.trim()) {
             throw new Error(
               t('urlButtonNeedsExample', { n: i + 1, var: '{{1}}' }),
             );
@@ -325,7 +348,11 @@ export function validateSampleValues(
   payload: TemplatePayload,
   bodyVarCount: number,
   headerVarCount: number,
+  options: TemplateValidationOptions = {},
 ): void {
+  // Sample values only exist for Meta's human review; local templates
+  // are active as soon as they validate.
+  if (options.mode === 'local') return;
   const samples = payload.sample_values ?? {};
   const body = samples.body ?? [];
   const header = samples.header ?? [];
@@ -357,7 +384,10 @@ export function validateSampleValues(
  * field-level message. Returns the variable counts so callers can
  * reuse them when building the Meta components payload.
  */
-export function validateTemplatePayload(payload: TemplatePayload): {
+export function validateTemplatePayload(
+  payload: TemplatePayload,
+  options: TemplateValidationOptions = {},
+): {
   bodyVarCount: number;
   headerVarCount: number;
 } {
@@ -367,11 +397,19 @@ export function validateTemplatePayload(payload: TemplatePayload): {
   }
   const bodyVars = validateBody(payload.body_text);
   validateFooter(payload.footer_text);
-  const headerResult = validateHeader(payload);
-  validateButtons(payload.buttons);
-  validateSampleValues(payload, bodyVars.length, headerResult.variableCount);
+  const headerResult = validateHeader(payload, options);
+  validateButtons(payload.buttons, options);
+  validateSampleValues(payload, bodyVars.length, headerResult.variableCount, options);
   return {
     bodyVarCount: bodyVars.length,
     headerVarCount: headerResult.variableCount,
   };
+}
+
+/** Validation for local (Baileys) templates — same limits, no Meta review gates. */
+export function validateLocalTemplatePayload(payload: TemplatePayload): {
+  bodyVarCount: number;
+  headerVarCount: number;
+} {
+  return validateTemplatePayload(payload, { mode: 'local' });
 }

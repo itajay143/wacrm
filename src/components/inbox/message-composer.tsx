@@ -112,6 +112,9 @@ interface MediaDraft {
 interface MessageComposerProps {
   conversationId: string;
   sessionExpired: boolean;
+  /** Account provider — drives the 24h guardrail wording (Meta rule vs
+   *  Baileys business guardrail). Defaults to Cloud API. */
+  provider?: 'cloud_api' | 'baileys';
   onSend: (text: string, replyToId?: string) => void;
   onSendMedia: (payload: SendMediaPayload) => void;
   onSendInteractive: (payload: InteractiveMessagePayload, replyToId?: string) => void;
@@ -134,6 +137,7 @@ const OPUS_ENCODER_PATH = "/opus/encoderWorker.min.js";
 export function MessageComposer({
   conversationId,
   sessionExpired,
+  provider = 'cloud_api',
   onSend,
   onSendMedia,
   onSendInteractive,
@@ -566,7 +570,11 @@ export function MessageComposer({
       {sessionExpired && (
         <div className="mb-2 flex items-center justify-between rounded-lg bg-amber-500/10 px-3 py-2">
           <p className="text-xs text-amber-400">
-            {t("sessionExpiredHint")}
+            {t(
+              provider === "baileys"
+                ? "sessionExpiredHintBaileys"
+                : "sessionExpiredHint",
+            )}
           </p>
           <Button
             variant="ghost"

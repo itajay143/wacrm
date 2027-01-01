@@ -22,9 +22,10 @@ interface DispatchArgs {
   /** The account's WhatsApp config owner, used for the outbound send's
    *  audit columns (mirrors how the flow runner passes it through). */
   configOwnerUserId: string
-  /** Meta's wamid of the customer message we're replying to. When set,
-   *  a typing indicator (which also marks it read) is shown while the
-   *  reply is generated. Optional so older callers keep working. */
+  /** Provider id of the customer message we're replying to (Meta wamid
+   *  or Baileys key id). When set, a typing indicator (which also marks
+   *  it read on Cloud API) is shown while the reply is generated.
+   *  Optional so older callers keep working. */
   inboundMessageId?: string
 }
 
@@ -113,10 +114,11 @@ export async function dispatchInboundToAiReply(
     }
 
     // Every gate has passed — we're committed to attempting a reply, so
-    // show the customer "typing…" (and mark their message read) while the
-    // retrieval + LLM round trips run. Meta clears the indicator after
-    // 25 s or when our reply lands, whichever is first, so there's
-    // nothing to undo on the handoff / no-text path. Strictly
+    // show the customer "typing…" (and mark their message read on Cloud
+    // API) while the retrieval + LLM round trips run. Meta clears the
+    // indicator after 25 s or when our reply lands; the Baileys
+    // transport sends a composing presence update instead. Either way
+    // there's nothing to undo on the handoff / no-text path. Strictly
     // best-effort: a failed indicator must never cost us the reply.
     if (inboundMessageId) {
       await showTypingIndicator(db, accountId, inboundMessageId)
@@ -243,9 +245,11 @@ async function hasNewerInbound(
 }
 
 /**
- * Best-effort "typing…" for the inbound we're about to answer. Swallows
- * every failure (no WhatsApp config, bad token, Meta 4xx) with a warning
- * — the indicator is cosmetic, the reply is not.
+ * Best-effort "typing…" for the inbound we're about to answer, through
+ * the account's transport (Meta typing indicator or Baileys composing
+ * presence). Swallows every failure (no WhatsApp config, bad token,
+ * provider 4xx) with a warning — the indicator is cosmetic, the reply
+ * is not.
  */
 async function showTypingIndicator(
   db: ReturnType<typeof supabaseAdmin>,

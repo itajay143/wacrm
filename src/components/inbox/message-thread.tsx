@@ -61,6 +61,7 @@ import {
   templateNamesInMessages,
 } from "@/lib/whatsapp/template-message-view";
 import { contactHandle } from "@/lib/whatsapp/wa-identity";
+import { customerServiceWindowState } from "@/lib/whatsapp/session-window";
 import { resolveAssignmentResult } from "@/lib/inbox/assignment";
 import { fetchOlderMessagePage } from "@/lib/inbox/message-history";
 import {
@@ -292,7 +293,36 @@ export function MessageThread({
     };
   }, [profilesVersion]);
 
-  // 24-hour session timer
+  // Provider + 24-hour guardrail mode for this account. Defaults keep
+  // the existing Cloud API behavior (guardrail enforced) until the view
+  // resolves; a failed fetch also leaves the guardrail on.
+  const [providerView, setProviderView] = useState<{
+    provider: "cloud_api" | "baileys";
+    enforce_24h_window: boolean;
+  }>({ provider: "cloud_api", enforce_24h_window: true });
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/whatsapp/provider", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        setProviderView({
+          provider: data.provider === "baileys" ? "baileys" : "cloud_api",
+          enforce_24h_window: data.enforce_24h_window !== false,
+        });
+      })
+      .catch(() => {
+        // Keep the default (enforced, Cloud API wording).
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // 24-hour session timer (product guardrail; see session-window.ts).
+  const guardrailEnforced = providerView.enforce_24h_window;
+  const provider = providerView.provider;
   const sessionInfo = useMemo(() => {
     if (!messages.length) return { expired: false, remaining: "" };
 
@@ -301,12 +331,28 @@ export function MessageThread({
       .reverse()
       .find((m) => m.sender_type === "customer");
 
-    if (!lastCustomerMsg) return { expired: true, remaining: tTimer("noCustomerMessages") };
+    if (!lastCustomerMsg) {
+      return guardrailEnforced
+        ? { expired: true, remaining: tTimer("noCustomerMessages") }
+        : { expired: false, remaining: tTimer("guardrailOff") };
+    }
 
+    const windowState = customerServiceWindowState(lastCustomerMsg.created_at);
     const hoursSince = differenceInHours(new Date(), new Date(lastCustomerMsg.created_at));
-    const expired = hoursSince >= 24;
 
-    if (expired) {
+    if (!guardrailEnforced) {
+      if (windowState.expired) {
+        return { expired: false, remaining: tTimer("guardrailOff") };
+      }
+      const hoursLeft = 24 - hoursSince;
+      const remaining =
+        hoursLeft >= 1
+          ? tTimer("xhRemaining", { hours: Math.floor(hoursLeft) })
+          : tTimer("xmRemaining", { minutes: Math.floor(hoursLeft * 60) });
+      return { expired: false, remaining };
+    }
+
+    if (windowState.expired) {
       return { expired: true, remaining: tTimer("expired") };
     }
 
@@ -316,8 +362,8 @@ export function MessageThread({
         ? tTimer("xhRemaining", { hours: Math.floor(hoursLeft) })
         : tTimer("xmRemaining", { minutes: Math.floor(hoursLeft * 60) });
 
-    return { expired, remaining };
-  }, [messages, tTimer]);
+    return { expired: false, remaining };
+  }, [messages, tTimer, guardrailEnforced]);
 
   // Store latest callback in a ref so fetchMessages doesn't need to
   // depend on `onMessagesLoaded` — otherwise parent re-renders cause
@@ -1299,6 +1345,7 @@ export function MessageThread({
       <MessageComposer
         conversationId={conversation.id}
         sessionExpired={sessionInfo.expired}
+        provider={provider}
         onSend={handleSend}
         onSendMedia={handleSendMedia}
         onSendInteractive={handleSendInteractive}

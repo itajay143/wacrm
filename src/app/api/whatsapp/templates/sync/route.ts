@@ -8,6 +8,8 @@ import { metaApiBase } from '@/lib/whatsapp/meta-version'
 import { normalizeStatus } from '@/lib/whatsapp/template-status-normalize'
 import type { TemplateButton, TemplateSampleValues } from '@/types'
 import {
+  isLocalTemplateProvider,
+  loadAccountProvider,
   loadWabaCredentials,
   requireTemplateAdmin,
 } from '@/lib/whatsapp/template-route-helpers'
@@ -138,6 +140,22 @@ export async function POST() {
     const auth = await requireTemplateAdmin()
     if (!auth.ok) return auth.response
     const { supabase, accountId, userId } = auth.ctx
+
+    // Baileys accounts keep templates locally — there is no Meta WABA to
+    // sync from. The UI hides the action; answer a no-op for stale tabs.
+    const provider = await loadAccountProvider(accountId)
+    if (isLocalTemplateProvider(provider)) {
+      return NextResponse.json({
+        success: true,
+        skipped: true,
+        local: true,
+        total: 0,
+        inserted: 0,
+        updated: 0,
+        errors: [],
+        truncated: false,
+      })
+    }
 
     const creds = await loadWabaCredentials(supabase, accountId)
     if (!creds.ok) return creds.response

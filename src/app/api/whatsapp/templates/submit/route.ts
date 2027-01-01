@@ -7,14 +7,20 @@ import {
 } from '@/lib/auth/account'
 import { submitMessageTemplate } from '@/lib/whatsapp/meta-api'
 import {
+  validateLocalTemplatePayload,
   validateTemplatePayload,
   type TemplatePayload,
 } from '@/lib/whatsapp/template-validators'
 import { buildMetaTemplatePayload } from '@/lib/whatsapp/template-components'
 import { ensureMediaHeaderHandle } from '@/lib/whatsapp/template-header-handle'
-import { normalizeStatus } from '@/lib/whatsapp/template-status-normalize'
 import {
+  LOCAL_TEMPLATE_STATUS,
+  normalizeStatus,
+} from '@/lib/whatsapp/template-status-normalize'
+import {
+  isLocalTemplateProvider,
   isTemplatesDryRun,
+  loadAccountProvider,
   loadWabaCredentials,
   readTemplatePayload,
   requireTemplateAdmin,
@@ -56,6 +62,77 @@ type ExistingTemplate = {
   id: string
   status: string | null
   meta_template_id: string | null
+}
+
+/**
+ * Local template create (Baileys): validate against the product limits
+ * (without Meta-review-only requirements), reject a duplicate
+ * name+language, and insert the row as active (`APPROVED`, source
+ * `local`, no Meta id). Never touches Meta or the dry-run flag.
+ */
+async function createLocalTemplate(
+  supabase: SupabaseClient,
+  accountId: string,
+  userId: string,
+  payload: TemplatePayload,
+) {
+  try {
+    validateLocalTemplatePayload(payload)
+  } catch (e) {
+    return NextResponse.json(
+      { error: e instanceof Error ? e.message : t('templates.validationFailed') },
+      { status: 400 },
+    )
+  }
+
+  const { data: existing, error: existingErr } = await findExistingTemplate(
+    supabase,
+    accountId,
+    payload,
+  )
+  if (existingErr) {
+    return NextResponse.json({ error: t('templates.submitFailed') }, { status: 500 })
+  }
+  if (existing) {
+    return NextResponse.json(
+      {
+        error: t('templates.alreadyExists', {
+          name: payload.name,
+          language: payload.language,
+        }),
+      },
+      { status: 409 },
+    )
+  }
+
+  const { data: row, error: saveErr } = await supabase
+    .from('message_templates')
+    .insert({
+      ...buildTemplateRow(accountId, payload, {
+        status: LOCAL_TEMPLATE_STATUS,
+        metaTemplateId: null,
+        submissionError: null,
+      }),
+      source: 'local',
+      last_submitted_at: null,
+      user_id: userId,
+    })
+    .select()
+    .single()
+
+  if (saveErr) {
+    return NextResponse.json(
+      { error: t('templates.submitFailed') },
+      { status: 500 },
+    )
+  }
+
+  return NextResponse.json({
+    success: true,
+    template: row,
+    dry_run: false,
+    local: true,
+  })
 }
 
 function isUnsubmittedDraft(existing: ExistingTemplate) {
@@ -124,6 +201,13 @@ export async function POST(request: Request) {
     const body = await readTemplatePayload(request)
     if (!body.ok) return body.response
     const payload = body.payload
+
+    // Baileys accounts keep templates locally: no Meta submission, no
+    // approval lifecycle — a saved template is active immediately.
+    const provider = await loadAccountProvider(accountId)
+    if (isLocalTemplateProvider(provider)) {
+      return createLocalTemplate(supabase, accountId, userId, payload)
+    }
 
     if (payload.category === 'Authentication') {
       return NextResponse.json(

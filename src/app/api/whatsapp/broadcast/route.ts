@@ -1,9 +1,14 @@
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
-import { getTransport } from '@/lib/whatsapp/transport'
+import { getTransport, normalizeProvider } from '@/lib/whatsapp/transport'
 import type { SendTimeParams } from '@/lib/whatsapp/template-send-builder'
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body'
+import {
+  enqueueBroadcastRecipients,
+  sanitizeTemplateMessageParams,
+  type EnqueueRecipient,
+} from '@/lib/whatsapp/broadcast-queue'
 import {
   sanitizePhoneForMeta,
   isValidE164,
@@ -21,7 +26,7 @@ const t = getT('Api')
 
 interface BroadcastResult {
   phone: string
-  status: 'sent' | 'failed'
+  status: 'sent' | 'failed' | 'queued'
   whatsapp_message_id?: string
   error?: string
 }
@@ -59,6 +64,8 @@ interface NewRecipient {
    * sendTemplateMessage for the merge rules.
    */
   messageParams?: SendTimeParams
+  /** Broadcast recipient row id (Baileys queue path). */
+  recipient_id?: string
 }
 
 export async function POST(request: Request) {
@@ -92,6 +99,7 @@ export async function POST(request: Request) {
       template_name,
       template_language,
       template_params,
+      broadcast_id,
     } = body
 
     // Normalize to a list of {phone, params} regardless of shape.
@@ -139,7 +147,7 @@ export async function POST(request: Request) {
       )
     }
 
-    const transport = await getTransport(accountId, { config })
+    const provider = normalizeProvider(config.provider)
 
     // Load the template row once so the transport can build
     // header + button components on each iteration. Loading inside
@@ -156,12 +164,79 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            t('broadcast.templateMalformed'),
+            provider === 'baileys'
+              ? t('broadcast.templateMalformedLocal')
+              : t('broadcast.templateMalformed'),
         },
         { status: 500 },
       )
     }
     const templateRow = resolvedTemplate.row
+
+    // Baileys: enqueue into the worker's paced outbound queue instead of
+    // sending inline. Idempotency keys are per broadcast recipient when
+    // the caller passes `broadcast_id` + `recipient_id`.
+    if (provider === 'baileys') {
+      if (!templateRow) {
+        return NextResponse.json(
+          { error: t('broadcast.templateNotFoundLocal') },
+          { status: 400 },
+        )
+      }
+      const results: BroadcastResult[] = []
+      const enqueueRecipients: EnqueueRecipient[] = []
+      for (const recipient of recipients) {
+        const sanitized = sanitizePhoneForMeta(recipient.phone)
+        if (!isValidE164(sanitized)) {
+          results.push({
+            phone: recipient.phone,
+            status: 'failed',
+            error: t('broadcast.invalidPhoneFormat'),
+          })
+          continue
+        }
+        const messageParams = sanitizeTemplateMessageParams(
+          recipient.messageParams,
+        )
+        enqueueRecipients.push({
+          recipientRowId:
+            typeof recipient.recipient_id === 'string'
+              ? recipient.recipient_id
+              : '',
+          phone: sanitized,
+          params: Array.isArray(recipient.params) ? recipient.params : [],
+          ...(messageParams ? { messageParams } : {}),
+        })
+        results.push({ phone: recipient.phone, status: 'queued' })
+      }
+
+      const enqueued = await enqueueBroadcastRecipients(supabaseAdmin(), {
+        accountId,
+        broadcastId:
+          typeof broadcast_id === 'string' && broadcast_id
+            ? broadcast_id
+            : null,
+        templateName: template_name,
+        templateLanguage: resolvedTemplate.language,
+        templateRow,
+        recipients: enqueueRecipients,
+      })
+
+      return NextResponse.json(
+        {
+          success: true,
+          queued: enqueued.enqueued + enqueued.requeued,
+          skipped: enqueued.skipped,
+          total: recipients.length,
+          sent: 0,
+          failed: results.filter((r) => r.status === 'failed').length,
+          results,
+        },
+        { status: 202 },
+      )
+    }
+
+    const transport = await getTransport(accountId, { config })
 
     const results: BroadcastResult[] = []
     let sentCount = 0

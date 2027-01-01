@@ -377,6 +377,12 @@ export interface MessageTemplate {
   buttons?: TemplateButton[];
   sample_values?: TemplateSampleValues;
   status?: MessageTemplateStatus;
+  /**
+   * Template origin (migration 079): `meta` for Cloud API submit/sync,
+   * `local` for Baileys local templates (active immediately, no Meta
+   * approval lifecycle).
+   */
+  source?: 'meta' | 'local';
   meta_template_id?: string;
   rejection_reason?: string;
   quality_score?: 'GREEN' | 'YELLOW' | 'RED';

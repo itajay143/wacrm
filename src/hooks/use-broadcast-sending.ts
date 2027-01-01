@@ -83,8 +83,52 @@ const SEND_BATCH_DELAY_MS = 1000;
 /** `broadcast_recipients` inserts are independent of the send rate. */
 const INSERT_BATCH_SIZE = 200;
 
+/** Baileys queue polling cadence while the wizard waits on progress. */
+const QUEUE_POLL_INTERVAL_MS = 2000;
+/**
+ * How long the wizard tab watches the queue before handing over to the
+ * broadcast detail page. The worker keeps sending regardless — the tab
+ * closing no longer strands a campaign.
+ */
+const QUEUE_POLL_TIMEOUT_MS = 5 * 60 * 1000;
+const QUEUE_POLL_MAX_ERRORS = 5;
+
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+type BroadcastProvider = 'cloud_api' | 'baileys';
+
+/**
+ * Provider mode for the current account. Any failure falls back to the
+ * legacy Cloud API browser-batch path so a transient API error never
+ * changes existing behavior.
+ */
+async function fetchBroadcastProvider(): Promise<BroadcastProvider> {
+  try {
+    const res = await fetch('/api/whatsapp/provider', { cache: 'no-store' });
+    if (!res.ok) return 'cloud_api';
+    const data = (await res.json()) as { provider?: string };
+    return data?.provider === 'baileys' ? 'baileys' : 'cloud_api';
+  } catch {
+    return 'cloud_api';
+  }
+}
+
+interface QueueStatusResponse {
+  provider?: BroadcastProvider;
+  broadcast: {
+    status: string;
+    total_recipients: number;
+    sent_count: number;
+    delivered_count: number;
+    read_count: number;
+    replied_count: number;
+    failed_count: number;
+  };
+  queue: { queued: number; processing: number; total: number };
+  pending_recipients: number;
+  done: boolean;
 }
 
 class DeliveryLeaseInterrupted extends Error {
@@ -313,6 +357,11 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
         throw new Error(t('notLinkedToAccount'));
       }
 
+      // WhatsApp Web (Baileys) accounts hand fan-out to the worker queue
+      // (paced sends, survives tab close). Cloud API keeps the browser
+      // batch loop below unchanged.
+      const provider = await fetchBroadcastProvider();
+
       // ── Step 1: Resolve audience contacts ─────────────────────────
       setProgress(5);
       const contacts = await resolveAudience(payload.audience);
@@ -416,6 +465,97 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
         }
       }
 
+      // Media-header templates (image/video/document) require a media
+      // URL on every send. Collected in the personalize step and applied
+      // to all recipients; falls back to the template's stored URL on the
+      // server when omitted.
+      const headerType = payload.template.header_type;
+      const isMediaHeader =
+        headerType === 'image' ||
+        headerType === 'video' ||
+        headerType === 'document';
+      const headerMediaUrl = payload.headerMediaUrl?.trim();
+      const messageParams =
+        isMediaHeader && headerMediaUrl ? { headerMediaUrl } : undefined;
+
+      // ── Step 4: Baileys — enqueue on the server and poll status ───
+      if (provider === 'baileys') {
+        setProgress(30);
+        // The queue endpoint is idempotent (one queue row per recipient),
+        // so retrying a 429 is safe.
+        let enqueueData: { error?: string; queued?: number } = {};
+        for (let attempt = 1; ; attempt++) {
+          const res = await fetch(
+            `/api/whatsapp/broadcast/${broadcast.id}/queue`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(messageParams ? { messageParams } : {}),
+            },
+          );
+          enqueueData = await res.json().catch(() => ({}));
+          if (res.ok) break;
+          const retryIn =
+            attempt < BATCH_SEND_ATTEMPTS
+              ? batchRetryDelayMs(res.status, res.headers.get('Retry-After'))
+              : null;
+          if (retryIn === null) {
+            throw new Error(enqueueData.error || t('apiRequestFailed'));
+          }
+          await sleep(retryIn);
+        }
+
+        const totalRecipients = contacts.length;
+        const deadline = Date.now() + QUEUE_POLL_TIMEOUT_MS;
+        let consecutiveErrors = 0;
+
+        while (Date.now() < deadline) {
+          await sleep(QUEUE_POLL_INTERVAL_MS);
+          try {
+            const res = await fetch(
+              `/api/whatsapp/broadcast/${broadcast.id}/queue`,
+              { cache: 'no-store' },
+            );
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const status = (await res.json()) as QueueStatusResponse;
+            consecutiveErrors = 0;
+
+            const processed =
+              status.broadcast.sent_count +
+              status.broadcast.delivered_count +
+              status.broadcast.read_count +
+              status.broadcast.replied_count +
+              status.broadcast.failed_count;
+            const total = Math.max(
+              1,
+              status.broadcast.total_recipients || totalRecipients,
+            );
+            setProgress(
+              Math.min(95, 30 + Math.round((processed / total) * 65)),
+            );
+
+            const queueDrained =
+              status.done &&
+              (status.queue.total > 0 || status.pending_recipients === 0);
+            if (status.broadcast.status !== 'sending' || queueDrained) break;
+          } catch (err) {
+            consecutiveErrors++;
+            console.error(
+              '[broadcast] queue status poll failed:',
+              err instanceof Error ? err.message : err,
+            );
+            if (consecutiveErrors >= QUEUE_POLL_MAX_ERRORS) {
+              // The queue keeps running server-side; the detail page
+              // shows live progress and Resume if anything is left.
+              break;
+            }
+          }
+        }
+
+        setProgress(100);
+        return { broadcastId: broadcast.id, interruption: null };
+      }
+
       // ── Step 4: Fetch recipients back (joined contact) ────────────
       setProgress(30);
       let recipients: BroadcastRecipient[];
@@ -435,19 +575,6 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
 
       let failedCount = 0;
       const totalRecipients = recipients.length;
-
-      // Media-header templates (image/video/document) require a media
-      // URL on every send. Collected in the personalize step and applied
-      // to all recipients; falls back to the template's stored URL on the
-      // server when omitted.
-      const headerType = payload.template.header_type;
-      const isMediaHeader =
-        headerType === 'image' ||
-        headerType === 'video' ||
-        headerType === 'document';
-      const headerMediaUrl = payload.headerMediaUrl?.trim();
-      const messageParams =
-        isMediaHeader && headerMediaUrl ? { headerMediaUrl } : undefined;
 
       let heldLease: string | null = null;
       const keepDeliveryLease = async () => {

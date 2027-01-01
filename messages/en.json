@@ -394,7 +394,8 @@
       "expired": "Expired",
       "xhRemaining": "{hours}h remaining",
       "xmRemaining": "{minutes}m remaining",
-      "noCustomerMessages": "No customer messages"
+      "noCustomerMessages": "No customer messages",
+      "guardrailOff": "Window guardrail off"
     },
     "composer": {
       "draftHint": "Tap the ✨ to draft a reply with AI — you can edit it before sending",
@@ -439,7 +440,8 @@
         "document": "document",
         "audio": "audio"
       },
-      "uploadFailed": "Upload failed."
+      "uploadFailed": "Upload failed.",
+      "sessionExpiredHintBaileys": "24-hour window ended. Send a template to reopen the chat (business guardrail)."
     },
     "bubble": {
       "photo": "Photo",
@@ -511,7 +513,9 @@
       "send": "Send template",
       "headerVarLabel": "Header {var}",
       "bodyVarLabel": "Body {var}",
-      "urlButtonVarLabel": "URL button \"{text}\" — value for {var}"
+      "urlButtonVarLabel": "URL button \"{text}\" — value for {var}",
+      "noActiveTemplates": "No active templates yet",
+      "noActiveTemplatesHint": "Create a template in Settings → Templates — local templates are active as soon as you save them."
     },
     "newConversation": {
       "title": "New message",
@@ -991,7 +995,9 @@
       "toastResumeStartedCapped": "Sending {count} recipients in the background. {remaining} more will need another run.",
       "toastResumeFailed": "Could not resume: {error}",
       "unknownError": "Unknown error",
-      "unknownContact": "Unknown"
+      "unknownContact": "Unknown",
+      "queueProcessingTitle": "Sending in the background",
+      "queueProcessingHint": "{count} queued — this page updates automatically."
     },
     "new": {
       "title": "New Broadcast",
@@ -1020,7 +1026,10 @@
         "subtitle": "Select an approved message template for your broadcast.",
         "noTemplates": "No templates available.",
         "createFirst": "Create a template in Settings first.",
-        "errorLoad": "Failed to load templates"
+        "errorLoad": "Failed to load templates",
+        "subtitleLocal": "Select a template for your broadcast — local templates are active immediately.",
+        "noTemplatesLocal": "No templates available yet.",
+        "createFirstLocal": "Create a template in Settings → Templates — local templates are ready to send right away."
       },
       "selectAudience": {
         "title": "Select Audience",
@@ -1893,7 +1902,19 @@
         "Marketing": "Marketing",
         "Utility": "Utility",
         "Authentication": "Authentication"
-      }
+      },
+      "localModeHint": "WhatsApp Web (Baileys) account: templates are stored locally and active as soon as you save them — no Meta review needed.",
+      "localStatusActive": "Active",
+      "dialogNewDescLocal": "Create a template that is ready to send right away.",
+      "dialogEditDescLocal": "Update this local template. Changes apply to future sends.",
+      "submitLocal": "Save template",
+      "saveLocalEdit": "Save changes",
+      "toastLocalSaveNew": "Template saved and active.",
+      "toastLocalSaveEdit": "Template updated.",
+      "descriptionLocal": "Create templates that are sent as regular WhatsApp messages — saved locally and active immediately, no Meta review.",
+      "langHintLocal": "Language code used for template matching and the numbered-reply prompt (e.g. en_US, es, pt).",
+      "imageHintLocal": "Upload a JPEG/PNG (≤5 MB) or paste a public HTTPS link — sent as a normal image message with the rendered text as caption.",
+      "mediaHintLocal": "Upload a file or paste a public HTTPS link — sent as a normal media message."
     },
     "roles": {
       "admin": "Admin",
@@ -2720,7 +2741,9 @@
       "notConfigured": "WhatsApp not configured for this account",
       "dbInsertFailed": "sent to Meta but DB insert failed: {message}",
       "conversationLookupFailed": "conversation lookup failed: {message}",
-      "conversationNotFound": "conversation not found for this account"
+      "conversationNotFound": "conversation not found for this account",
+      "templateMalformedLocal": "Template row is malformed locally — edit it in Settings → Templates and try again.",
+      "templateNotFoundLocal": "Template not found locally — create it in Settings → Templates before sending."
     },
     "engine": {
       "needsContact": "{step} needs a contact",
@@ -2875,7 +2898,8 @@
       "headerTextValueRequired": "Header text variable {var} requires a value — pass headerText.",
       "mediaHeaderSendSource": "{type} header requires a media link or id at send time — set header_media_url on the template or pass headerMediaUrl/headerMediaId.",
       "bodyValuesMissing": "Body has {count} variable(s) but only {got} value(s) were supplied.",
-      "urlButtonParamRequired": "URL button #{n} uses {var} — requires a buttonParams[{index}] value."
+      "urlButtonParamRequired": "URL button #{n} uses {var} — requires a buttonParams[{index}] value.",
+      "localMediaHeaderRequiresUrl": "{type} header requires a media URL (header_media_url)."
     },
     "interactive": {
       "buttonCount": "Interactive button message requires 1-{max} buttons (got {got}).",
@@ -3032,7 +3056,9 @@
       "recipientsRequired": "Provide either `recipients` (preferred) or `phone_numbers` — must be a non-empty array",
       "templateNameRequired": "template_name is required",
       "templateMalformed": "Template row is malformed locally — run \"Sync from Meta\" in Settings to repair it before broadcasting.",
-      "invalidPhoneFormat": "Invalid phone number format"
+      "invalidPhoneFormat": "Invalid phone number format",
+      "templateMalformedLocal": "Template row is malformed locally — edit it in Settings → Templates and try again.",
+      "templateNotFoundLocal": "Template not found locally — create it in Settings → Templates before broadcasting."
     },
     "whatsappConfig": {
       "fetchFailed": "Failed to fetch configuration",
@@ -3107,6 +3133,10 @@
       "notConnected": "The WhatsApp Web session is not connected yet.",
       "invalidBody": "Request body must be valid JSON.",
       "invalidProvider": "provider must be cloud_api or baileys."
+    },
+    "provider": {
+      "invalidBody": "Invalid request body — expected enforce_24h_window to be true or false.",
+      "updateFailed": "Failed to update WhatsApp provider settings."
     }
   }
 }

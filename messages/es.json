@@ -394,7 +394,8 @@
       "expired": "Expirada",
       "xhRemaining": "{hours}h restantes",
       "xmRemaining": "{minutes}min restantes",
-      "noCustomerMessages": "Sin mensajes del cliente"
+      "noCustomerMessages": "Sin mensajes del cliente",
+      "guardrailOff": "Control de ventana desactivado"
     },
     "composer": {
       "draftHint": "Toca ✨ para redactar una respuesta con IA; puedes editarla antes de enviarla",
@@ -439,7 +440,8 @@
         "document": "documento",
         "audio": "audio"
       },
-      "uploadFailed": "Falló la carga."
+      "uploadFailed": "Falló la carga.",
+      "sessionExpiredHintBaileys": "La ventana de 24 horas terminó. Envía una plantilla para reabrir el chat (regla de negocio)."
     },
     "bubble": {
       "photo": "Foto",
@@ -511,7 +513,9 @@
       "send": "Enviar plantilla",
       "headerVarLabel": "Encabezado {var}",
       "bodyVarLabel": "Cuerpo {var}",
-      "urlButtonVarLabel": "Botón de URL \"{text}\": valor para {var}"
+      "urlButtonVarLabel": "Botón de URL \"{text}\": valor para {var}",
+      "noActiveTemplates": "Aún no hay plantillas activas",
+      "noActiveTemplatesHint": "Crea una plantilla en Configuración → Plantillas: las plantillas locales están activas en cuanto las guardas."
     },
     "newConversation": {
       "title": "Nuevo mensaje",
@@ -991,7 +995,9 @@
       "toastResumeStartedCapped": "Enviando a {count} destinatarios en segundo plano. Otros {remaining} necesitarán otra ejecución.",
       "toastResumeFailed": "No se pudo reanudar: {error}",
       "unknownError": "Error desconocido",
-      "unknownContact": "Desconocido"
+      "unknownContact": "Desconocido",
+      "queueProcessingTitle": "Enviando en segundo plano",
+      "queueProcessingHint": "{count} en cola: esta página se actualiza automáticamente."
     },
     "new": {
       "title": "Nueva difusión",
@@ -1020,7 +1026,10 @@
         "subtitle": "Selecciona una plantilla de mensaje aprobada para tu difusión.",
         "noTemplates": "No hay plantillas disponibles.",
         "createFirst": "Primero crea una plantilla en Configuración.",
-        "errorLoad": "Error al cargar las plantillas"
+        "errorLoad": "Error al cargar las plantillas",
+        "subtitleLocal": "Selecciona una plantilla para tu difusión: las plantillas locales están activas de inmediato.",
+        "noTemplatesLocal": "Aún no hay plantillas disponibles.",
+        "createFirstLocal": "Crea una plantilla en Configuración → Plantillas: las plantillas locales se pueden enviar de inmediato."
       },
       "selectAudience": {
         "title": "Seleccionar audiencia",
@@ -1893,7 +1902,19 @@
         "Marketing": "Marketing",
         "Utility": "Utilidad",
         "Authentication": "Autenticación"
-      }
+      },
+      "localModeHint": "Cuenta de WhatsApp Web (Baileys): las plantillas se guardan localmente y están activas en cuanto las guardas, sin revisión de Meta.",
+      "localStatusActive": "Activa",
+      "dialogNewDescLocal": "Crea una plantilla lista para enviar de inmediato.",
+      "dialogEditDescLocal": "Actualiza esta plantilla local. Los cambios se aplican a los envíos futuros.",
+      "submitLocal": "Guardar plantilla",
+      "saveLocalEdit": "Guardar cambios",
+      "toastLocalSaveNew": "Plantilla guardada y activa.",
+      "toastLocalSaveEdit": "Plantilla actualizada.",
+      "descriptionLocal": "Crea plantillas que se envían como mensajes normales de WhatsApp: se guardan localmente y están activas de inmediato, sin revisión de Meta.",
+      "langHintLocal": "Código de idioma usado para emparejar plantillas y el aviso de respuesta numerada (p. ej. en_US, es, pt).",
+      "imageHintLocal": "Sube un JPEG/PNG (≤5 MB) o pega un enlace HTTPS público: se envía como mensaje de imagen normal con el texto renderizado como pie de foto.",
+      "mediaHintLocal": "Sube un archivo o pega un enlace HTTPS público: se envía como mensaje multimedia normal."
     },
     "roles": {
       "admin": "Administrador",
@@ -2720,7 +2741,9 @@
       "notConfigured": "WhatsApp no está configurado para esta cuenta",
       "dbInsertFailed": "enviado a Meta, pero falló el guardado en la base de datos: {message}",
       "conversationLookupFailed": "falló la búsqueda de la conversación: {message}",
-      "conversationNotFound": "conversación no encontrada en esta cuenta"
+      "conversationNotFound": "conversación no encontrada en esta cuenta",
+      "templateMalformedLocal": "La fila de la plantilla está mal formada localmente: edítala en Configuración → Plantillas e inténtalo de nuevo.",
+      "templateNotFoundLocal": "Plantilla no encontrada localmente: créala en Configuración → Plantillas antes de enviar."
     },
     "engine": {
       "needsContact": "{step} necesita un contacto",
@@ -2875,7 +2898,8 @@
       "headerTextValueRequired": "La variable {var} del encabezado de texto requiere un valor; envía headerText.",
       "mediaHeaderSendSource": "El encabezado {type} requiere un enlace o id de medio al enviar; define header_media_url en la plantilla o envía headerMediaUrl/headerMediaId.",
       "bodyValuesMissing": "El cuerpo tiene {count} variable(s), pero solo se proporcionaron {got} valor(es).",
-      "urlButtonParamRequired": "El botón URL #{n} usa {var}; requiere un valor en buttonParams[{index}]."
+      "urlButtonParamRequired": "El botón URL #{n} usa {var}; requiere un valor en buttonParams[{index}].",
+      "localMediaHeaderRequiresUrl": "El encabezado {type} requiere una URL de medio (header_media_url)."
     },
     "interactive": {
       "buttonCount": "El mensaje interactivo con botones requiere de 1 a {max} botones (tiene {got}).",
@@ -3032,7 +3056,9 @@
       "recipientsRequired": "Proporciona `recipients` (preferido) o `phone_numbers`; debe ser una lista no vacía",
       "templateNameRequired": "El nombre de la plantilla es obligatorio",
       "templateMalformed": "El registro local de la plantilla está dañado: usa \"Sincronizar desde Meta\" en Configuración para repararlo antes de enviar la difusión.",
-      "invalidPhoneFormat": "Formato de número de teléfono no válido"
+      "invalidPhoneFormat": "Formato de número de teléfono no válido",
+      "templateMalformedLocal": "La fila de la plantilla está mal formada localmente: edítala en Configuración → Plantillas e inténtalo de nuevo.",
+      "templateNotFoundLocal": "Plantilla no encontrada localmente: créala en Configuración → Plantillas antes de enviar la difusión."
     },
     "whatsappConfig": {
       "fetchFailed": "Error al obtener la configuración",
@@ -3107,6 +3133,10 @@
       "notConnected": "La sesión de WhatsApp Web aún no está conectada.",
       "invalidBody": "El cuerpo de la solicitud debe ser JSON válido.",
       "invalidProvider": "provider debe ser cloud_api o baileys."
+    },
+    "provider": {
+      "invalidBody": "Cuerpo de solicitud no válido: se esperaba que enforce_24h_window fuera true o false.",
+      "updateFailed": "No se pudo actualizar la configuración del proveedor de WhatsApp."
     }
   }
 }

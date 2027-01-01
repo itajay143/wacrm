@@ -3,7 +3,7 @@ import {
   engineSendInteractiveButtons,
   engineSendInteractiveList,
 } from '@/lib/flows/meta-send'
-import { getTransport } from '@/lib/whatsapp/transport'
+import { getTransport, normalizeProvider } from '@/lib/whatsapp/transport'
 import {
   persistBotMessage,
   resolveEngineRecipient,
@@ -125,21 +125,34 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
     throw new Error(t('send.notConfigured'))
   }
 
+  const provider = normalizeProvider(config.provider);
   const transport = await getTransport(input.accountId, { config })
 
-  // Local template row. A missing row is fine: the send still goes
-  // out, we just can't reconstruct the text the customer saw.
-  const templateRow =
+  // Local template row. For Cloud API a missing row is fine: Meta still
+  // sends by template name and we just can't reconstruct the text the
+  // customer saw. Baileys renders templates locally (`template-render.ts`)
+  // so the row is required — fail with an actionable message instead of
+  // an opaque render error inside the transport.
+  const resolvedTemplate =
     input.kind === 'template'
-      ? (
-          await resolveTemplateRow(
-            db,
-            input.accountId,
-            input.templateName,
-            input.language,
-          )
-        ).row
-      : null
+      ? await resolveTemplateRow(
+          db,
+          input.accountId,
+          input.templateName,
+          input.language,
+        )
+      : null;
+  if (provider === 'baileys' && resolvedTemplate?.malformed) {
+    throw new Error(t('send.templateMalformedLocal'));
+  }
+  if (
+    provider === 'baileys' &&
+    input.kind === 'template' &&
+    !resolvedTemplate?.row
+  ) {
+    throw new Error(t('send.templateNotFoundLocal'));
+  }
+  const templateRow = resolvedTemplate?.row ?? null;
 
   const attempt = async (phone: string): Promise<string> => {
     if (input.kind === 'template') {

@@ -19,8 +19,8 @@ import {
   setContactTags,
   addContactTags,
   ContactError,
-  contactSearchFilter,
 } from './contacts';
+import { contactSearchFilter } from '@/lib/contacts/search-filter';
 
 describe('serializeContact', () => {
   it('flattens contact_tags(tags(*)) onto a tags array and nulls missing fields', () => {

@@ -7,8 +7,6 @@ import {
 import { addContactTagIfAbsent } from './tag-write';
 import { MAX_TAG_CHAIN_DEPTH, getTagChainDepth } from './tag-chain';
 
-export { MAX_TAG_CHAIN_DEPTH, getTagChainDepth } from './tag-chain';
-
 interface AddContactTagAndDispatchInput {
   db: SupabaseClient;
   accountId: string;

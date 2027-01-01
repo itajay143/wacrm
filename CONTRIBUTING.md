@@ -4,7 +4,7 @@ This is a **template repository**, not a collaborative product. The
 expected flow is:
 
 1. **Fork** it to your own GitHub account or organisation.
-2. **Deploy** the fork — see [`docs/`](./docs/README.md).
+2. **Deploy** the fork — see [`docs/`](./docs/).
 3. **Customise** your fork. Rebrand, add the features you need, remove
    the ones you don't, swap hosting, change the schema.
 
@@ -27,7 +27,7 @@ npm run dev
 ```
 
 Full setup (Supabase migrations, WhatsApp Business API, deploy) lives in
-[`docs/`](./docs/README.md).
+[`docs/`](./docs/).
 
 ## Keeping your fork up to date
 

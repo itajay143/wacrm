@@ -5,8 +5,7 @@ import { ImageResponse } from "next/og";
 // sidebar logo in `src/components/layout/sidebar.tsx`. Next.js renders
 // this at build time and auto-injects <link rel="icon"> into <head>.
 //
-// This route takes precedence over src/app/favicon.ico, which is the
-// Next.js default and can stay on disk harmlessly (or be removed).
+// This route takes precedence over the default Next.js favicon.
 
 export const runtime = "edge";
 export const size = { width: 32, height: 32 };

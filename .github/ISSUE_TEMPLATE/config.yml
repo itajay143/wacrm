@@ -4,7 +4,7 @@ contact_links:
     url: https://github.com/ArnasDon/wacrm/security/advisories/new
     about: Do not file security issues in public. Follow the private disclosure flow.
   - name: Setup / "how do I..." questions
-    url: https://github.com/ArnasDon/wacrm/blob/main/docs/README.md
+    url: https://github.com/ArnasDon/wacrm/tree/main/docs
     about: Check the docs first — setup, deploy, troubleshooting are all covered.
   - name: Using this as a template (forking)
     url: https://github.com/ArnasDon/wacrm/blob/main/CONTRIBUTING.md

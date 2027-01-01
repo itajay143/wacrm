@@ -93,20 +93,20 @@ export async function GET() {
       .eq('account_id', accountId)
       .maybeSingle()
     const sessionStatus = (waSession?.status as string | undefined) ?? 'disconnected'
+    const removed = provider === 'cloud_api'
     return NextResponse.json({
-      connected: sessionStatus === 'connected',
+      connected: !removed && sessionStatus === 'connected',
       provider,
       session: {
         status: sessionStatus,
         phone_e164: waSession?.phone_e164 ?? null,
         push_name: waSession?.push_name ?? null,
       },
-      message:
-        sessionStatus === 'connected'
+      message: removed
+        ? t('whatsappConfig.cloudApiRemoved')
+        : sessionStatus === 'connected'
           ? undefined
-          : provider === 'cloud_api'
-            ? t('whatsappConfig.cloudApiRemoved')
-            : t('whatsappSession.notConnected'),
+          : t('whatsappSession.notConnected'),
     })
   } catch (error) {
     console.error('Error in WhatsApp config GET:', error)
@@ -154,7 +154,7 @@ export async function PATCH(request: Request) {
     const db = supabaseAdmin()
     const { data: existing, error: loadError } = await db
       .from('whatsapp_config')
-      .select('id')
+      .select('id, provider')
       .eq('account_id', accountId)
       .maybeSingle()
     if (loadError) {
@@ -174,6 +174,22 @@ export async function PATCH(request: Request) {
       })
       if (error) {
         console.error('Error creating baileys config row:', error)
+        return NextResponse.json(
+          { error: t('whatsappConfig.saveFailed') },
+          { status: 500 }
+        )
+      }
+    } else if (normalizeConfigProvider(existing.provider) !== 'baileys') {
+      const { error } = await db
+        .from('whatsapp_config')
+        .update({
+          provider: 'baileys',
+          status: 'disconnected',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('account_id', accountId)
+      if (error) {
+        console.error('Error switching provider to baileys:', error)
         return NextResponse.json(
           { error: t('whatsappConfig.saveFailed') },
           { status: 500 }

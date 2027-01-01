@@ -56,6 +56,28 @@ describe('useWhatsAppSession', () => {
     unmount()
   })
 
+  it('exposes the provider and removal message for legacy cloud_api accounts', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({
+          provider: 'cloud_api',
+          session: null,
+          worker: { configured: true, reachable: false, error: null },
+          reason: 'cloud_api_removed',
+          message: 'WhatsApp Cloud API is no longer supported.',
+        }),
+      ),
+    )
+
+    const { result, unmount } = renderHook(() => useWhatsAppSession(true))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.provider).toBe('cloud_api')
+    expect(result.current.session).toBeNull()
+    expect(result.current.message).toBe('WhatsApp Cloud API is no longer supported.')
+    unmount()
+  })
+
   it('does not fetch or poll when disabled', async () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)

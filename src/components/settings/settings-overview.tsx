@@ -25,13 +25,13 @@ interface OverviewCounts {
   members: number | null;
   pendingInvites: number | null;
   templates: number | null;
-  templatesPending: number | null;
   tags: number | null;
   customFields: number | null;
 }
 
 interface WhatsAppStatus {
   state: WhatsAppTileState;
+  message: string | null;
 }
 
 export function SettingsOverview({
@@ -64,7 +64,7 @@ export function SettingsOverview({
     // Cheap counts — resolve fast, render immediately.
     (async () => {
       setCountsLoading(true);
-      const [membersRes, invitesRes, templatesTotal, templatesPending, tagsRes, fieldsRes] =
+      const [membersRes, invitesRes, templatesTotal, tagsRes, fieldsRes] =
         await Promise.allSettled([
           fetch('/api/account/members', { cache: 'no-store' }).then((r) => r.json()),
           canManageMembers
@@ -76,11 +76,6 @@ export function SettingsOverview({
             .from('message_templates')
             .select('id', { count: 'exact', head: true })
             .eq('account_id', acctId),
-          supabase
-            .from('message_templates')
-            .select('id', { count: 'exact', head: true })
-            .eq('account_id', acctId)
-            .eq('status', 'PENDING'),
           supabase
             .from('tags')
             .select('id', { count: 'exact', head: true })
@@ -107,10 +102,6 @@ export function SettingsOverview({
         templates:
           templatesTotal.status === 'fulfilled'
             ? templatesTotal.value.count ?? null
-            : null,
-        templatesPending:
-          templatesPending.status === 'fulfilled'
-            ? templatesPending.value.count ?? null
             : null,
         tags: tagsRes.status === 'fulfilled' ? tagsRes.value.count ?? null : null,
         customFields:
@@ -142,6 +133,10 @@ export function SettingsOverview({
           configConnected: !!config?.connected,
           sessionStatus: config?.session?.status ?? null,
         }),
+        message:
+          typeof config?.message === 'string' && config.message.trim()
+            ? config.message
+            : null,
       });
       setWhatsappLoading(false);
     })();
@@ -170,7 +165,11 @@ export function SettingsOverview({
     {
       section: 'whatsapp',
       loading: whatsappLoading,
-      subtitle: !whatsapp || whatsapp.state === 'notSetup' ? (
+      subtitle: whatsapp?.message ? (
+        <>
+          <StatusDot tone="muted" /> {whatsapp.message}
+        </>
+      ) : !whatsapp || whatsapp.state === 'notSetup' ? (
         t('notSetup')
       ) : whatsapp.state === 'connected' ? (
         <>
@@ -204,11 +203,7 @@ export function SettingsOverview({
       subtitle:
         counts?.templates == null
           ? t('manageTemplates')
-          : `${t('templatesCount', { count: counts.templates })}${
-              counts.templatesPending
-                ? ` · ${t('pendingReview', { count: counts.templatesPending })}`
-                : ''
-            }`,
+          : `${t('templatesCount', { count: counts.templates })}`,
     },
     {
       section: 'deals',

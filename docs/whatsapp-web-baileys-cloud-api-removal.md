@@ -80,7 +80,7 @@ and are settled here for the removal and schema-drop waves:
 | `whatsapp_config.mirror_inbound_media` column | **Keep the column until Step 5**, then drop it in `091_whatsapp_cloud_api_schema_drop.sql`. No data conversion. The migration report lists accounts with it enabled as a read-only note. | The mirror-inbound-media module is deleted on the removal branch and nothing reads the flag anymore. Dropping a column is irreversible schema surgery that belongs to the Step 5 schema-drop wave, not to the data-preserving removal branch; the data script reports it so operators can confirm no account relied on it. |
 | Legacy media compatibility window | Keep the guarded read-only `/api/whatsapp/media/[mediaId]` compat proxy (backed by `legacy-meta-media.ts`) for the whole removal wave; it is removed by the Step 5 schema-drop migration (`091`) once the media backfill has run and been verified. Operators should run `migrate:legacy-media -- --apply` inside Meta's ~30-day retention window; the compat proxy must not outlive Step 5 and should be retired no later than ~30 days after the data migration apply (after that Meta has already purged the media). | Meta deletes Cloud API media after about 30 days, so the proxy only buys time to backfill into `chat-media`. Deleting it on the removal branch would break historical chats for accounts still holding a token; leaving it after Step 5 would keep a Meta Graph API dependency and encrypted `access_token` alive. Backfill + a bounded compat window gives zero-downtime history while letting the schema drop remove the token column. |
 | Historical Meta message identifiers (`messages.message_id`, `broadcast_recipients.whatsapp_message_id`, `pending_message_statuses.wamid`, `flow_runs.last_prompt_message_id`) | **Keep as opaque historical values, no rewrite.** `flow_run_events.payload` is dual-read/dual-written: `migrate-cloud-api-data` backfills `provider_message_id` from `meta_message_id` and the flow runner checks both keys; `messages.whatsapp_message_key` stays for Baileys rows. | These ids are audit/history fields and status-correlation keys, not provider routing. Rewriting them would risk collisions with Baileys ids and break duplicate-inbound detection for rows still in flight; dual-read keeps the flow runner correct across the transition. |
-| `whatsapp_config.provider` and `messages.provider` columns | **Keep both columns and their CHECK constraints** (`'cloud_api' | 'baileys'`). Migration `090` flips only the column defaults to `'baileys'`; legacy `cloud_api` rows fail closed until `migrate-cloud-api-data --apply` flips `whatsapp_config.provider` (preserving `status`). `messages.provider` stays as historical fact. | Keeping the column makes the data migration idempotent, lets the removal build fail closed with an actionable message for unmigrated accounts, and keeps rollback to the old build possible before Step 5. The schema drop removes the columns in `091`. |
+| `whatsapp_config.provider` and `messages.provider` columns | **Keep both columns and their CHECK constraints** (`'cloud_api' | 'baileys'`). Migration `090` flips only the column defaults to `'baileys'`; legacy `cloud_api` rows fail closed until `migrate-cloud-api-data --apply` flips `whatsapp_config.provider` (preserving `status`). `messages.provider` stays as historical fact. | Keeping the column makes the data migration idempotent, lets the removal build fail closed with an actionable message for unmigrated accounts, and keeps rollback to the old build possible before Step 5. The schema drop (`091`) removes only the Meta-only columns; both provider columns and their CHECK constraints stay. |
 | Legacy Meta templates (`message_templates.source='meta'`) | `APPROVED` rows are converted to the local contract (`source='local'`, `status='APPROVED'`, Meta lifecycle columns cleared, `header_media_url` kept); all other statuses are archived as `DISABLED` (source stays `meta`). Runtime template resolution is **local-only** (`resolveTemplateRow` filters `source='local'`). The `source` CHECK/default and the Meta lifecycle columns stay until Step 5. | Local templates are the only sendable templates under Baileys; archiving non-APPROVED rows preserves history without offering broken sends. Converting in place avoids deleting customer content and keeps broadcast/automation references working. |
 | Provider selection surface | Provider lookup (`broadcast-provider.ts`) and the Cloud API UI path are deleted. `GET /api/whatsapp/provider` returns only `{ provider: 'baileys', local_templates: true, enforce_24h_window }`; `PATCH /api/whatsapp/provider` toggles `enforce_24h_window`. `PATCH /api/whatsapp/config` accepts only `{ provider: 'baileys' }` (rejects `cloud_api` with 400) for API compatibility; `DELETE /api/whatsapp/config` resets the session/config. | With one transport there is no provider switch to expose; keeping the tiny GET/PATCH surface avoids breaking existing clients and the settings guardrail toggle. |
 | Template media headers pointing at legacy `/api/whatsapp/media/<id>` | `migrate-cloud-api-data` flags them (`templates.legacyMediaHeaderUrl`); `migrate-legacy-media` downloads/uploads each media id once per run (shared cache with message rows) and rewrites `message_templates.header_media_url` in the same transaction, with rollback SQL and a remaining-row check. | Converted templates keep their `header_media_url`; without backfilling it they would break as soon as the compat proxy is retired in Step 5. Sharing the download cache avoids duplicate Graph API calls when a message and template reference the same media. |
@@ -184,7 +184,7 @@ changes.
 ### Step 3 — Backfill legacy media (optional but recommended)
 
 ```bash
-# dry-run: counts per account, fresh vs expired, token decryptability
+# dry-run: counts per account, fresh vs expired, token presence
 npm run migrate:legacy-media
 
 # apply: download within retention → chat-media → rewrite media_url
@@ -198,11 +198,11 @@ The script covers both `messages.media_url` and
 `(account, mediaId)` once per run (so a message and template sharing
 the same media reuse one Graph API call), updates both tables in one
 transaction, and prints remaining legacy row counts for both after
-applying. The rollback SQL restores both tables. Files over the 16 MB
-`chat-media` bucket limit and rows past Meta's retention are skipped
-and listed in the report; those rows remain on the read-only compat
-proxy while the account still has a Meta token (and show as
-unavailable once Step 5 drops the token column).
+applying. The rollback SQL restores both tables. Rows past Meta's retention
+are still attempted and any failures (along with files over the 16 MB
+`chat-media` bucket limit) are listed in the report; those rows remain
+on the read-only compat proxy while the account still has a Meta token
+(and show as unavailable once Step 5 drops the token column).
 
 ### Step 4 — Deploy the removal build
 

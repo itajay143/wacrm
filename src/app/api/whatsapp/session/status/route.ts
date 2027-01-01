@@ -58,6 +58,8 @@ export async function GET() {
         provider,
         session: null,
         worker: { configured, reachable: false, error: null },
+        reason: 'cloud_api_removed',
+        message: t('whatsappConfig.cloudApiRemoved'),
       })
     }
 

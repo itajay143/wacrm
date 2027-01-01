@@ -8,6 +8,7 @@ let configRow: Record<string, unknown> | null = {
   enforce_24h_window: true,
 };
 const configUpdates: Record<string, unknown>[] = [];
+const configInserts: Record<string, unknown>[] = [];
 
 function makeSupabaseMock() {
   function builder(table: string) {
@@ -41,6 +42,13 @@ function makeSupabaseMock() {
       if (table === 'whatsapp_config') {
         configUpdates.push(patch);
         if (configRow) configRow = { ...configRow, ...patch };
+      }
+      return b;
+    });
+    b.insert = vi.fn((row: Record<string, unknown>) => {
+      if (table === 'whatsapp_config') {
+        configInserts.push(row);
+        configRow = { ...row };
       }
       return b;
     });
@@ -80,6 +88,7 @@ beforeEach(() => {
   callerRole = 'admin';
   signedIn = true;
   configUpdates.length = 0;
+  configInserts.length = 0;
   configRow = {
     account_id: 'acct-1',
     provider: 'cloud_api',
@@ -174,6 +183,23 @@ describe('PATCH /api/whatsapp/provider', () => {
     const res = await patch({ enforce_24h_window: false });
     expect(res.status).toBe(200);
     expect(configUpdates).toEqual([{ enforce_24h_window: false }]);
+  });
+
+  it('creates a config row when toggling the guardrail on a fresh account', async () => {
+    configRow = null;
+    const res = await patch({ enforce_24h_window: false });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ enforce_24h_window: false });
+    expect(configInserts).toEqual([
+      {
+        account_id: 'acct-1',
+        user_id: 'user-1',
+        provider: 'baileys',
+        status: 'disconnected',
+        enforce_24h_window: false,
+      },
+    ]);
+    expect(configUpdates).toHaveLength(0);
   });
 
   it('rejects non-admin callers', async () => {

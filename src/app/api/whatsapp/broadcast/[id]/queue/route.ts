@@ -10,8 +10,8 @@
 //   GET  — poll view for the wizard hook and the detail page: recipient
 //          counts + queue depth by status.
 //
-// Only used for `provider = 'baileys'` accounts; Cloud API keeps the
-// browser-batch / Meta fan-out path unchanged.
+// Only used for `provider = 'baileys'` accounts; legacy `cloud_api` rows
+// fail closed with 400 `not_baileys`.
 // ============================================================
 
 import { NextResponse } from 'next/server';

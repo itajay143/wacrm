@@ -42,7 +42,14 @@ export async function handleSessionCommand(
 
     const db = supabaseAdmin()
     const account = await loadAccountProvider(db, accountId)
-    if (!account || account.provider !== 'baileys') {
+    if (!account) {
+      console.error('Error loading whatsapp_config for session command:', accountId)
+      return NextResponse.json(
+        { error: t('common.internalServerError') },
+        { status: 500 }
+      )
+    }
+    if (account.provider !== 'baileys') {
       return NextResponse.json(
         { error: t('whatsappSession.notBaileys') },
         { status: 400 }

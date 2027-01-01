@@ -68,7 +68,7 @@ export async function GET(request: Request) {
     if (!(await claimPendingExecution(row.id as string))) continue
 
     // One execution failing (e.g. a send error or a transient DB error
-    // while resuming a Baileys or Cloud API run) must not abort the rest
+    // while resuming a Baileys run) must not abort the rest
     // of the batch: the failed row stays `running` and is requeued by
     // the stalled-execution sweep, while the remaining due rows run now.
     try {

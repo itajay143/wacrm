@@ -8,7 +8,7 @@
 > gated removal branch: for data migration, backup/rollback and the
 > exact merge/deploy gate use
 > [Cloud API removal and data migration](./whatsapp-web-baileys-cloud-api-removal.md).
-> The soak checklist (S1–S34) and monitoring queries here remain useful
+> The soak checklist (S1–S45) and monitoring queries here remain useful
 > for live verification; Cloud API rollback/flip instructions no longer
 > apply.
 >
@@ -320,7 +320,7 @@ port**:
 
 The `worker` service is in the opt-in Compose profile `whatsapp-web`, so
 a plain `docker compose --env-file .env.local up -d --build` starts only
-the app — Cloud API-only deployments do not crash-loop the worker when
+the app — deployments that do not run the worker never crash-loop it when
 the optional worker environment variables are unset. Start both services
 explicitly from the repository root (or add `--profile whatsapp-web`):
 
@@ -393,13 +393,14 @@ backup handling.
 
 ### 4.1 Enable the provider for the account
 
-Preferred: **Settings → WhatsApp** as an admin — in the **WhatsApp
-provider** selector choose **WhatsApp Web (QR)** (the other option is
-**Cloud API (Meta)**). The provider is stored on
-`whatsapp_config.provider`; the same switch is available as the
-admin-only `PATCH /api/whatsapp/config` with
-`{ "provider": "baileys" }` (switching creates the config row if needed
-and keeps any stored Meta credentials for rollback).
+On the Cloud API removal branch, **Settings → WhatsApp** as an admin
+shows the WhatsApp Web session panel directly (the provider selector is
+gone). The stored provider is `whatsapp_config.provider = 'baileys'`;
+the admin-only `PATCH /api/whatsapp/config` with
+`{ "provider": "baileys" }` remains for API compatibility (it creates
+the config row if needed and flips a lingering `cloud_api` row to
+`baileys`). Pre-removal dual-provider steps that chose between
+WhatsApp Web and Cloud API are historical only.
 
 SQL fallback (service role only — `authenticated` cannot update
 `provider`, per migrations 067/074/075):
@@ -422,10 +423,9 @@ they are the rollback path.
 
 ### 4.2 Connect and scan the QR
 
-1. As an admin, open **Settings → WhatsApp** for the account, choose the
-   **WhatsApp Web (QR)** provider, then click **Connect WhatsApp** in the
-   **WhatsApp Web session** panel (this queues a `connect` command; the
-   worker starts pairing).
+1. As an admin, open **Settings → WhatsApp** for the account, then click
+   **Connect WhatsApp** in the **WhatsApp Web session** panel (this
+   queues a `connect` command; the worker starts pairing).
 2. A QR code appears with a 60-second expiry countdown and refreshes
    while pairing. The worker keeps the QR in memory only; it is never
    logged or persisted.
@@ -546,8 +546,8 @@ real phone.
 | S30 | 24h guardrail                        | Free-form sends outside the window are rejected server-side (`403 window_expired`) via dashboard composer, API v1, flows and automations; templates still send; per-account (`enforce_24h_window`) and global (`WHATSAPP_ENFORCE_24H_WINDOW`) off switches work; UI timer/template gate behaves as before on a Baileys account | Auto (tests + harness `db.provider_columns`/`db.feature_schema`) + Manual |
 | S31 | Embedded fallback                    | Single-replica app with `ENABLE_EMBEDDED_WHATSAPP_WORKER=true` pairs, sends and receives; startup logs the single-replica warning                                                                           | Manual                                          |
 | S32 | Backup/restore drill                 | Restore auth state into a staging copy per §8 and confirm reconnect without re-pair                                                                                                                         | Manual (staging)                                |
-| S33 | Rollback drill                       | Flip to `cloud_api`, stop/ignore the Baileys session, verify Meta send/receive; flip back                                                                                                                   | Manual (§6)                                     |
-| S34 | No Cloud API regression              | On a `cloud_api` account: config save/test, webhook handshake, send, templates submit/sync still work                                                                                                       | Auto (existing tests) + Manual                  |
+| S33 | Rollback drill                       | Removal branch: Cloud API rollback is gone — roll back the previous build + data-migration rollback SQL before Step 5 (removal runbook §5); the historical `cloud_api` flip drill in §6 applies only pre-removal | Manual (removal runbook)                        |
+| S34 | Removed Meta surface                 | Removal branch: deleted Meta routes return 404, legacy media proxy stays guarded until `091`, templates are local-only, and `cloud_api` rows fail closed with the migration hint                                                                 | Auto (tests + harness `app.guards`) + Manual    |
 | S35 | Durable inbound events               | Worker → app events persist in the database outbox; stop the app during an inbound burst and restart it: events replay in order, no duplicates, no loss; a poison event is dead-lettered without blocking valid events; retention/cleanup runs | Auto (tests + harness `db.feature_schema`/`db.recovery`) + Manual |
 | S36 | Persistent message keys across restart | After a worker restart, reactions, quotes and retries for messages sent/received before the restart still resolve (persisted message key/proto store); rows are protected/encrypted; retention/cleanup runs | Auto (tests + harness `db.feature_schema`) + Manual |
 | S37 | Contact identity mapping             | Phone/JID/LID/BSUID lifecycle: inbound LID/phone identity resolves to one contact; legacy Cloud API contacts link to Baileys; duplicate contacts merge without data loss (conversations, messages, CRM, deals, automations preserved); account-scoped | Auto (tests + harness `db.feature_schema`) + Manual |
@@ -555,8 +555,8 @@ real phone.
 | S39 | Bounded parallel media               | A burst of inbound media downloads runs with bounded concurrency (`WHATSAPP_MEDIA_CONCURRENCY`, 1–4), retries transient failures with a per-attempt timeout, preserves original message order, and records failed/oversized media without aborting the batch | Auto (tests + env template) + Manual |
 | S40 | Broadcast cancellation               | Cancel an active/queued broadcast from the UI and API v1: pending recipients and queued/in-flight queue rows become `cancelled`, the worker stops sending, the broadcast is terminal (`cancelled`), resume is rejected, repeat cancel is idempotent, sent history is preserved, counts/analytics update | Auto (tests + harness `db.feature_schema`/`db.recovery`) + Manual |
 | S41 | Server-side 24h guardrail            | Covered by S30: free-form sends outside the window fail server-side (`window_expired`) on every send path; templates exempt; guardrail off switches behave | Auto (tests) + Manual |
-| S42 | Legacy Meta route guards             | On a Baileys account: `GET /api/whatsapp/media/<id>` returns `410 legacy_media_unsupported`; `verify-registration` returns `live:false` without Meta calls; Meta webhook GET/POST and template webhook ignore Baileys accounts; harness `app.guards` confirms unauthenticated routes reject | Auto (tests + harness `app.guards`) + Manual |
-| S43 | Provider-aware health & settings     | Health chip reports Baileys session state (not Meta phone health); `GET /api/whatsapp/health` and `/api/whatsapp/provider` are auth-guarded and return session/provider/guardrail data; Settings shows local templates + guardrail toggle for Baileys and Meta fields for Cloud API | Auto (route tests + harness `app.guards`) + Manual UI |
+| S42 | Legacy Meta route guards             | Removal branch: `verify-registration`, Meta webhook and template webhook routes are deleted (404); `GET /api/whatsapp/media/<id>` returns 404 without a Meta token and `410 legacy_media_unsupported` on decrypt failure; harness `app.guards` covers 6 probes on removal (5 on schema-drop, where the media route is deleted) | Auto (tests + harness `app.guards`) + Manual |
+| S43 | Provider-aware health & settings     | Health chip reports Baileys session state (not Meta phone health); `GET /api/whatsapp/health` and `/api/whatsapp/provider` are auth-guarded and return session/provider/guardrail data; Settings shows the WhatsApp Web session panel + guardrail toggle (local templates only; legacy `cloud_api` rows show the removal alert) | Auto (route tests + harness `app.guards`) + Manual UI |
 | S44 | Recovery after ungraceful stop       | Kill the worker (SIGKILL) and restart: reconcile resumes the session after the lease expires without manual action; a stale processing session command is reclaimed; an expired outbound-queue lease is reclaimed/renewed/deferred; durable inbound events replay; harness `db.recovery` reports no stale backlog | Auto (DB drills + tests + harness `db.recovery`) + Manual |
 | S45 | Worker diagnostics contract          | Worker `GET /health` reports `{ ok, workerId, authStore, embedded, sessions, sessionSummaries, queue, uptimeSeconds }`; `sessionSummaries` lists per-account status/phone/push name/last disconnect code/error (no secrets) and `queue` reports queued/processing/failed/oldest queued age or `null`; harness `worker.health` renders them and the 401/secret-mismatch path is checked | Auto (worker tests + harness `worker.health`) |
 
@@ -611,8 +611,8 @@ remaining blockers are in
 | S30 | Partially verified locally | Migration 079 + guardrail + server-side enforcement tests; UI timer/template gate needs a browser + deployed instance.                                                                             |
 | S31 | Partially verified locally | Real standalone app embedded run: warning logged, `embedded: true`, 127.0.0.1-only bind, 401 without secret, failure modes handled, stale lease skipped. Pairing/send/receive blocked-live.         |
 | S32 | Partially verified locally | DB-level dump/restore/clear-lease/claim drill passed; real credentials + staging reconnect blocked-live.                                                                                            |
-| S33 | Partially verified locally | DB-level provider flip (authenticated denied, service_role keeps Meta creds, CHECK enforced); live Meta send/receive blocked-live.                                                                  |
-| S34 | Partially verified locally | Cloud API tests remain green in CI; DB-level rollback verified; live Cloud API account send/templates/webhook blocked-live.                                                                         |
+| S33 | Partially verified locally | Removal branch: rollback verified via data-migration rollback SQL (restores exact pre-migration values) + previous-build rollback; live rollback drill blocked-live.                                   |
+| S34 | Partially verified locally | Removal branch: deleted Meta routes, guarded legacy media proxy, local-only templates and fail-closed `cloud_api` rows covered by unit/route tests + harness `app.guards`; live spot-check blocked-live. |
 | S35 | Partially verified locally | Phase 19: `whatsapp_inbound_events` schema/RPC probes (`db.feature_schema`) and recovery counts (`db.recovery`); local PG drill verified per-chat head ordering, lease exclusion, wrong-worker rejection, processed/dead-letter transitions, retry backoff, expired-lease reclaim and retention cleanup (2 old rows pruned); unit tests cover the worker outbox/durable sink and app events route. App-down event replay during a live burst needs the deployed stack. |
 | S36 | Partially verified locally | Phase 19: `whatsapp_message_cache` table + `cleanup_whatsapp_message_cache` RPC probes, recovery counts (rows/expired/bytes); local PG drill verified expired-row pruning, row-cap and byte-cap eviction order; unit tests cover encrypted persistence/fallback; restart-time reaction/quote/retry resolution on a paired session needs the deployed stack. |
 | S37 | Partially verified locally | Phase 19: `contact_identities` / `contact_lid_mappings` tables + `canonical_contact_identity` / `record_contact_lid_mapping` / `merge_contacts` RPC probes; local PG drill verified canonical forms, trigger-synced aliases, LID↔PN mapping upsert, and a no-loss merge (loser deleted, conversation/message kept, BSUID alias moved to survivor); unit tests cover inbound/worker auto-merge; live LID/phone inbound and merge UI checks need the deployed stack. |
@@ -620,16 +620,23 @@ remaining blockers are in
 | S39 | Partially verified locally | Phase 19: bounded-parallel-media unit tests (`worker/concurrency.test.ts`, `worker/media.test.ts`, `worker/session.test.ts`) + `WHATSAPP_MEDIA_CONCURRENCY` documented in `.env.example` and validated at boot; live media burst needs a paired session. |
 | S40 | Partially verified locally | Phase 19: `cancel_broadcast` RPC + `cancelled` constraints in `db.feature_schema`; local PG drill verified cancel result counts, broadcast/recipient/queue row states, sent-row preservation, idempotent repeat cancel, cross-account `not_found`, sent-broadcast `not_cancellable`; route/worker/UI tests cover the cancel path; live cancellation during a paced broadcast needs a paired session. |
 | S41 | Partially verified locally | Covered by S30: server-side guardrail tests + harness schema/guard checks; live UI timer/gate needs a browser + deployed instance. |
-| S42 | Partially verified locally | Phase 19: harness `app.guards` (8/8 against the real standalone app) + route/guard unit tests; live Baileys-account spot-check needs the deployed stack. |
-| S43 | Partially verified locally | Phase 19: harness `app.guards` confirms auth guards; route tests cover provider-aware health/provider view; live UI health chip/settings needs a browser + deployed instance. |
-| S44 | Partially verified locally | Phase 19: local PG drills cover session leases (8/8), command lease/retry (084), queue claim/renew/defer/complete (084), durable inbound event lease reclaim/retry/dead-letter/cleanup (088), message cache cleanup (088), broadcast cancellation (085), contact merge (086), queue kinds/same-account links (087), provider rollback and backup/restore; real SIGKILL/reconnect needs a paired session. |
+| S42 | Partially verified locally | Phase 19/WACR-24: harness `app.guards` (6/6 on removal, 5/5 on schema-drop against the real standalone app) + route/guard unit tests; live Baileys-account spot-check needs the deployed stack. |
+| S43 | Partially verified locally | Phase 19/WACR-24: harness `app.guards` confirms auth guards; route tests cover provider-aware health/provider view and the legacy `cloud_api` removal alert; live UI health chip/settings needs a browser + deployed instance. |
+| S44 | Partially verified locally | Phase 19/WACR-24: local PG drills cover session leases (8/8), command lease/retry (084), queue claim/renew/defer/complete (084), durable inbound event lease reclaim/retry/dead-letter/cleanup (088), message cache cleanup (088), broadcast cancellation (085), contact merge (086), queue kinds/same-account links (087), provider default flip (090) and data-migration rollback; real SIGKILL/reconnect needs a paired session. |
 | S45 | Partially verified locally | Phase 19: real worker `/health` verified locally against the worker bundle (Bearer secret, 401 without/wrong secret, `worker started` log without secrets, SIGTERM exit 0) and rendered by the harness (`sessions`/`sessionSummaries`/`queue`); live worker diagnostics need the deployed worker. |
 
 ## 6. Rollback drill
 
-Rollback is a configuration change, not a code deploy: the Meta
-adapter, webhook route and credentials are retained while any account
-may still use `cloud_api`.
+> **Removal branch:** the Meta adapter, webhook route and credentials
+> are deleted, so the flip-to-`cloud_api` rollback below is historical
+> (pre-removal only). On the removal branch roll back the app/worker to
+> the previous build and use the data-migration rollback SQL before
+> Step 5; see the
+> [removal runbook §5](./whatsapp-web-baileys-cloud-api-removal.md#step-5--rollback).
+
+Pre-removal rollback was a configuration change, not a code deploy: the
+Meta adapter, webhook route and credentials were retained while any
+account could still use `cloud_api`.
 
 ### 6.1 Procedure
 
@@ -1069,8 +1076,8 @@ by created_at limit 50;`
   `POST {WHATSAPP_APP_URL}/api/internal/whatsapp/events` returns 2xx
   (secret mismatch gives 401). Check the app's inbound pipeline logs and
   the `messages` table for the account. Confirm the account is not
-  still on `cloud_api` (then messages come via the Meta webhook, not
-  the worker).
+  still on `cloud_api` (legacy rows fail closed — run
+  `npm run migrate:cloud-api-data -- --apply` and re-pair via QR).
 - **Recovery:** fix the hop that fails; worker retries buffered events
   up to `WHATSAPP_EVENT_MAX_ATTEMPTS`.
 

@@ -267,6 +267,14 @@ describe('GET /api/whatsapp/config', () => {
     expect(body.connected).toBe(false)
     expect(body.message).toMatch(/Cloud API/i)
   })
+
+  it('never reports a legacy cloud_api account connected from a stale session row', async () => {
+    storedConfig = { ...STORED_CONFIG, provider: 'cloud_api' }
+    storedSession = { status: 'connected', phone_e164: '+15551230000', push_name: 'Shop' }
+    const body = await (await GET()).json()
+    expect(body.connected).toBe(false)
+    expect(body.message).toMatch(/Cloud API/i)
+  })
 })
 
 describe('PATCH /api/whatsapp/config provider selection', () => {
@@ -336,5 +344,22 @@ describe('PATCH /api/whatsapp/config provider selection', () => {
     expect(configUpdates).toHaveLength(0)
     expect(configInserts).toHaveLength(0)
     expect(workerClient.workerSessionCommand).not.toHaveBeenCalled()
+  })
+
+  it('flips a lingering cloud_api row to baileys when selecting baileys', async () => {
+    storedConfig = { ...STORED_CONFIG, provider: 'cloud_api' }
+
+    const res = await patchProvider({ provider: 'baileys' })
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ success: true, provider: 'baileys' })
+    expect(configUpdates).toEqual([
+      {
+        provider: 'baileys',
+        status: 'disconnected',
+        updated_at: expect.any(String),
+      },
+    ])
+    expect(configInserts).toHaveLength(0)
   })
 })

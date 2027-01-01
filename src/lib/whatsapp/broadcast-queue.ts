@@ -1,12 +1,10 @@
 // ============================================================
 // Broadcast outbound queue (app side) — WhatsApp Web (Baileys).
 //
-// Browser-driven batches of 10 are fine for Meta's Cloud API but not
-// for an unofficial WhatsApp Web session: sends must be paced by the
-// worker (token bucket + jitter + backoff, stop on disconnect). For
-// `provider = 'baileys'` accounts broadcasts therefore enqueue one row
-// per recipient into `whatsapp_outbound_queue` (created by migration
-// 078, owned by the Phase 2 worker) and the browser only polls status.
+// WhatsApp Web sends must be paced by the worker (token bucket + jitter
+// + backoff, stop on disconnect): broadcasts enqueue one row per
+// recipient into `whatsapp_outbound_queue` (created by migration 078,
+// owned by the Phase 2 worker) and the browser only polls status.
 //
 // This module owns the app-side half of that contract:
 //   - `enqueueBroadcastRecipients` — idempotent insert / re-queue of
@@ -541,6 +539,13 @@ export async function enqueuePendingBroadcastRecipients(
     throw new BroadcastQueueError(
       'whatsapp_not_configured',
       'WhatsApp not configured. Please set up your WhatsApp integration first.',
+      400,
+    );
+  }
+  if (normalizeProvider((config as { provider?: string | null }).provider) !== 'baileys') {
+    throw new BroadcastQueueError(
+      'not_baileys',
+      'Queued broadcast sending is only used for WhatsApp Web (Baileys) accounts',
       400,
     );
   }

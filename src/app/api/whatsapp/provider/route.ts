@@ -109,10 +109,32 @@ export async function PATCH(request: Request) {
       )
     }
 
-    const { error } = await supabaseAdmin()
+    const db = supabaseAdmin()
+    const { data: existing, error: loadError } = await db
       .from('whatsapp_config')
-      .update({ enforce_24h_window: value })
+      .select('id')
       .eq('account_id', accountId)
+      .maybeSingle()
+    if (loadError) {
+      console.error('Error loading whatsapp_config for guardrail update:', loadError)
+      return NextResponse.json(
+        { error: t('provider.updateFailed') },
+        { status: 500 },
+      )
+    }
+
+    const { error } = existing
+      ? await db
+          .from('whatsapp_config')
+          .update({ enforce_24h_window: value })
+          .eq('account_id', accountId)
+      : await db.from('whatsapp_config').insert({
+          account_id: accountId,
+          user_id: userId,
+          provider: 'baileys',
+          status: 'disconnected',
+          enforce_24h_window: value,
+        })
     if (error) {
       return NextResponse.json(
         { error: t('provider.updateFailed') },

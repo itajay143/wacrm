@@ -1,9 +1,9 @@
 /**
  * State for the Settings overview WhatsApp tile.
  *
- * WhatsApp Web (Baileys) accounts have no phone_number_id — they are
- * configured as soon as a config row exists, and their status comes from
- * the worker session (`/api/whatsapp/config` reports it).
+ * WhatsApp Web (Baileys) accounts are configured as soon as a config
+ * row exists, and their status comes from the worker session
+ * (`/api/whatsapp/config` reports it).
  */
 
 export type WhatsAppTileState =

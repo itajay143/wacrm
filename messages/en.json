@@ -1666,7 +1666,6 @@
       "pendingInvites": "{count} pending {count, plural, =1 {invite} other {invites}}",
       "manageTemplates": "Manage message templates",
       "templatesCount": "{count} {count, plural, =1 {template} other {templates}}",
-      "pendingReview": "{count} pending review",
       "tagsAndFields": "Tags and custom fields",
       "tagsCount": "{count} {count, plural, =1 {tag} other {tags}}",
       "fieldsCount": "{count} custom {count, plural, =1 {field} other {fields}}",
@@ -1799,7 +1798,7 @@
       "newTemplate": "New Template",
       "noTemplates": "No templates yet.",
       "createFirst": "Create your first message template to get started.",
-      "editTitle": "Editing triggers Meta re-review — status flips to PENDING.",
+      "editTitle": "Edit template",
       "editLabel": "Edit template",
       "edit": "Edit",
       "deleteLocallyAria": "Delete template locally",
@@ -1946,14 +1945,13 @@
         "updatedAt": "Last update",
         "workerUnreachableTitle": "WhatsApp worker unreachable",
         "workerUnreachable": "The worker service is not reachable. Check that the worker container is running and WHATSAPP_WORKER_URL / WHATSAPP_WORKER_SECRET are configured.",
-        "workerNotConfiguredTitle": "WhatsApp worker not configured"
+        "workerNotConfiguredTitle": "WhatsApp worker not configured",
+        "cloudApiRemovedTitle": "WhatsApp Cloud API was removed"
       },
       "guardrailTitle": "Enforce the 24-hour reply window",
       "guardrailDesc": "Only allow free-form replies within 24 hours of the customer's last message. After that, replies need a template. Turn off to let agents reply at any time.",
       "guardrailUpdated": "Reply window setting updated",
-      "guardrailUpdateFailed": "Could not update the reply window setting",
-      "webMediaTitle": "Inbound media is always saved",
-      "webMediaDesc": "WhatsApp Web downloads received images, video, audio and documents into your storage automatically. The Cloud API attachment switch does not apply."
+      "guardrailUpdateFailed": "Could not update the reply window setting"
     },
     "sections": {
       "overview": "Overview",
@@ -3005,7 +3003,6 @@
       "noConfig": "No WhatsApp configuration saved yet. Connect your WhatsApp number to get started.",
       "saveFailed": "Failed to save configuration",
       "deleteFailed": "Failed to delete configuration",
-      "notMetaProvider": "Meta registration diagnostics apply only to Cloud API accounts. This account uses WhatsApp Web (Baileys) — manage its session under Settings → WhatsApp.",
       "cloudApiRemoved": "WhatsApp Cloud API is no longer supported. Connect your WhatsApp number via WhatsApp Web in Settings → WhatsApp."
     },
     "media": {
@@ -3036,21 +3033,20 @@
       "notFound": "Template not found.",
       "validationFailed": "Validation failed.",
       "editFailed": "Failed to edit template.",
-      "deletedLocalFailed": "Deleted on Meta but failed to delete locally: {message}.",
+      "deletedLocalFailed": "Failed to delete template: {message}.",
       "deleteFailed": "Failed to delete template.",
       "alreadyExists": "A template named {name} ({language}) already exists in this account. Edit or resubmit that template instead of creating a new one.",
       "submitFailed": "Failed to submit template."
     },
     "whatsappSession": {
-      "notBaileys": "This account is not on the WhatsApp Web (Baileys) provider. Switch the provider in Settings → WhatsApp first.",
+      "notBaileys": "This account still uses the removed WhatsApp Cloud API provider. Run npm run migrate:cloud-api-data -- --apply, then re-pair this account by QR in Settings → WhatsApp.",
       "notConnected": "The WhatsApp Web session is not connected yet.",
       "invalidBody": "Request body must be valid JSON.",
-      "invalidProvider": "provider must be cloud_api or baileys."
+      "invalidProvider": "provider must be baileys."
     },
     "provider": {
       "invalidBody": "Invalid request body — expected enforce_24h_window to be true or false.",
-      "updateFailed": "Failed to update WhatsApp provider settings.",
-      "guardrailLocked": "The 24-hour window is always enforced for Cloud API accounts."
+      "updateFailed": "Failed to update WhatsApp provider settings."
     }
   }
 }

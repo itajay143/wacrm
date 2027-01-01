@@ -96,9 +96,6 @@ function setup(options: HarnessOptions = {}) {
     if (url.startsWith('/api/whatsapp/templates/') && method === 'DELETE') {
       return jsonResponse({ success: true })
     }
-    if (url === '/api/whatsapp/templates/sync' && method === 'POST') {
-      return jsonResponse({ total: 2, inserted: 1, updated: 1, errors: [] })
-    }
     return jsonResponse({})
   })
   vi.stubGlobal('fetch', fetchMock)

@@ -264,7 +264,7 @@ export interface Message {
   /** Baileys message key `{ remoteJid, id, fromMe, participant? }`
    *  (migration 080); null for Cloud API rows. */
   whatsapp_message_key?: ProviderMessageKey | null;
-  /** Every part result for a multi-part template send (migration 088);
+  /** Every part result for a multi-part template send (migration 089);
    *  null/absent for single-part sends. */
   whatsapp_message_parts?: ProviderSendPartResult[] | null;
   status: MessageStatus;
@@ -491,7 +491,7 @@ export interface BroadcastRecipient {
    */
   whatsapp_message_id?: string;
   /** Every part's provider message id for a multi-part template send
-   *  (migration 088); null/absent for single-part sends. */
+   *  (migration 089); null/absent for single-part sends. */
   whatsapp_message_ids?: string[] | null;
   /**
    * Positional body values for this recipient's template send

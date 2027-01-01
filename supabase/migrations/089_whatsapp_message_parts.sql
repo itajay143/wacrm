@@ -1,5 +1,5 @@
 -- ============================================================
--- 088_whatsapp_message_parts
+-- 089_whatsapp_message_parts
 --
 -- Multi-part template key/id persistence (GAP-25).
 --

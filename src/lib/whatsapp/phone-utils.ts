@@ -147,3 +147,24 @@ export function phoneVariants(sanitized: string): string[] {
 export function isRecipientNotAllowedError(message: string): boolean {
   return /131030|not in allowed list|not in the allowed list/i.test(message)
 }
+
+/**
+ * The phone-number user part of a WhatsApp Web (Baileys) JID, or `''`
+ * when the JID is not a phone-number address.
+ *
+ * Baileys addresses people either by phone number (`15551230000@s.whatsapp.net`,
+ * legacy `@c.us`) or by LID (`123456789012345@lid`). Device suffixes
+ * (`15551230000:12@s.whatsapp.net`) are stripped. A LID is deliberately
+ * NOT treated as a phone number: its digits are an opaque identifier,
+ * not something that can be dialled or sent to via the Cloud API.
+ */
+export function phoneFromJid(jid: string | null | undefined): string {
+  if (!jid) return ''
+  const match = /^(\d+)(?::\d+)?@(s\.whatsapp\.net|c\.us|hosted)$/i.exec(jid.trim())
+  return match ? match[1] : ''
+}
+
+/** True when `value` is a phone-number JID (PN address), with or without a device suffix. */
+export function isPhoneJid(value: string | null | undefined): boolean {
+  return phoneFromJid(value) !== ''
+}

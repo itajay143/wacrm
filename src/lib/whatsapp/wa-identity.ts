@@ -30,9 +30,16 @@
 import {
   isValidE164,
   normalizePhone,
+  phoneFromJid,
   phonesMatch,
   sanitizePhoneForMeta,
 } from './phone-utils'
+import {
+  normalizeJid,
+  parseJid,
+  resolveContactSendJid,
+  type ContactJidTarget,
+} from './jid'
 
 /** The `contacts[]` entry Meta pairs with an inbound message. */
 export interface WaContactPayload {
@@ -64,6 +71,13 @@ export interface WaIdentity {
   waUsername: string | null
   /** Profile display name, or `''`. */
   name: string
+  /** WhatsApp Web phone-number JID (`<digits>@s.whatsapp.net`), when known.
+   *  Only set by the Baileys identity resolver (Meta payloads leave it
+   *  absent). Stored on `contacts.wa_jid` (migration 081). */
+  jid?: string | null
+  /** WhatsApp Web LID JID (`<digits>@lid`), when known. Stored on
+   *  `contacts.wa_lid` (migration 081). */
+  lid?: string | null
 }
 
 /**
@@ -128,7 +142,78 @@ export function resolveInboundIdentity(
  * rather than turned into an anonymous row.
  */
 export function hasUsableIdentity(identity: WaIdentity): boolean {
-  return !!identity.phone || !!identity.waUserId
+  return (
+    !!identity.phone ||
+    !!identity.waUserId ||
+    !!identity.jid ||
+    !!identity.lid
+  )
+}
+
+/**
+ * Resolve the sender identity of a WhatsApp Web (Baileys) message or
+ * reaction.
+ *
+ * Baileys chats are addressed either by phone-number JID or by LID; the
+ * message key may also carry the *other* address (`remoteJidAlt` /
+ * `participantAlt`: the PN when the chat is a LID, or the LID when it
+ * is a PN). Both are captured so the contact can be keyed by either and
+ * backfilled with the other the moment WhatsApp discloses it. In a
+ * group the sender is `participant`; groups themselves are filtered out
+ * upstream (`isIgnoredInboundChatJid`).
+ */
+export interface BaileysIdentityInput {
+  remoteJid?: string | null
+  participant?: string | null
+  /** `key.remoteJidAlt` — the other address of the chat. */
+  remoteJidAlt?: string | null
+  /** `key.participantAlt` — the other address of the group sender. */
+  participantAlt?: string | null
+  pushName?: string | null
+  username?: string | null
+}
+
+export function resolveBaileysIdentity(input: BaileysIdentityInput): WaIdentity {
+  const senderRaw = (input.participant || input.remoteJid || '').trim()
+  const altRaw = (
+    (input.participant ? input.participantAlt : input.remoteJidAlt) ??
+    input.participantAlt ??
+    input.remoteJidAlt ??
+    ''
+  ).trim()
+  const sender = parseJid(senderRaw)
+  const alt = parseJid(altRaw)
+
+  let jid: string | null = null
+  let lid: string | null = null
+  let phone = ''
+
+  if (sender?.kind === 'pn') {
+    jid = normalizeJid(sender.raw)
+    phone = phoneFromJid(jid)
+    if (alt?.kind === 'lid') lid = normalizeJid(alt.raw)
+  } else if (sender?.kind === 'lid') {
+    lid = normalizeJid(sender.raw)
+    if (alt?.kind === 'pn') {
+      jid = normalizeJid(alt.raw)
+      phone = phoneFromJid(jid)
+    }
+  } else if (alt?.kind === 'pn') {
+    jid = normalizeJid(alt.raw)
+    phone = phoneFromJid(jid)
+  } else if (alt?.kind === 'lid') {
+    lid = normalizeJid(alt.raw)
+  }
+
+  return {
+    phone,
+    waUserId: null,
+    waParentUserId: null,
+    waUsername: cleanUsername(input.username ?? undefined),
+    name: input.pushName?.trim() ?? '',
+    jid,
+    lid,
+  }
 }
 
 /**
@@ -141,7 +226,7 @@ export function identityDisplayName(identity: WaIdentity): string {
   if (identity.name) return identity.name
   if (identity.waUsername) return identity.waUsername
   if (identity.phone) return identity.phone
-  return identity.waUserId ?? ''
+  return identity.waUserId ?? identity.lid ?? identity.jid ?? ''
 }
 
 const PHONE_CHARACTERS_ONLY = /^[+\d\s().-]+$/
@@ -172,10 +257,14 @@ export function contactHandle(contact: {
   phone?: string | null
   wa_username?: string | null
   wa_user_id?: string | null
+  wa_jid?: string | null
+  wa_lid?: string | null
 }): string {
   if (contact.phone?.trim()) return contact.phone
   if (contact.wa_username?.trim()) return `@${contact.wa_username.trim()}`
-  return contact.wa_user_id?.trim() ?? ''
+  if (contact.wa_user_id?.trim()) return contact.wa_user_id.trim()
+  if (contact.wa_lid?.trim()) return contact.wa_lid.trim()
+  return contact.wa_jid?.trim() ?? ''
 }
 
 export interface WaSendTarget {
@@ -202,6 +291,8 @@ export interface WaSendTarget {
 export function resolveContactSendTarget(contact: {
   phone?: string | null
   wa_user_id?: string | null
+  wa_jid?: string | null
+  wa_lid?: string | null
 } | null | undefined): WaSendTarget | null {
   const sanitized = sanitizePhoneForMeta(contact?.phone ?? '')
   if (isValidE164(sanitized)) return { target: sanitized, isPhone: true }
@@ -211,5 +302,31 @@ export function resolveContactSendTarget(contact: {
     return { target: waUserId as string, isPhone: false }
   }
 
+  // WhatsApp Web contacts that have no phone number yet (a LID-only
+  // sender, or a contact backfilled with a PN JID) are addressed by JID.
+  // `isPhone` stays false: the Meta trunk-prefix variant retry applies
+  // only to bare digits.
+  const jidTarget = resolveContactSendJid(contact)
+  if (jidTarget) {
+    return { target: jidTarget.jid, isPhone: false }
+  }
+
   return null
+}
+
+/**
+ * Resolve a contact to the WhatsApp Web JID a Baileys session should
+ * send to (stored `wa_jid` → phone → stored `wa_lid`). Null when the
+ * contact has no address a Baileys session can use (e.g. a BSUID-only
+ * Meta contact).
+ */
+export function resolveBaileysSendTarget(
+  contact: {
+    phone?: string | null
+    wa_user_id?: string | null
+    wa_jid?: string | null
+    wa_lid?: string | null
+  } | null | undefined
+): ContactJidTarget | null {
+  return resolveContactSendJid(contact)
 }

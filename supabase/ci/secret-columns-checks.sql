@@ -25,7 +25,9 @@ BEGIN
       ('whatsapp_config', 'status'),
       ('whatsapp_config', 'provider'),
       ('ai_configs', 'is_active'),
-      ('webhook_endpoints', 'url')
+      ('webhook_endpoints', 'url'),
+      ('contacts', 'wa_jid'),
+      ('contacts', 'wa_lid')
     ) AS s(tbl, col)
   LOOP
     IF NOT has_column_privilege('authenticated', ('public.' || sample.tbl)::regclass, sample.col, 'SELECT') THEN

@@ -5,6 +5,8 @@ import {
   identityDisplayName,
   isPlaceholderContactName,
   isBusinessScopedUserId,
+  resolveBaileysIdentity,
+  resolveBaileysSendTarget,
   resolveContactSendTarget,
   resolveInboundIdentity,
 } from './wa-identity'
@@ -291,5 +293,153 @@ describe('contactHandle', () => {
   it('is empty only when the contact carries no identity at all', () => {
     expect(contactHandle({})).toBe('')
     expect(contactHandle({ phone: null, wa_username: null, wa_user_id: null })).toBe('')
+  })
+
+  it('falls back to the WhatsApp Web LID / JID for Baileys-only contacts', () => {
+    expect(contactHandle({ phone: '', wa_lid: '123456789012345@lid' })).toBe(
+      '123456789012345@lid'
+    )
+    expect(contactHandle({ phone: '', wa_jid: '15551230000@s.whatsapp.net' })).toBe(
+      '15551230000@s.whatsapp.net'
+    )
+  })
+})
+
+const PN_JID = '15551230000@s.whatsapp.net'
+const LID_JID = '123456789012345@lid'
+
+describe('resolveBaileysIdentity', () => {
+  it('resolves a phone-number chat and captures the LID alt', () => {
+    expect(
+      resolveBaileysIdentity({
+        remoteJid: PN_JID,
+        remoteJidAlt: LID_JID,
+        pushName: 'Ada',
+        username: 'ada',
+      })
+    ).toEqual({
+      phone: '15551230000',
+      waUserId: null,
+      waParentUserId: null,
+      waUsername: 'ada',
+      name: 'Ada',
+      jid: PN_JID,
+      lid: LID_JID,
+    })
+  })
+
+  it('resolves a LID chat with the phone-number alt', () => {
+    expect(
+      resolveBaileysIdentity({
+        remoteJid: LID_JID,
+        remoteJidAlt: '15551230000:4@s.whatsapp.net',
+        pushName: 'Lid Person',
+      })
+    ).toEqual({
+      phone: '15551230000',
+      waUserId: null,
+      waParentUserId: null,
+      waUsername: null,
+      name: 'Lid Person',
+      jid: PN_JID,
+      lid: LID_JID,
+    })
+  })
+
+  it('resolves a LID-only sender with no phone anywhere', () => {
+    const identity = resolveBaileysIdentity({ remoteJid: LID_JID })
+    expect(identity).toMatchObject({ phone: '', jid: null, lid: LID_JID })
+    expect(hasUsableIdentity(identity)).toBe(true)
+  })
+
+  it('uses the participant as sender in a group key', () => {
+    const identity = resolveBaileysIdentity({
+      remoteJid: '120363000000000000@g.us',
+      participant: PN_JID,
+      participantAlt: LID_JID,
+      pushName: 'Group Sender',
+    })
+    expect(identity).toMatchObject({ phone: '15551230000', jid: PN_JID, lid: LID_JID })
+  })
+
+  it('returns an unusable identity for non-person or empty input', () => {
+    expect(resolveBaileysIdentity({ remoteJid: '120363000000000000@g.us' })).toMatchObject({
+      phone: '',
+      jid: null,
+      lid: null,
+    })
+    expect(hasUsableIdentity(resolveBaileysIdentity({}))).toBe(false)
+  })
+
+  it('hasUsableIdentity is true with only a JID or only a LID', () => {
+    expect(
+      hasUsableIdentity({
+        phone: '',
+        waUserId: null,
+        waParentUserId: null,
+        waUsername: null,
+        name: '',
+        jid: PN_JID,
+      })
+    ).toBe(true)
+    expect(
+      hasUsableIdentity({
+        phone: '',
+        waUserId: null,
+        waParentUserId: null,
+        waUsername: null,
+        name: '',
+        lid: LID_JID,
+      })
+    ).toBe(true)
+  })
+
+  it('identityDisplayName falls back to the LID / JID after phone and BSUID', () => {
+    expect(
+      identityDisplayName(resolveBaileysIdentity({ remoteJid: LID_JID }))
+    ).toBe(LID_JID)
+    expect(
+      identityDisplayName(
+        resolveBaileysIdentity({ remoteJid: PN_JID, remoteJidAlt: LID_JID })
+      )
+    ).toBe('15551230000')
+  })
+})
+
+describe('WhatsApp Web send targets', () => {
+  it('resolveContactSendTarget falls back to wa_jid / wa_lid when there is no phone or BSUID', () => {
+    expect(resolveContactSendTarget({ phone: '', wa_lid: LID_JID })).toEqual({
+      target: LID_JID,
+      isPhone: false,
+    })
+    expect(resolveContactSendTarget({ phone: '123', wa_jid: PN_JID })).toEqual({
+      target: PN_JID,
+      isPhone: false,
+    })
+  })
+
+  it('still prefers a valid phone number over JID columns', () => {
+    expect(
+      resolveContactSendTarget({
+        phone: '15551230000',
+        wa_lid: LID_JID,
+      })
+    ).toEqual({ target: '15551230000', isPhone: true })
+  })
+
+  it('resolveBaileysSendTarget returns the JID target for Baileys sessions', () => {
+    expect(resolveBaileysSendTarget({ phone: '', wa_lid: LID_JID })).toEqual({
+      jid: LID_JID,
+      kind: 'lid',
+      isPhone: false,
+      phone: '',
+    })
+    expect(resolveBaileysSendTarget({ phone: '15551230000' })).toEqual({
+      jid: PN_JID,
+      kind: 'pn',
+      isPhone: true,
+      phone: '15551230000',
+    })
+    expect(resolveBaileysSendTarget({ phone: '', wa_user_id: 'US.13491208655302741918' })).toBeNull()
   })
 })

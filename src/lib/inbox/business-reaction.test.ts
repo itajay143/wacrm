@@ -4,6 +4,8 @@ import type { MessageReaction } from "@/types";
 import {
   businessReactionOn,
   groupReactions,
+  reactionChatJid,
+  reactionTargetKey,
   removeBusinessReaction,
   setBusinessReaction,
   withBusinessReaction,
@@ -139,5 +141,52 @@ describe("setBusinessReaction / removeBusinessReaction", () => {
       ["eq", "message_id", "m1"],
       ["eq", "actor_type", "agent"],
     ]);
+  });
+});
+
+describe("reactionTargetKey / reactionChatJid", () => {
+  const PN = "15551230000@s.whatsapp.net";
+  const LID = "123456789012345@lid";
+
+  it("uses the stored Baileys message key when present", () => {
+    const target = {
+      id: "m1",
+      message_id: "3EB0A",
+      sender_type: "customer",
+      whatsapp_message_key: { remoteJid: PN, id: "3EB0A", fromMe: false },
+    };
+    expect(reactionChatJid(target, { phone: "15559990000" })).toBe(PN);
+    expect(reactionTargetKey(target, "15559990000@s.whatsapp.net")).toEqual({
+      remoteJid: PN,
+      id: "3EB0A",
+      fromMe: false,
+    });
+  });
+
+  it("synthesizes a key for a target with only a provider id", () => {
+    expect(
+      reactionTargetKey(
+        { id: "m1", message_id: "wamid.1", sender_type: "agent" },
+        PN,
+      ),
+    ).toEqual({ remoteJid: PN, id: "wamid.1", fromMe: true });
+    expect(
+      reactionTargetKey(
+        { id: "m1", message_id: "wamid.2", sender_type: "customer" },
+        PN,
+      ),
+    ).toEqual({ remoteJid: PN, id: "wamid.2", fromMe: false });
+  });
+
+  it("derives the chat JID from the contact when the target has no key", () => {
+    expect(reactionChatJid({ message_id: "wamid.1" }, { phone: "+1 (555) 123-0000" })).toBe(PN);
+    expect(reactionChatJid({ message_id: "wamid.1" }, { phone: "", wa_lid: LID })).toBe(LID);
+    expect(reactionChatJid({ message_id: "wamid.1" }, { phone: "123" })).toBeNull();
+  });
+
+  it("returns null when the target has no provider id", () => {
+    expect(reactionTargetKey({ message_id: null }, PN)).toBeNull();
+    expect(reactionTargetKey(null, PN)).toBeNull();
+    expect(reactionTargetKey({ message_id: "wamid.1" }, null)).toBeNull();
   });
 });

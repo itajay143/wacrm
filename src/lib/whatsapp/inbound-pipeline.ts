@@ -14,6 +14,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { normalizePhone } from './phone-utils'
+import { lookupMessageByProviderId } from './message-keys'
 import {
   hasUsableIdentity,
   identityDisplayName,
@@ -165,7 +166,7 @@ async function resolveThread(
     // unreachable contact that can never be matched again, so drop the
     // delivery loudly instead of silently accumulating them.
     console.error(
-      '[webhook] inbound message carries neither a phone number nor a BSUID; skipping:',
+      '[webhook] inbound message carries neither a phone number nor a BSUID nor a JID; skipping:',
       args.providerMessageId
     )
     return null
@@ -625,17 +626,14 @@ async function lookupInternalIdByProviderId(
   providerId: string,
   conversationId: string
 ): Promise<string | null> {
-  const { data, error } = await db
-    .from('messages')
-    .select('id')
-    .eq('message_id', providerId)
-    .eq('conversation_id', conversationId)
-    .maybeSingle()
-  if (error) {
-    console.error('[webhook] lookupInternalIdByMetaId failed:', error.message)
-    return null
-  }
-  return data?.id ?? null
+  // Matches on `message_id` first, then on the Baileys key column
+  // (`whatsapp_message_key->>id`) so quote/reaction targets resolve for
+  // both Cloud API wamids and WhatsApp Web message keys.
+  const row = await lookupMessageByProviderId(db, {
+    conversationId,
+    providerMessageId: providerId,
+  })
+  return row?.id ?? null
 }
 
 /**
@@ -657,6 +655,46 @@ async function findContactByWaUserId(
 
   if (error) {
     console.error('[webhook] BSUID contact lookup failed:', error.message)
+    return null
+  }
+  return data ?? null
+}
+
+/** Look a contact up by its WhatsApp Web phone-number JID (migration 081). */
+async function findContactByWaJid(
+  db: SupabaseClient,
+  accountId: string,
+  waJid: string
+): Promise<ContactRow | null> {
+  const { data, error } = await db
+    .from('contacts')
+    .select('*')
+    .eq('account_id', accountId)
+    .eq('wa_jid', waJid)
+    .maybeSingle()
+
+  if (error) {
+    console.error('[webhook] JID contact lookup failed:', error.message)
+    return null
+  }
+  return data ?? null
+}
+
+/** Look a contact up by its WhatsApp Web LID (migration 081). */
+async function findContactByWaLid(
+  db: SupabaseClient,
+  accountId: string,
+  waLid: string
+): Promise<ContactRow | null> {
+  const { data, error } = await db
+    .from('contacts')
+    .select('*')
+    .eq('account_id', accountId)
+    .eq('wa_lid', waLid)
+    .maybeSingle()
+
+  if (error) {
+    console.error('[webhook] LID contact lookup failed:', error.message)
     return null
   }
   return data ?? null
@@ -710,6 +748,17 @@ function contactIdentityPatch(
     patch.phone = identity.phone
   }
 
+  // WhatsApp Web JID/LID (migration 081). Only set by Baileys identities
+  // (`identity.jid` / `identity.lid`), so a Cloud API delivery never
+  // writes them — existing Meta behaviour is unchanged. A Baileys
+  // delivery backfills whichever address was missing.
+  if (identity.jid && identity.jid !== existing.wa_jid) {
+    patch.wa_jid = identity.jid
+  }
+  if (identity.lid && identity.lid !== existing.wa_lid) {
+    patch.wa_lid = identity.lid
+  }
+
   return Object.keys(patch).length > 0 ? patch : null
 }
 
@@ -726,11 +775,22 @@ async function findOrCreateContact(
     ? await findContactByWaUserId(db, accountId, identity.waUserId)
     : null
 
+  // WhatsApp Web identity: the stored PN JID, then the phone, then the
+  // LID (the only address a LID-only sender has). Each match backfills
+  // the missing identifiers in contactIdentityPatch above.
+  if (!existingContact && identity.jid) {
+    existingContact = await findContactByWaJid(db, accountId, identity.jid)
+  }
+
   // Fall back to the phone. The same helper backs the manual contact form
   // and CSV import, so all three paths agree on what "same number"
   // means (issue #212).
   if (!existingContact && identity.phone) {
     existingContact = await findExistingContact(db, accountId, identity.phone)
+  }
+
+  if (!existingContact && identity.lid) {
+    existingContact = await findContactByWaLid(db, accountId, identity.lid)
   }
 
   if (existingContact) {
@@ -777,6 +837,8 @@ async function findOrCreateContact(
       wa_user_id: identity.waUserId,
       wa_parent_user_id: identity.waParentUserId,
       wa_username: identity.waUsername,
+      ...(identity.jid ? { wa_jid: identity.jid } : {}),
+      ...(identity.lid ? { wa_lid: identity.lid } : {}),
     })
     .select()
     .single()
@@ -784,21 +846,20 @@ async function findOrCreateContact(
   if (createError) {
     // Lost a race: a concurrent inbound delivery (or another path)
     // created this contact between our lookup and insert, and a unique
-    // index (022's phone, or 040's BSUID) rejected the duplicate.
-    // Re-resolve the existing row instead of dropping the message.
+    // index (022's phone, 040's BSUID, or 081's JID/LID) rejected the
+    // duplicate. Re-resolve the existing row instead of dropping the
+    // message.
     if (isUniqueViolation(createError)) {
-      const raced = identity.waUserId
-        ? await findContactByWaUserId(db, accountId, identity.waUserId)
-        : null
+      const raced =
+        (identity.waUserId
+          ? await findContactByWaUserId(db, accountId, identity.waUserId)
+          : null) ??
+        (identity.jid ? await findContactByWaJid(db, accountId, identity.jid) : null) ??
+        (identity.lid ? await findContactByWaLid(db, accountId, identity.lid) : null) ??
+        (identity.phone
+          ? await findExistingContact(db, accountId, identity.phone)
+          : null)
       if (raced) return { contact: raced, wasCreated: false }
-      if (identity.phone) {
-        const racedByPhone = await findExistingContact(
-          db,
-          accountId,
-          identity.phone
-        )
-        if (racedByPhone) return { contact: racedByPhone, wasCreated: false }
-      }
     }
     console.error('Error creating contact:', createError)
     return null

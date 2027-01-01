@@ -1,6 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { MessageReaction } from "@/types";
 import { isUniqueViolation } from "@/lib/contacts/dedupe";
+import type { ProviderMessageKey } from "@/lib/whatsapp/events";
+import { resolveContactSendJid } from "@/lib/whatsapp/jid";
+import {
+  buildQuotedProviderKey,
+  normalizeProviderMessageKey,
+} from "@/lib/whatsapp/message-keys";
 
 export interface ReactionGroup {
   emoji: string;
@@ -75,6 +81,51 @@ export async function removeBusinessReaction(
     .eq("message_id", messageId)
     .eq("actor_type", "agent");
   return error;
+}
+
+/** The message columns needed to address a reaction target on WhatsApp Web. */
+export interface ReactionTargetMessage {
+  id?: string;
+  message_id?: string | null;
+  sender_type?: string | null;
+  whatsapp_message_key?: unknown;
+}
+
+/** Contact columns that resolve to a WhatsApp Web chat JID. */
+export interface ReactionContactTarget {
+  phone?: string | null;
+  wa_jid?: string | null;
+  wa_lid?: string | null;
+}
+
+/**
+ * The chat JID a Baileys reaction should be sent in: the target
+ * message's stored key's `remoteJid` when it has one, otherwise the
+ * contact's resolved JID (phone → PN JID, or stored LID).
+ */
+export function reactionChatJid(
+  message: ReactionTargetMessage | null | undefined,
+  contact: ReactionContactTarget | null | undefined,
+): string | null {
+  const stored = normalizeProviderMessageKey(message?.whatsapp_message_key);
+  if (stored) return stored.remoteJid;
+  return resolveContactSendJid(contact)?.jid ?? null;
+}
+
+/**
+ * Baileys reaction key for the target message row.
+ *
+ * Uses the stored `whatsapp_message_key` when the target was persisted
+ * with one (all Baileys rows, migration 080); otherwise synthesizes it
+ * from the provider `message_id`, the chat JID and `sender_type`
+ * (`fromMe` true for agent/bot messages). Returns null when the target
+ * has no provider id or no chat address.
+ */
+export function reactionTargetKey(
+  message: ReactionTargetMessage | null | undefined,
+  chatJid?: string | null,
+): ProviderMessageKey | null {
+  return buildQuotedProviderKey(message, chatJid);
 }
 
 export async function setBusinessReaction(

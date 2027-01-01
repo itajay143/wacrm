@@ -50,22 +50,34 @@ export async function GET(request: Request) {
   for (const row of due) {
     if (!(await claimPendingExecution(row.id as string))) continue
 
-    await resumePendingExecution({
-      id: row.id as string,
-      automation_id: row.automation_id as string,
-      // account_id is NOT NULL on automation_pending_executions
-      // post-017; the engine uses it for tenant-scoped lookups.
-      account_id: row.account_id as string,
-      user_id: row.user_id as string,
-      contact_id: (row.contact_id as string | null) ?? null,
-      log_id: (row.log_id as string | null) ?? null,
-      parent_step_id: (row.parent_step_id as string | null) ?? null,
-      branch: (row.branch as 'yes' | 'no' | null) ?? null,
-      next_step_position: row.next_step_position as number,
-      parked_step_id: (row.parked_step_id as string | null) ?? null,
-      context: (row.context as AutomationContext) ?? {},
-    })
-    processed++
+    // One execution failing (e.g. a send error or a transient DB error
+    // while resuming a Baileys or Cloud API run) must not abort the rest
+    // of the batch: the failed row stays `running` and is requeued by
+    // the stalled-execution sweep, while the remaining due rows run now.
+    try {
+      await resumePendingExecution({
+        id: row.id as string,
+        automation_id: row.automation_id as string,
+        // account_id is NOT NULL on automation_pending_executions
+        // post-017; the engine uses it for tenant-scoped lookups.
+        account_id: row.account_id as string,
+        user_id: row.user_id as string,
+        contact_id: (row.contact_id as string | null) ?? null,
+        log_id: (row.log_id as string | null) ?? null,
+        parent_step_id: (row.parent_step_id as string | null) ?? null,
+        branch: (row.branch as 'yes' | 'no' | null) ?? null,
+        next_step_position: row.next_step_position as number,
+        parked_step_id: (row.parked_step_id as string | null) ?? null,
+        context: (row.context as AutomationContext) ?? {},
+      })
+      processed++
+    } catch (err) {
+      console.error(
+        '[automations-cron] resume failed for pending execution',
+        row.id,
+        err instanceof Error ? err.message : err
+      )
+    }
   }
 
   return NextResponse.json({ processed, expired, requeued })

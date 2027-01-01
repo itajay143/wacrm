@@ -144,15 +144,17 @@ curl -X POST https://your-crm.example.com/api/v1/messages \
   -d '{ "to": "+14155550123", "type": "text", "text": "Hi 👋" }'
 ```
 
-`type` is `text` (default), `template`, or a media kind (`image` /
-`video` / `document` / `audio`). Media needs `media_url` (and optional
+`type` is `text` (default), `template`, a media kind (`image` /
+`video` / `document` / `audio`), or `interactive` (with an
+`interactive_payload` of `{ "kind": "buttons" | "list", ... }`, using
+the same limits as the dashboard composer). Media needs `media_url` (and optional
 `filename`); `text` doubles as the caption. `media_url` is either a
 public `https` URL or an `/api/media/…` URL from one of your own
-messages; the stored file is handed to the provider by the server (a
-signed link valid for 24 hours for Cloud API accounts; WhatsApp Web
-accounts will hand the bytes to the worker once media sending is wired —
-today media sends over `baileys` return `baileys_unsupported` (501)).
-`template` needs a
+messages; the server fetches the stored file and hands it to the
+provider (a signed link valid for 24 hours for Cloud API accounts; for
+WhatsApp Web accounts the worker downloads the bytes from storage — or
+fetches the external URL through its SSRF guard — and sends them over
+the session). `template` needs a
 `template` object (`name` and `language` resolve a template from the
 account's template library — Meta-approved for Cloud API accounts,
 locally stored for WhatsApp Web accounts; see [Providers](#providers)):
@@ -196,8 +198,11 @@ it rejected the send; the code name is kept for both providers),
 account is down or unreachable), `whatsapp_not_connected` (503 — the
 WhatsApp Web session is not connected), `baileys_error` (400/409/502 —
 a WhatsApp Web send failed; 409 when another worker holds the session
-lock), `baileys_unsupported` (501 — the message type is not available
-over WhatsApp Web in this build), `template_malformed` (500).
+lock), `baileys_unsupported` (501 — reserved for a message type not
+available over WhatsApp Web; currently no message type returns it),
+`template_malformed` (500 — the local template row is corrupt),
+`db_error` (500 — the message reached the provider but the local row
+could not be saved).
 
 ### `GET /api/v1/contacts`
 
@@ -308,7 +313,9 @@ Invalid phone numbers — including any without a leading `+` and country
 code — are dropped and counted as `rejected`; if none are valid the
 request fails with `400 bad_request`. Recipients that resolve to a
 contact already listed earlier in the same request are messaged once and
-counted as `duplicates`. Response (202):
+counted as `duplicates`. On WhatsApp Web accounts the template must
+exist in the account's local library (`template_not_found` 400;
+`template_malformed` 500). Response (202):
 
 ```json
 {
@@ -356,10 +363,15 @@ API hides the choice behind the same contract:
   (submitted/synced from Meta). `baileys` accounts use locally stored
   templates created in the dashboard — no Meta approval step, active as
   soon as they are saved. Field names, variable substitution
-  (`params`) and the send contract are identical; until the WhatsApp Web
-  template/media/interactive wiring pass lands (see
-  [Wiring status](./whatsapp-web-baileys.md#wiring-status-after-phases-14)),
-  those sends over `baileys` return `baileys_unsupported` (501).
+  (`params`, positional array or structured object) and the send
+  contract are identical. For `baileys` the worker renders the local
+  template (text, media header, footer, quick replies) into WhatsApp Web
+  messages; native buttons/lists are used when the template fits
+  WhatsApp Web limits and a numbered-text fallback otherwise. A template
+  that does not exist locally fails with `baileys_error` (400) for
+  `POST /api/v1/messages` and `template_not_found` (400) for
+  `POST /api/v1/broadcasts`; a corrupt row fails with
+  `template_malformed` (500).
 - **24-hour guardrail.** The dashboard keeps its 24-hour
   customer-service timer and template gate for both providers by default
   (per-account `whatsapp_config.enforce_24h_window`, global
@@ -372,26 +384,26 @@ API hides the choice behind the same contract:
 - **Broadcasts.** `POST /api/v1/broadcasts` persists the broadcast and
   its recipients and returns `202` for both providers. `cloud_api`
   accounts fan out in the background; `baileys` accounts enqueue the
-  recipients for the worker's paced queue (rate limit + jitter +
-  retry/backoff, stop on disconnect or ban). The worker currently
-  executes text and reaction queue rows only, so queued template
-  broadcasts on `baileys` accounts are recorded failed as unsupported
-  until the post-merge wiring pass lands (see
-  [Wiring status](./whatsapp-web-baileys.md#wiring-status-after-phases-14)).
-  Poll `GET /api/v1/broadcasts/{id}` the same way for both.
+  recipients into the worker's paced outbound queue (token-bucket rate
+  limit + jitter + retry/backoff). The worker renders each local
+  template, sends it over the session, updates the recipient row
+  (status, opaque `whatsapp_message_id`, error) and finalizes the
+  broadcast to `sent` / `failed` once no recipient is left pending.
+  Queue rows survive restarts and retry retryable failures with
+  exponential backoff. Poll `GET /api/v1/broadcasts/{id}` the same way
+  for both.
 - **Inbound events.** `message.received`, `message.status_updated` and
   `conversation.created` come from the shared inbound pipeline with the
-  same payload shapes. For `baileys` accounts message and conversation
-  events are wired today; receipt/status events are normalized by
-  `baileys-status.ts` and emitted once the worker event normalizer is
-  wired (see
-  [Wiring status](./whatsapp-web-baileys.md#wiring-status-after-phases-14)).
+  same payload shapes for both providers — including
+  `message.status_updated` from Meta status webhooks or from Baileys
+  `messages.update` / `message-receipt.update` receipts (normalized by
+  `baileys-status.ts`).
 - **Media.** `media_url` accepts a public `https://` URL or an
   `/api/media/…` URL from one of your own messages. The server fetches
   stored files and hands them to the provider (a 24-hour signed link for
-  `cloud_api`; for `baileys` the bytes go through the worker once media
-  sending is wired — until then media sends over `baileys` return
-  `baileys_unsupported` (501)).
+  `cloud_api`; for `baileys` the worker downloads stored refs or
+  fetches external URLs through its SSRF guard and sends the bytes over
+  the session).
 
 See [WhatsApp Web (Baileys) provider](./whatsapp-web-baileys.md) for the
 WhatsApp Web setup, risks and limitations.
@@ -477,11 +489,9 @@ delivery uuid you can dedupe on, and `data` varies by `event`:
 returned by `POST /api/v1/messages` and listed by
 `GET /api/v1/conversations/{id}/messages` (a Meta `wamid.…` or a
 WhatsApp Web key id). Events come from the shared inbound pipeline for
-both providers — WhatsApp Web message/conversation events today and
-receipt/status events with the wiring pass (see
-[Wiring status](./whatsapp-web-baileys.md#wiring-status-after-phases-14)) —
-so a webhook integration does not need to know which provider the
-account uses.
+both providers — including WhatsApp Web receipts/status updates
+normalized by `baileys-status.ts` — so a webhook integration does not
+need to know which provider the account uses.
 
 Headers: `X-Wacrm-Event`, `X-Wacrm-Webhook-Id`, and `X-Wacrm-Signature`.
 

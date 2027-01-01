@@ -74,6 +74,33 @@ beforeEach(() => {
   }
 })
 
+describe('GET /api/flows/cron auth', () => {
+  it('returns 503 when AUTOMATION_CRON_SECRET is not configured', async () => {
+    delete process.env.AUTOMATION_CRON_SECRET
+    const res = await GET(
+      new Request('http://localhost/api/flows/cron', {
+        headers: { 'x-cron-secret': 'cron-secret' },
+      }),
+    )
+    expect(res.status).toBe(503)
+    expect(h.rpcCalls).toHaveLength(0)
+  })
+
+  it('returns 401 for a missing or wrong secret', async () => {
+    const cases: Array<Record<string, string>> = [
+      {},
+      { 'x-cron-secret': 'wrong-secret' },
+    ]
+    for (const headers of cases) {
+      const res = await GET(
+        new Request('http://localhost/api/flows/cron', { headers }),
+      )
+      expect(res.status).toBe(401)
+    }
+    expect(h.rpcCalls).toHaveLength(0)
+  })
+})
+
 describe('GET /api/flows/cron', () => {
   it('asks the database only for runs already past their timeout', async () => {
     h.tables.flow_runs = [...runs(2, 2), ...runs(1, 2, 'flow-2'), ...runs(1, 30)]

@@ -101,6 +101,29 @@ describe('MCP server provider-neutral wording', () => {
     expect(broadcastTool).toContain('template library');
   });
 
+  it('validates media_url as an http(s) URL or an /api/media path from the account', () => {
+    // The API accepts a public https URL or a stored `/api/media/...`
+    // reference; the old `z.string().url()` rejected the relative form.
+    expect(writeTool).toContain('isValidMediaUrl');
+    expect(writeTool).toContain('/api/media/');
+    expect(writeTool).not.toContain('media_url: z\n          .string()\n          .url()');
+    expect(writeTool).toContain('mediaUrlSchema');
+  });
+
+  it('accepts structured template params (local templates) alongside positional arrays', () => {
+    expect(writeTool).toContain('structuredTemplateParamsSchema');
+    expect(writeTool).toContain('.union([');
+    for (const field of ['body:', 'headerText:', 'headerMediaUrl:', 'buttonParams:']) {
+      expect(writeTool, `structured params missing ${field}`).toContain(field);
+    }
+  });
+
+  it('lets update_contact clear fields with null (matching PATCH /contacts/{id})', () => {
+    expect(writeTool).toMatch(/name: z\.string\(\)\.nullable\(\)\.optional\(\)/);
+    expect(writeTool).toMatch(/email: z\s*\.string\(\)\s*\.email\(\)\s*\.nullable\(\)/);
+    expect(writeTool).toMatch(/company: z\.string\(\)\.nullable\(\)\.optional\(\)/);
+  });
+
   it('documents the 24-hour guardrail and broadcast pacing for both providers', () => {
     expect(writeTool).toMatch(/24-hour/);
     expect(writeTool).toMatch(/Cloud API/);
@@ -124,6 +147,22 @@ describe('MCP server provider-neutral wording', () => {
     expect(publicApiDocs).toContain('whatsapp_provider_unavailable');
     expect(publicApiDocs).toMatch(/24-hour guardrail/i);
     expect(publicApiDocs).toMatch(/locally stored/i);
+  });
+
+  it('docs no longer describe the completed Phase 3-4 wiring as pending', () => {
+    // WACR-10 wired template/media/interactive sends, status receipts and
+    // queued broadcast template dispatch; the docs must not tell
+    // integrators those paths return baileys_unsupported.
+    for (const doc of [mcpReadme, mcpDocs, publicApiDocs]) {
+      expect(doc).not.toMatch(/until the post-merge wiring pass/i);
+      expect(doc).not.toMatch(/recorded failed as unsupported/i);
+      expect(doc).not.toMatch(/wiring pass lands/i);
+    }
+    for (const doc of [mcpReadme, mcpDocs]) {
+      expect(doc).not.toMatch(/send_message[^.]*return `?baileys_unsupported`? \(501\)/i);
+    }
+    expect(publicApiDocs).not.toMatch(/media sends over `baileys` return `baileys_unsupported`/i);
+    expect(publicApiDocs).toMatch(/template_not_found/);
   });
 });
 

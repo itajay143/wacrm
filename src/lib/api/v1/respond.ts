@@ -82,9 +82,16 @@ export function rateLimited(result: RateLimitResult): ApiError {
   );
 }
 
+/**
+ * Public API responses carry account data (message bodies, contacts,
+ * webhook secrets shown once) and are authenticated per key, so no
+ * shared or browser cache should retain them.
+ */
+const NO_STORE = { 'Cache-Control': 'no-store' } as const;
+
 /** Success envelope: `{ data: <payload> }`. */
 export function ok<T>(data: T, status = 200): NextResponse {
-  return NextResponse.json({ data }, { status });
+  return NextResponse.json({ data }, { status, headers: NO_STORE });
 }
 
 /**
@@ -94,7 +101,10 @@ export function ok<T>(data: T, status = 200): NextResponse {
  * `null` on the last page. See `src/lib/api/v1/pagination.ts`.
  */
 export function okList<T>(items: T[], nextCursor: string | null): NextResponse {
-  return NextResponse.json({ data: items, meta: { next_cursor: nextCursor } });
+  return NextResponse.json(
+    { data: items, meta: { next_cursor: nextCursor } },
+    { headers: NO_STORE }
+  );
 }
 
 /**
@@ -111,7 +121,10 @@ export function fail(
   status: number,
   headers?: Record<string, string>
 ): NextResponse {
-  return NextResponse.json({ error: { code, message } }, { status, headers });
+  return NextResponse.json(
+    { error: { code, message } },
+    { status, headers: { ...NO_STORE, ...headers } }
+  );
 }
 
 /**
@@ -123,12 +136,12 @@ export function toApiErrorResponse(err: unknown): NextResponse {
   if (err instanceof ApiError) {
     return NextResponse.json(
       { error: { code: err.code, message: err.message } },
-      { status: err.status, headers: err.headers }
+      { status: err.status, headers: { ...NO_STORE, ...err.headers } }
     );
   }
   console.error('[api/v1] uncategorized error:', err);
   return NextResponse.json(
     { error: { code: 'internal', message: 'Internal server error' } },
-    { status: 500 }
+    { status: 500, headers: NO_STORE }
   );
 }

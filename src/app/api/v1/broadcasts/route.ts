@@ -5,7 +5,7 @@
 // Body:
 //   {
 //     "name": "July promo",                 // optional label
-//     "template_name": "promo_july",        // required, approved template
+//     "template_name": "promo_july",        // required, from the account's template library
 //     "template_language": "en_US",         // optional (default en_US)
 //     "recipients": [                        // required, 1..1000
 //       { "to": "+14155550123", "params": ["Jane"] },
@@ -14,7 +14,10 @@
 //   }
 //
 // The broadcast + its recipient rows are persisted synchronously, then
-// the Meta fan-out runs in `after()` so the request returns fast. Poll
+// delivery runs in `after()` so the request returns fast. Cloud API
+// accounts fan out inline in that window; WhatsApp Web (Baileys)
+// accounts are enqueued for the worker's paced outbound queue
+// (`deliverBroadcast` picks the branch from the account provider). Poll
 // `GET /api/v1/broadcasts/{id}` for progress.
 //
 // Response (202):
@@ -40,6 +43,7 @@ import { resolveAuditUserId, ContactError } from '@/lib/api/v1/contacts';
 import {
   createBroadcast,
   deliverBroadcast,
+  finalizeBroadcastStatus,
   BroadcastError,
 } from '@/lib/whatsapp/broadcast-core';
 
@@ -75,9 +79,23 @@ export async function POST(request: Request) {
     });
 
     // Fan out after the response is sent. Uses the same service-role
-    // client — no request-scoped auth needed for the Meta calls or
-    // the account-scoped row updates.
-    after(() => deliverBroadcast(ctx.supabase, plan));
+    // client — no request-scoped auth needed for the provider calls or
+    // the account-scoped row updates. A throw here (e.g. the Baileys
+    // queue insert failing) must not surface as an unhandled rejection;
+    // settle whatever did land so the broadcast doesn't sit mid-flight.
+    after(async () => {
+      try {
+        await deliverBroadcast(ctx.supabase, plan);
+      } catch (err) {
+        console.error(
+          '[api/v1/broadcasts] delivery threw:',
+          err instanceof Error ? err.message : err
+        );
+        await finalizeBroadcastStatus(ctx.supabase, plan.broadcastId).catch(
+          () => {}
+        );
+      }
+    });
 
     return ok(
       {

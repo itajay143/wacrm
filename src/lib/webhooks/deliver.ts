@@ -4,8 +4,9 @@
 // `dispatchWebhookEvent` finds the account's active endpoints
 // subscribed to an event, signs one JSON payload, and POSTs it to
 // each in parallel. It is best-effort and never throws — callers fire
-// it from the inbound webhook's `after()` block, where a failed
-// delivery must not affect the 200 OK returned to Meta.
+// it from the shared inbound pipeline (Meta webhook `after()` or the
+// worker event callback), where a failed delivery must not affect
+// message processing or the response.
 //
 // Delivery semantics (documented in docs/public-api.md):
 //   - At-most-once per event, single attempt with a short timeout.
@@ -127,6 +128,10 @@ async function deliverOne(
       redirect: 'manual',
       signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
     });
+    // We only care about the status code; release the body so undici can
+    // return the socket to the pool instead of holding it until the
+    // timeout aborts it.
+    await res.body?.cancel().catch(() => {});
     if (!res.ok) throw new Error(`endpoint responded ${res.status}`);
 
     // Success: clear the failure streak.

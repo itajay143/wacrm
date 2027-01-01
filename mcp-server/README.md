@@ -20,14 +20,15 @@ connected to the official **Meta Cloud API** or to **WhatsApp Web
 `whatsapp_message_id` values are opaque provider ids (a Meta `wamid.…`
 or a WhatsApp Web key id) — pass them back verbatim. Templates resolve
 from the account's library: Meta-approved templates for Cloud API
-accounts, locally stored templates (no Meta approval) for WhatsApp Web
-accounts. The 24-hour customer-service window is a product guardrail
-for both providers. Broadcasts on WhatsApp Web accounts are queued and
-paced by the worker, so poll `get_broadcast` for progress. Text sends
-work over WhatsApp Web today; single template/media sends over WhatsApp
-Web return `baileys_unsupported` (501) until the post-merge wiring pass,
-and queued template broadcasts are recorded failed as unsupported until
-that pass renders and dispatches them.
+accounts, locally stored templates (no Meta approval, rendered locally
+by the worker) for WhatsApp Web accounts. The 24-hour customer-service
+window is a product guardrail for both providers. Broadcasts on
+WhatsApp Web accounts are queued and paced by the worker, so poll
+`get_broadcast` for progress. Text, template and media sends all work
+over WhatsApp Web; `media_url` accepts a public `https://` URL or an
+`/api/media/...` URL from one of your own messages, and
+`send_message` template `params` accepts either positional body values
+or a structured object (body/header/button values) for local templates.
 
 ## Prerequisites
 

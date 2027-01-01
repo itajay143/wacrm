@@ -117,6 +117,13 @@ describe('POST /api/v1/messages', () => {
     ['whatsapp_not_configured', 400],
     ['meta_error', 502],
     ['template_malformed', 500],
+    ['whatsapp_not_connected', 503],
+    ['baileys_error', 409],
+    ['baileys_error', 502],
+    ['baileys_unsupported', 501],
+    ['db_error', 500],
+    ['bad_request', 400],
+    ['not_found', 404],
   ])('maps the %s domain error to HTTP %i in the envelope', async (code, status) => {
     mocks.resolveConversationByPhone.mockResolvedValue({
       conversationId: 'cv1',
@@ -132,5 +139,19 @@ describe('POST /api/v1/messages', () => {
     expect(res.status).toBe(status);
     const body = await res.json();
     expect(body).toEqual({ error: { code, message: 'provider said no' } });
+  });
+
+  it('rejects an invalid message shape before creating a contact or conversation', async () => {
+    const res = await POST(
+      new Request('https://x.test/api/v1/messages', {
+        method: 'POST',
+        body: JSON.stringify({ to: '+14155550123', type: 'text' }),
+      })
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error.code).toBe('bad_request');
+    expect(mocks.resolveConversationByPhone).not.toHaveBeenCalled();
+    expect(mocks.sendMessageToConversation).not.toHaveBeenCalled();
   });
 });

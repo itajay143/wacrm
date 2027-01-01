@@ -1200,18 +1200,21 @@ prepared removal branch:
       backfill within Meta retention) — dry-run first, idempotent,
       `--rollback-file`.
 
-Deferred to the separate Step 5 schema-drop branch (do **not** drop
-columns in the removal PR):
+Prepared on the separate Step 5 schema-drop branch
+(`feat/wacr-16-cloud-api-schema-drop`, migration
+`086_whatsapp_cloud_api_schema_drop.sql`) — **do not apply or merge
+until the removal gate is satisfied**:
 
-- [ ] Drop `whatsapp_config` Meta columns: `phone_number_id`, `waba_id`,
+- [x] Drop `whatsapp_config` Meta columns: `phone_number_id`, `waba_id`,
       `access_token`, `verify_token`, `app_secret_binding`,
       `registered_at`, `subscribed_apps_at`, `last_registration_error`,
       `connected_at`, `mirror_inbound_media`.
-- [ ] Drop `message_templates` Meta columns: `meta_template_id`,
+- [x] Drop `message_templates` Meta columns: `meta_template_id`,
       `quality_score`, `rejection_reason`, `submission_error`,
-      `header_handle`, `sample_values`, `last_submitted_at`; relax the
-      template status check; drop `idx_message_templates_meta_template_id`.
-- [ ] Delete `legacy-meta-media.ts` + the media compat route; update
+      `header_handle`, `sample_values`, `last_submitted_at`; drop the
+      Meta status check; set `status` default `APPROVED`; drop
+      `idx_message_templates_meta_template_id`.
+- [x] Delete `legacy-meta-media.ts` + the media compat route; update
       `secret-rotation.ts`, `supabase/ci/{verify-schema,secret-columns-checks,tenant-write-checks}.sql`
       and `docs/encryption-key-rotation.md`.
 - [ ] Optional: rename `pending_message_statuses.wamid` with a

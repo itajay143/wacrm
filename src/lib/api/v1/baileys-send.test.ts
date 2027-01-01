@@ -17,8 +17,6 @@ const h = vi.hoisted(() => ({
   config: {
     id: 'cfg-1',
     provider: 'baileys',
-    phone_number_id: null,
-    access_token: null,
   } as Record<string, unknown>,
   captured: {
     message: null as Record<string, unknown> | null,
@@ -128,7 +126,7 @@ function baileysKey(id: string, to = '15551234567') {
 beforeEach(() => {
   h.captured.message = null;
   h.captured.conversation = null;
-  h.config = { id: 'cfg-1', provider: 'baileys', phone_number_id: null, access_token: null };
+  h.config = { id: 'cfg-1', provider: 'baileys' };
   for (const fn of Object.values(h.transport)) {
     if (typeof fn === 'function') fn.mockReset();
   }

@@ -97,13 +97,13 @@ function deps(db: SupabaseClient, overrides: Partial<RotationDeps['options']> = 
   }
 }
 
-const whatsappTable = ENCRYPTED_COLUMNS[0]
+const aiTable = ENCRYPTED_COLUMNS[0]
 
-function whatsappRows(): Row[] {
+function aiRows(): Row[] {
   return [
-    { id: 'a', account_id: 'acc-1', access_token: 'old-a', verify_token: null },
-    { id: 'b', account_id: 'acc-2', access_token: 'new:b', verify_token: 'old-vb' },
-    { id: 'c', account_id: 'acc-3', access_token: 'broken-c', verify_token: 'new:vc' },
+    { id: 'a', account_id: 'acc-1', api_key: 'old-a', embeddings_api_key: null },
+    { id: 'b', account_id: 'acc-2', api_key: 'new:b', embeddings_api_key: 'old-vb' },
+    { id: 'c', account_id: 'acc-3', api_key: 'broken-c', embeddings_api_key: 'new:vc' },
   ]
 }
 
@@ -136,7 +136,6 @@ describe('parseRotationArgs', () => {
 describe('planning', () => {
   it('covers every encrypted column the app writes', () => {
     expect(ENCRYPTED_COLUMNS.map(({ table, columns }) => `${table}:${columns.join(',')}`)).toEqual([
-      'whatsapp_config:access_token,verify_token',
       'ai_configs:api_key,embeddings_api_key',
       'webhook_endpoints:secret',
       'whatsapp_auth_creds:value',
@@ -145,27 +144,27 @@ describe('planning', () => {
   })
 
   it('selects the id, the account and the encrypted columns only', () => {
-    expect(selectColumns(whatsappTable)).toBe('id, account_id, access_token, verify_token')
+    expect(selectColumns(aiTable)).toBe('id, account_id, api_key, embeddings_api_key')
   })
 
   it('ignores null and empty columns when reading a row', () => {
     const row = toEncryptedRow(
-      { id: 'a', account_id: 'acc', access_token: 'x', verify_token: null },
-      whatsappTable.columns,
+      { id: 'a', account_id: 'acc', api_key: 'x', embeddings_api_key: null },
+      aiTable.columns,
     )
-    expect(row && [...row.values.keys()]).toEqual(['access_token'])
-    expect(toEncryptedRow({ id: 'a', access_token: 'x' }, whatsappTable.columns)).toBeNull()
-    expect(toEncryptedRow(null, whatsappTable.columns)).toBeNull()
+    expect(row && [...row.values.keys()]).toEqual(['api_key'])
+    expect(toEncryptedRow({ id: 'a', api_key: 'x' }, aiTable.columns)).toBeNull()
+    expect(toEncryptedRow(null, aiTable.columns)).toBeNull()
   })
 
   it('splits a row into current and stale columns', () => {
     const row = toEncryptedRow(
-      { id: 'a', account_id: 'acc', access_token: 'new:x', verify_token: 'old' },
-      whatsappTable.columns,
+      { id: 'a', account_id: 'acc', api_key: 'new:x', embeddings_api_key: 'old' },
+      aiTable.columns,
     )
     expect(row && planRowRotation(row, isStale)).toEqual({
-      current: ['access_token'],
-      stale: ['verify_token'],
+      current: ['api_key'],
+      stale: ['embeddings_api_key'],
     })
   })
 
@@ -173,30 +172,30 @@ describe('planning', () => {
     const lines = formatRotationSummary(
       [
         {
-          table: 'whatsapp_config',
+          table: 'ai_configs',
           counts: { scanned: 4, current: 1, rotated: 2, failed: 1, conflicts: 0 },
-          failures: [{ table: 'whatsapp_config', id: 'c', column: 'access_token' }],
+          failures: [{ table: 'ai_configs', id: 'c', column: 'api_key' }],
         },
       ],
       true,
     )
     expect(lines).toEqual([
-      'whatsapp_config: scanned 4, current 1, would rotate 2, failed 1, conflicts 0',
-      'failed: whatsapp_config row c column access_token',
+      'ai_configs: scanned 4, current 1, would rotate 2, failed 1, conflicts 0',
+      'failed: ai_configs row c column api_key',
     ])
   })
 })
 
 describe('rotateTable', () => {
   it('re-encrypts stale values across batches and scopes each write by id and account', async () => {
-    const tables = { whatsapp_config: whatsappRows() }
+    const tables = { ai_configs: aiRows() }
     const fake = createFakeDb(tables)
 
-    const result = await rotateTable(whatsappTable, deps(fake.db))
+    const result = await rotateTable(aiTable, deps(fake.db))
 
     expect(result.counts).toEqual({ scanned: 5, current: 2, rotated: 2, failed: 1, conflicts: 0 })
-    expect(result.failures).toEqual([{ table: 'whatsapp_config', id: 'c', column: 'access_token' }])
-    expect(tables.whatsapp_config.map((row) => [row.access_token, row.verify_token])).toEqual([
+    expect(result.failures).toEqual([{ table: 'ai_configs', id: 'c', column: 'api_key' }])
+    expect(tables.ai_configs.map((row) => [row.api_key, row.embeddings_api_key])).toEqual([
       ['new:old-a', null],
       ['new:b', 'new:old-vb'],
       ['broken-c', 'new:vc'],
@@ -210,33 +209,33 @@ describe('rotateTable', () => {
   })
 
   it('writes nothing on a dry run but still reports what would change', async () => {
-    const tables = { whatsapp_config: whatsappRows() }
+    const tables = { ai_configs: aiRows() }
     const fake = createFakeDb(tables)
 
-    const result = await rotateTable(whatsappTable, deps(fake.db, { dryRun: true }))
+    const result = await rotateTable(aiTable, deps(fake.db, { dryRun: true }))
 
     expect(result.counts.rotated).toBe(2)
     expect(result.counts.failed).toBe(1)
     expect(fake.updates).toEqual([])
-    expect(tables.whatsapp_config).toEqual(whatsappRows())
+    expect(tables.ai_configs).toEqual(aiRows())
   })
 
   it('counts a conflict when the value changed between read and write', async () => {
-    const tables = { whatsapp_config: [{ id: 'a', account_id: 'acc-1', access_token: 'old-a', verify_token: null }] }
+    const tables = { ai_configs: [{ id: 'a', account_id: 'acc-1', api_key: 'old-a', embeddings_api_key: null }] }
     const fake = createFakeDb(tables)
     const racing: RotationDeps = {
       ...deps(fake.db),
       reencrypt: (value) => {
-        tables.whatsapp_config[0].access_token = 'new:saved-by-user'
+        tables.ai_configs[0].api_key = 'new:saved-by-user'
         return `new:${value}`
       },
     }
 
-    const result = await rotateTable(whatsappTable, racing)
+    const result = await rotateTable(aiTable, racing)
 
     expect(result.counts.conflicts).toBe(1)
     expect(result.counts.rotated).toBe(0)
-    expect(tables.whatsapp_config[0].access_token).toBe('new:saved-by-user')
+    expect(tables.ai_configs[0].api_key).toBe('new:saved-by-user')
   })
 
   it('rotates the encrypted WhatsApp Web auth-state tables', async () => {
@@ -264,10 +263,10 @@ describe('rotateTable', () => {
   })
 
   it('stops with an error code, not row data, when a read fails', async () => {
-    const fake = createFakeDb({ whatsapp_config: whatsappRows() }, { failSelect: true })
+    const fake = createFakeDb({ ai_configs: aiRows() }, { failSelect: true })
 
-    await expect(rotateTable(whatsappTable, deps(fake.db))).rejects.toThrow(
-      new RotationQueryError('whatsapp_config', 'select', '42501'),
+    await expect(rotateTable(aiTable, deps(fake.db))).rejects.toThrow(
+      new RotationQueryError('ai_configs', 'select', '42501'),
     )
   })
 })

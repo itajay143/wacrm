@@ -3,10 +3,9 @@
  *
  * A `messages.media_url` is one of two very different things:
  *
- *   1. INBOUND — `/api/whatsapp/media/<mediaId>`, our own auth-gated proxy
- *      (`src/app/api/whatsapp/media/[mediaId]/route.ts`). Meta only hands
- *      the bytes to a request carrying the account's access token, so the
- *      browser can't reach them on its own.
+ *   1. LEGACY INBOUND — `/api/whatsapp/media/<mediaId>`, historical Cloud
+ *      API proxy URLs. The compat route was removed in the Step 5 schema
+ *      drop; rows are backfilled into `chat-media` by the data migration.
  *
  *   2. OUTBOUND — a `chat-media` bucket URL (migration 023). Plain
  *      https that the browser fetches and caches like any other image.

@@ -11,23 +11,13 @@ let configDeletes = 0
 
 const STORED_CONFIG = {
   id: 'cfg-1',
-  phone_number_id: '111222333',
-  waba_id: '444555666',
-  access_token: 'enc-token',
   status: 'connected',
-  registered_at: null,
-  verify_token: null,
   provider: 'baileys',
 }
 
 interface StoredConfig {
   id: string
-  phone_number_id: string | null
-  waba_id: string | null
-  access_token: string | null
   status: string
-  registered_at: string | null
-  verify_token: string | null
   provider?: string | null
 }
 
@@ -210,7 +200,7 @@ describe('DELETE /api/whatsapp/config', () => {
 })
 
 describe('GET /api/whatsapp/config', () => {
-  it('stays readable for a viewer and never returns the token', async () => {
+  it('stays readable for a viewer and never returns credentials', async () => {
     callerRole = 'viewer'
     storedConfig = STORED_CONFIG
     storedSession = { status: 'connected', phone_e164: '+15551230000', push_name: 'Shop' }
@@ -226,7 +216,7 @@ describe('GET /api/whatsapp/config', () => {
       phone_e164: '+15551230000',
       push_name: 'Shop',
     })
-    expect(JSON.stringify(body)).not.toContain('enc-token')
+    expect(body).not.toHaveProperty('access_token')
   })
 
   it('reports disconnected when no session row exists yet', async () => {

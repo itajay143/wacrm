@@ -26,8 +26,6 @@ const h = vi.hoisted(() => ({
   getTransport: vi.fn(),
   config: {
     provider: 'baileys',
-    phone_number_id: null,
-    access_token: null,
   } as Record<string, unknown>,
   templateRows: [] as Record<string, unknown>[],
   insertedMessages: [] as Record<string, unknown>[],
@@ -132,7 +130,7 @@ const TEMPLATE: MessageTemplate = {
 };
 
 beforeEach(() => {
-  h.config = { provider: 'baileys', phone_number_id: null, access_token: null };
+  h.config = { provider: 'baileys' };
   h.templateRows = [{ ...TEMPLATE, account_id: 'acct-1', source: 'local' }];
   h.insertedMessages.length = 0;
   h.conversationUpdates.length = 0;

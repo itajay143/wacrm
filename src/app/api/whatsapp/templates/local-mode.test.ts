@@ -176,10 +176,9 @@ describe('POST /api/whatsapp/templates/submit — local (Baileys) mode', () => {
     expect(writes).toHaveLength(1);
   });
 
-  it('requires a media URL (not a Meta upload handle) for local media headers', async () => {
+  it('requires a media URL for local media headers', async () => {
     const res = await submit({
       header_type: 'image',
-      header_handle: '4::handle',
     });
     const body = await res.json();
     expect(res.status).toBe(400);

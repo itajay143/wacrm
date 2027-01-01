@@ -143,7 +143,7 @@ beforeEach(() => {
 describe('createBroadcast — Baileys provider', () => {
   it('fails fast when the local template row is missing', async () => {
     const { db, rpcCalls } = createDb({
-      config: { provider: 'baileys', phone_number_id: null, access_token: null },
+      config: { provider: 'baileys' },
       templates: [],
       rpcResult: [{ broadcast_id: 'b-1', recipient_id: 'r-1', contact_id: 'c1' }],
     });
@@ -162,7 +162,7 @@ describe('createBroadcast — Baileys provider', () => {
 
   it('plans a Baileys broadcast with the local template row', async () => {
     const { db } = createDb({
-      config: { provider: 'baileys', phone_number_id: null, access_token: null },
+      config: { provider: 'baileys' },
       templates: [{ ...TEMPLATE, account_id: 'acct-1', source: 'local' }],
       rpcResult: [{ broadcast_id: 'b-1', recipient_id: 'r-1', contact_id: 'c1' }],
     });
@@ -288,7 +288,7 @@ describe('planBroadcastResume — Baileys provider', () => {
   it('plans with provider=baileys and the local template row', async () => {
     const { plan } = await planBroadcastResume(
       resumeDb({
-        config: { provider: 'baileys', phone_number_id: null, access_token: null },
+        config: { provider: 'baileys' },
         templates: [{ ...TEMPLATE, account_id: 'acct-1', source: 'local' }],
         recipients: [
           {
@@ -338,7 +338,7 @@ describe('planBroadcastResume — Baileys provider', () => {
     await expect(
       planBroadcastResume(
         resumeDb({
-          config: { provider: 'baileys', phone_number_id: null, access_token: null },
+          config: { provider: 'baileys' },
           templates: [],
           recipients: [
             {
@@ -362,7 +362,7 @@ describe('planBroadcastResume — Baileys provider', () => {
     await expect(
       planBroadcastResume(
         resumeDb({
-          config: { provider: 'baileys', phone_number_id: null, access_token: null },
+          config: { provider: 'baileys' },
           templates: [{ id: 'broken-row', language: 'en_US', source: 'local' }],
           recipients: [
             {

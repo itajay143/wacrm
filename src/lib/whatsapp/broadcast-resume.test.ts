@@ -308,7 +308,7 @@ const BROADCAST = {
   template_language: 'en_US',
 };
 
-const CONFIG = { phone_number_id: 'pn-1', access_token: 'tok' };
+const CONFIG = { provider: 'baileys' };
 
 const DEFAULT_TEMPLATE = {
   id: 'tpl-1',

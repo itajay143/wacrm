@@ -5,9 +5,6 @@ DECLARE
 BEGIN
   FOR secret IN
     SELECT * FROM (VALUES
-      ('whatsapp_config', 'access_token'),
-      ('whatsapp_config', 'verify_token'),
-      ('whatsapp_config', 'app_secret_binding'),
       ('ai_configs', 'api_key'),
       ('ai_configs', 'embeddings_api_key'),
       ('webhook_endpoints', 'secret'),
@@ -75,15 +72,14 @@ SELECT set_config(
   true
 );
 
-INSERT INTO public.whatsapp_config (account_id, user_id, phone_number_id, waba_id, access_token, verify_token, status)
+INSERT INTO public.whatsapp_config (account_id, user_id, status)
 VALUES (
   current_setting('ci.account')::UUID,
   'c0000000-0000-4000-8000-000000000031',
-  '100000000000001', '200000000000001',
-  'v1:aa:bb:cc', 'v1:dd:ee:ff', 'connected'
+  'connected'
 );
 
--- 075: a Baileys row carries no Meta phone_number_id or access_token.
+-- 075/086: a Baileys row needs only provider + status (Meta columns dropped).
 INSERT INTO public.whatsapp_config (account_id, user_id, provider, status)
 VALUES (
   current_setting('ci.baileys_account')::UUID,
@@ -144,12 +140,6 @@ BEGIN
   END IF;
 
   PERFORM pg_temp.act_as(v_owner::TEXT);
-
-  BEGIN
-    SELECT access_token INTO v_leak FROM public.whatsapp_config WHERE account_id = v_account;
-    RAISE EXCEPTION 'a member read the WhatsApp access token';
-  EXCEPTION WHEN insufficient_privilege THEN NULL;
-  END;
 
   BEGIN
     SELECT api_key INTO v_leak FROM public.ai_configs WHERE account_id = v_account;

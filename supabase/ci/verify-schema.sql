@@ -202,15 +202,12 @@ BEGIN
      OR has_table_privilege('authenticated', 'public.whatsapp_config', 'INSERT') THEN
     RAISE EXCEPTION 'authenticated can still write whatsapp_config directly — migration 067 did not apply';
   END IF;
-  IF NOT EXISTS (
+  IF EXISTS (
     SELECT 1 FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'whatsapp_config'
       AND column_name = 'app_secret_binding'
   ) THEN
-    RAISE EXCEPTION 'whatsapp_config.app_secret_binding is missing — migration 070 did not apply';
-  END IF;
-  IF has_column_privilege('authenticated', 'public.whatsapp_config', 'app_secret_binding', 'UPDATE') THEN
-    RAISE EXCEPTION 'authenticated can write whatsapp_config.app_secret_binding';
+    RAISE EXCEPTION 'whatsapp_config.app_secret_binding still exists — migration 087 did not apply';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'deals_enforce_pipeline_account') THEN
     RAISE EXCEPTION 'deals_enforce_pipeline_account trigger is missing — migration 068 did not apply';
@@ -249,7 +246,7 @@ BEGIN
     RAISE EXCEPTION 'normalize_storage_media_urls triggers are missing — migration 069 did not apply';
   END IF;
 
-  -- 075: provider column + relaxed Meta-only NOT NULLs + partial unique.
+  -- 075/085: provider column with the Baileys default.
   IF NOT EXISTS (
     SELECT 1 FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'whatsapp_config'
@@ -268,29 +265,6 @@ BEGIN
     RAISE EXCEPTION
       'whatsapp_config_provider_check does not allow baileys — migration 075 did not apply';
   END IF;
-  IF EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name = 'whatsapp_config'
-      AND column_name IN ('phone_number_id', 'access_token')
-      AND is_nullable = 'NO'
-  ) THEN
-    RAISE EXCEPTION
-      'whatsapp_config.phone_number_id/access_token are still NOT NULL — migration 075 did not apply';
-  END IF;
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_index i
-    WHERE i.indexrelid = to_regclass('public.uq_whatsapp_config_phone_number_id')
-      AND i.indisunique
-      AND pg_get_expr(i.indpred, i.indrelid) LIKE '%phone_number_id IS NOT NULL%'
-  ) THEN
-    RAISE EXCEPTION
-      'uq_whatsapp_config_phone_number_id (partial UNIQUE) is missing — migration 075 did not apply';
-  END IF;
-  IF to_regclass('public.whatsapp_config_phone_number_id_key') IS NOT NULL THEN
-    RAISE EXCEPTION
-      'the full UNIQUE(phone_number_id) constraint still exists — migration 075 did not apply';
-  END IF;
-
   -- 080: provider-neutral message addressing columns.
   IF (
     SELECT COUNT(*) FROM information_schema.columns
@@ -778,6 +752,53 @@ BEGIN
      OR NOT has_function_privilege('service_role', 'public.cancel_broadcast(uuid,uuid)', 'EXECUTE') THEN
     RAISE EXCEPTION
       'cancel_broadcast grants are wrong — migration 085 did not apply';
+  END IF;
+  -- 087: Step 5 destructive drop of Meta-only columns/constraints/indexes.
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'whatsapp_config'
+      AND column_name IN (
+        'phone_number_id', 'waba_id', 'access_token', 'verify_token',
+        'registered_at', 'subscribed_apps_at', 'last_registration_error',
+        'connected_at', 'mirror_inbound_media'
+      )
+  ) THEN
+    RAISE EXCEPTION
+      'whatsapp_config still has Meta-only columns — migration 087 did not apply';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'message_templates'
+      AND column_name IN (
+        'meta_template_id', 'quality_score', 'rejection_reason',
+        'submission_error', 'header_handle', 'sample_values',
+        'last_submitted_at'
+      )
+  ) THEN
+    RAISE EXCEPTION
+      'message_templates still has Meta-only columns — migration 087 did not apply';
+  END IF;
+  IF to_regclass('public.uq_whatsapp_config_phone_number_id') IS NOT NULL
+     OR to_regclass('public.idx_whatsapp_config_registered_at') IS NOT NULL
+     OR to_regclass('public.idx_message_templates_meta_template_id') IS NOT NULL THEN
+    RAISE EXCEPTION 'a Meta-only index still exists — migration 087 did not apply';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'message_templates_status_meta_check'
+      AND conrelid = 'public.message_templates'::regclass
+  ) THEN
+    RAISE EXCEPTION
+      'message_templates_status_meta_check still exists — migration 087 did not apply';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'message_templates'
+      AND column_name = 'status'
+      AND column_default = '''APPROVED''::text'
+  ) THEN
+    RAISE EXCEPTION
+      'message_templates.status is not DEFAULT APPROVED — migration 087 did not apply';
   END IF;
 
   -- 086: contact identity map (aliases, LID↔PN mappings, merge RPC).

@@ -301,7 +301,11 @@ export interface MessageReaction {
 export interface WhatsAppConfig {
   id: string;
   user_id: string;
-  /** 'baileys' (WhatsApp Web); 'cloud_api' is historical only. */
+  /**
+   * 'baileys' (WhatsApp Web, the only supported provider) or a lingering
+   * legacy 'cloud_api' value that fails closed until the data migration
+   * converts it.
+   */
   provider?: 'cloud_api' | 'baileys';
   status: 'connected' | 'disconnected';
   /** Product guardrail for the 24-hour customer-service window. */

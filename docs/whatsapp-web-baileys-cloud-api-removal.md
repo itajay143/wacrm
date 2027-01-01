@@ -73,10 +73,13 @@ The removal branch (`feat/wacr-16-cloud-api-removal-prep`, draft PR):
   `meta_template_id`, `quality_score`, `rejection_reason`,
   `submission_error`, `header_handle`, `sample_values`,
   `last_submitted_at`), relaxes the template status check, drops the
-  Meta template index, and updates `secret-rotation.ts` + `supabase/ci`
-  checks. It lives on the separate prepared branch
-  `feat/wacr-16-cloud-api-schema-drop` and is **not** part of the
-  removal PR.
+  Meta template index, deletes the legacy media compat route/module, and
+  updates `secret-rotation.ts` + `supabase/ci` checks. It is prepared as
+  `supabase/migrations/086_whatsapp_cloud_api_schema_drop.sql` on the
+  separate branch `feat/wacr-16-cloud-api-schema-drop` (not merged, no
+  PR) and is **not** part of the removal PR. The migration refuses to
+  run while any `whatsapp_config.provider = 'cloud_api'` row or
+  `APPROVED` `source = 'meta'` template remains.
 
 ## 1.1 Decisions (Phase 16.3)
 

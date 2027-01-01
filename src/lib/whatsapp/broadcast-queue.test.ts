@@ -494,7 +494,6 @@ describe('enqueuePendingBroadcastRecipients', () => {
     account_id: 'acct-1',
     status: 'APPROVED',
     source: 'local',
-    meta_template_id: null,
   };
 
   function fixture(overrides: Record<string, Row[]> = {}) {

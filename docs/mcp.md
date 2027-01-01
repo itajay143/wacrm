@@ -14,6 +14,17 @@ it's a thin wrapper over the [public API](./public-api.md), so every
 request is authenticated and scoped by your instance exactly like any
 other API call.
 
+The tools are provider-neutral — they work the same against an account
+on the official **Meta Cloud API** or on **WhatsApp Web (Baileys)**
+(see [Providers](./public-api.md#providers) and
+[WhatsApp Web (Baileys)](./whatsapp-web-baileys.md)). In short:
+`whatsapp_message_id` values are opaque provider ids; templates resolve
+from the account's library (Meta-approved for Cloud API accounts,
+locally stored for WhatsApp Web accounts); the 24-hour window is a
+product guardrail for both; and `send_broadcast` on WhatsApp Web
+accounts is queued and paced by the worker, so poll `get_broadcast` for
+progress.
+
 ## Quick start
 
 1. Create an API key in the dashboard: **Settings → API keys**. Grant

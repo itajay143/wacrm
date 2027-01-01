@@ -1,10 +1,27 @@
 # Rotating the encryption key
 
-wacrm stores WhatsApp access and verify tokens, AI provider keys and
-outbound webhook signing secrets encrypted with AES-256-GCM. Nothing
-changes for existing deployments: a single `ENCRYPTION_KEY` keeps
-working exactly as before. This page is for when you want to replace
-that key, for example after it may have leaked.
+wacrm stores WhatsApp access and verify tokens, AI provider keys,
+outbound webhook signing secrets and — when the encrypted fallback
+WhatsApp Web auth-state store is used — session credentials and Signal
+keys encrypted with AES-256-GCM. Nothing changes for existing
+deployments: a single `ENCRYPTION_KEY` keeps working exactly as before.
+This page is for when you want to replace that key, for example after it
+may have leaked.
+
+For the WhatsApp Web (Baileys) provider there are two auth-state stores
+(see [WhatsApp Web (Baileys) provider](./whatsapp-web-baileys.md#auth-state)):
+
+- **Official Postgres auth store** (`SUPABASE_DB_URL`, dedicated
+  `whatsapp_auth` schema and `wacrm_worker` role) — the auth tables are
+  *not* encrypted with `ENCRYPTION_KEY`; access is restricted by schema
+  and role grants. Protect them like any other database secret: database
+  backups restore live sessions, so treat backups as secrets and revoke
+  the role / drop the schema if the database is exposed.
+- **Encrypted fallback store** (`whatsapp_auth_creds`,
+  `whatsapp_auth_keys`) — used when the worker has no direct Postgres
+  connection. Its values are in `ENCRYPTED_COLUMNS` and are rotated by
+  the same `npm run secrets:reencrypt` run described below; nothing extra
+  to do.
 
 ## How keys are chosen
 
@@ -53,8 +70,10 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
    npm run secrets:reencrypt
    ```
 
-   It walks `whatsapp_config`, `ai_configs` and `webhook_endpoints` in
-   batches (`--batch-size=200` by default, up to 1000) and prints counts
+   It walks `whatsapp_config`, `ai_configs`, `webhook_endpoints` and —
+   when present — the encrypted WhatsApp Web auth-state tables
+   (`whatsapp_auth_creds`, `whatsapp_auth_keys`) in batches
+   (`--batch-size=200` by default, up to 1000) and prints counts
    per table: scanned, already current, rotated, failed, and conflicts
    (a value that changed while the script ran; the newer value is kept,
    so run it again). It never prints secrets or ciphertext. A failed

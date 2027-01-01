@@ -35,6 +35,7 @@ vi.mock('@/lib/webhooks/deliver', () => ({
   dispatchWebhookEvent: mocks.dispatchWebhookEvent,
 }));
 
+import { SendMessageError } from '@/lib/whatsapp/send-message';
 import { POST } from './route';
 
 function sendRequest() {
@@ -89,5 +90,47 @@ describe('POST /api/v1/messages', () => {
     expect(res.status).toBe(201);
     expect(mocks.afterCallbacks).toHaveLength(0);
     expect(mocks.dispatchWebhookEvent).not.toHaveBeenCalled();
+  });
+
+  it('returns the provider message id unchanged, whatever its format', async () => {
+    // The contract is provider-neutral: a WhatsApp Web (Baileys) key id
+    // must pass through the response exactly like a Meta wamid does.
+    mocks.resolveConversationByPhone.mockResolvedValue({
+      conversationId: 'cv1',
+      contactId: 'c1',
+      contactCreated: false,
+      conversationCreated: false,
+    });
+    mocks.sendMessageToConversation.mockResolvedValue({
+      messageId: 'm1',
+      whatsappMessageId: '3EB0ABC123DEF',
+    });
+
+    const res = await POST(sendRequest());
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.data.whatsapp_message_id).toBe('3EB0ABC123DEF');
+  });
+
+  it.each([
+    ['whatsapp_provider_unavailable', 503],
+    ['whatsapp_not_configured', 400],
+    ['meta_error', 502],
+    ['template_malformed', 500],
+  ])('maps the %s domain error to HTTP %i in the envelope', async (code, status) => {
+    mocks.resolveConversationByPhone.mockResolvedValue({
+      conversationId: 'cv1',
+      contactId: 'c1',
+      contactCreated: false,
+      conversationCreated: false,
+    });
+    mocks.sendMessageToConversation.mockRejectedValue(
+      new SendMessageError(code, 'provider said no', status)
+    );
+
+    const res = await POST(sendRequest());
+    expect(res.status).toBe(status);
+    const body = await res.json();
+    expect(body).toEqual({ error: { code, message: 'provider said no' } });
   });
 });

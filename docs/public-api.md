@@ -7,6 +7,12 @@ broadcasts — without going through the dashboard UI.
 > **Status:** stable. Authentication, scopes, rate limiting, the
 > messages / contacts / conversations / broadcasts endpoints, and
 > outbound event [webhooks](#webhooks) all ship now.
+>
+> **Providers:** the API is provider-neutral. An account connects either
+> the official Meta Cloud API (`provider = 'cloud_api'`, the default) or
+> WhatsApp Web through the Baileys worker (`provider = 'baileys'`).
+> Endpoints, field names, envelopes and webhook events are identical for
+> both — see [Providers](#providers) for the delivery differences.
 
 ## Authentication
 
@@ -128,7 +134,7 @@ contact's name is never changed.
 spaces, dashes and parentheses between the digits are fine). A number
 without the `+` is rejected with `400 bad_request` even when it happens
 to be the right digits: the API can't tell `14155550123` (US, with
-country code) from `4155551212` (a US national number that Meta would
+country code) from `4155551212` (a US national number that WhatsApp would
 deliver to +41, Switzerland), so it doesn't guess.
 
 ```bash
@@ -142,9 +148,12 @@ curl -X POST https://your-crm.example.com/api/v1/messages \
 `video` / `document` / `audio`). Media needs `media_url` (and optional
 `filename`); `text` doubles as the caption. `media_url` is either a
 public `https` URL or an `/api/media/…` URL from one of your own
-messages; the latter is sent to Meta as a signed link valid for 24
-hours. `template` needs a
-`template` object:
+messages; the stored file is handed to the provider by the server (a
+signed link valid for 24 hours for Cloud API accounts; uploaded bytes
+through the worker for WhatsApp Web accounts). `template` needs a
+`template` object (`name` and `language` resolve a template from the
+account's template library — Meta-approved for Cloud API accounts,
+locally stored for WhatsApp Web accounts; see [Providers](#providers)):
 
 ```jsonc
 {
@@ -165,7 +174,7 @@ Response (201):
 {
   "data": {
     "message_id": "…",
-    "whatsapp_message_id": "wamid.…",
+    "whatsapp_message_id": "…",
     "conversation_id": "…",
     "contact_id": "…",
     "contact_created": true
@@ -173,9 +182,16 @@ Response (201):
 }
 ```
 
+`whatsapp_message_id` is the **opaque provider id**: a Meta `wamid.…`
+for Cloud API accounts, a WhatsApp Web message-key id for Baileys
+accounts. Don't parse it or assume a prefix — use it only as the
+correlation id for status updates, replies and webhooks.
+
 Domain error codes beyond the table above: `whatsapp_not_configured`
-(400), `meta_error` (502 — the request reached Meta and it rejected the
-send), `template_malformed` (500).
+(400), `meta_error` (502 — the request reached the WhatsApp provider and
+it rejected the send; the code name is kept for both providers),
+`whatsapp_provider_unavailable` (503 — the account is on a provider whose
+transport is not available in this build), `template_malformed` (500).
 
 ### `GET /api/v1/contacts`
 
@@ -205,7 +221,8 @@ or phone) and `?tag=<tagId>`.
 
 `referral_source` is the contact's first-touch lead source: the
 `referral` object Meta attaches to the first inbound message that came
-from a Click-to-WhatsApp ad or a post. Only the first one is kept, so
+from a Click-to-WhatsApp ad or a post (Cloud API accounts; WhatsApp Web
+accounts have no referral data). Only the first one is kept, so
 later referrals never overwrite it. Possible keys are `source_type`
 (`ad` or `post`), `source_id`, `source_url`, `headline`, `body`,
 `media_type`, `image_url`, `video_url`, `thumbnail_url` and `ctwa_clid`;
@@ -304,7 +321,61 @@ counted as `duplicates`. Response (202):
 
 Broadcast status + counts. Scope: `broadcasts:send`. `status` moves
 `sending` → `sent`; `delivered_count` / `read_count` keep climbing as
-Meta delivery webhooks arrive. `404` for another account's broadcast.
+delivery receipts arrive (Meta webhooks for Cloud API accounts, the
+worker's receipt events for WhatsApp Web accounts). `404` for another
+account's broadcast.
+
+For Cloud API accounts the fan-out runs in the request's background
+`after()` window; for WhatsApp Web accounts the recipients are queued
+and sent by the worker with per-account pacing, so a large broadcast
+takes longer to drain but survives restarts. The response shape and the
+status ladder are the same for both.
+
+## Providers
+
+An account's WhatsApp provider is a server-side setting
+(`whatsapp_config.provider`): **`cloud_api`** (the official Meta
+WhatsApp Business Cloud API, the default) or **`baileys`** (WhatsApp Web
+through the self-hosted worker, connected by QR pairing). The public
+API hides the choice behind the same contract:
+
+- **Opaque message ids.** `whatsapp_message_id` is the provider's own
+  id — a Meta `wamid.…` for `cloud_api` accounts, a WhatsApp Web
+  message-key id for `baileys` accounts. It is stable per message and
+  never changes, but its format is provider-specific. Treat it as an
+  opaque string; don't parse it or match on a prefix.
+- **Templates.** `type: "template"` and `POST /api/v1/broadcasts`
+  resolve `template_name` / `template_language` against the account's
+  template library. `cloud_api` accounts use Meta-approved templates
+  (submitted/synced from Meta). `baileys` accounts use locally stored
+  templates created in the dashboard — no Meta approval step, active as
+  soon as they are saved. Field names, variable substitution
+  (`params`) and the send contract are identical.
+- **24-hour guardrail.** The dashboard keeps its 24-hour
+  customer-service timer and template gate for both providers by default
+  (per-account `whatsapp_config.enforce_24h_window`, global
+  `WHATSAPP_ENFORCE_24H_WINDOW`). The public API itself does not reject
+  free-form `text`/media sends after 24 hours: on `cloud_api` Meta
+  rejects them (`meta_error`), while on `baileys` the message is
+  delivered because WhatsApp Web does not enforce the window. Treat the
+  24-hour rule as a product guardrail and use `template` to start a
+  conversation.
+- **Broadcasts.** `POST /api/v1/broadcasts` persists the broadcast and
+  its recipients and returns `202` for both providers. `cloud_api`
+  accounts fan out in the background; `baileys` accounts enqueue the
+  sends for the worker, which paces them per account (rate limit +
+  jitter + retry/backoff) and stops on disconnect or ban. Poll
+  `GET /api/v1/broadcasts/{id}` the same way for both.
+- **Inbound events.** `message.received`, `message.status_updated` and
+  `conversation.created` fire for both providers from the shared
+  inbound pipeline, with the same payload shapes.
+- **Media.** `media_url` accepts a public `https://` URL or an
+  `/api/media/…` URL from one of your own messages. The server fetches
+  stored files and hands them to the provider (a 24-hour signed link for
+  `cloud_api`; uploaded bytes through the worker for `baileys`).
+
+See [WhatsApp Web (Baileys) provider](./whatsapp-web-baileys.md) for the
+WhatsApp Web setup, risks and limitations.
 
 ## Pagination
 
@@ -376,12 +447,19 @@ delivery uuid you can dedupe on, and `data` varies by `event`:
 
 ```jsonc
 // message.received
-{ "conversation_id": "…", "contact_id": "…", "whatsapp_message_id": "wamid.…", "content_type": "text", "text": "Hi 👋" }
+{ "conversation_id": "…", "contact_id": "…", "whatsapp_message_id": "…", "content_type": "text", "text": "Hi 👋" }
 // conversation.created
 { "conversation_id": "…", "contact_id": "…" }
 // message.status_updated
-{ "whatsapp_message_id": "wamid.…", "conversation_id": "…", "status": "delivered" }
+{ "whatsapp_message_id": "…", "conversation_id": "…", "status": "delivered" }
 ```
+
+`whatsapp_message_id` in every payload is the same opaque provider id
+returned by `POST /api/v1/messages` and listed by
+`GET /api/v1/conversations/{id}/messages` (a Meta `wamid.…` or a
+WhatsApp Web key id). Events fire for both providers from the shared
+inbound pipeline, so a webhook integration does not need to know which
+provider the account uses.
 
 Headers: `X-Wacrm-Event`, `X-Wacrm-Webhook-Id`, and `X-Wacrm-Signature`.
 

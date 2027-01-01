@@ -1,5 +1,14 @@
 # Several WhatsApp Business Accounts on one wacrm deployment
 
+> **Legacy provider (Meta Cloud API) only.** Everything on this page
+> describes accounts with `whatsapp_config.provider = 'cloud_api'`. The
+> WhatsApp Web (Baileys) provider has no WABAs, Meta Apps, access tokens
+> or Meta webhook: one wacrm account pairs one WhatsApp number through
+> the worker (one session per account) and none of the `META_*` variables
+> are involved. See
+> [WhatsApp Web (Baileys) provider](./whatsapp-web-baileys.md). Keep this
+> page for as long as Cloud API accounts exist.
+
 Issue #500 asked how one deployment can serve accounts whose numbers
 belong to different WhatsApp Business Accounts (WABAs), given that
 `META_APP_SECRET` and `META_APP_ID` are deployment-wide environment

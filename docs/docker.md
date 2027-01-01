@@ -64,7 +64,10 @@ is included.
 - Everything else (`SUPABASE_SERVICE_ROLE_KEY`, `ENCRYPTION_KEY`,
   `META_APP_SECRET`, …) is read at **runtime** from `.env.local` via
   `env_file` and is never baked into the image — safe to change with
-  just a container restart.
+  just a container restart. `META_*` variables are only needed while a
+  Cloud API account exists; WhatsApp Web (Baileys) accounts use the
+  worker variables documented below and in
+  [docs/whatsapp-web-baileys.md](./whatsapp-web-baileys.md).
 
 ## WhatsApp Web (Baileys) worker service
 
@@ -172,13 +175,16 @@ app reads it from a header your proxy sets. Choose that header with
   container — apply them with the Supabase CLI as described in the
   README.
 - Received attachments are copied into the `chat-media` Supabase
-  Storage bucket, because Meta deletes media roughly 30 days after it
-  arrives and the copy is the only thing that outlives that. It grows
-  with inbound volume, so it's worth watching your project's storage
-  quota. Turn it off per account under Settings → WhatsApp →
-  Attachment Storage; attachments received while it's off become
-  unviewable once Meta drops them. Files over 16 MB (the bucket's
-  limit) are never copied.
+  Storage bucket. For Cloud API accounts this is optional (Settings →
+  WhatsApp → Attachment Storage) because Meta deletes media roughly 30
+  days after it arrives and the copy is the only thing that outlives
+  that; attachments received while it's off become unviewable once Meta
+  drops them. For WhatsApp Web (Baileys) accounts persistence is
+  **mandatory** — the message keys needed to decrypt the media are only
+  available at ingest — so the copy always happens regardless of the
+  toggle. It grows with inbound volume, so it's worth watching your
+  project's storage quota. Files over 16 MB (the bucket's limit) are
+  never copied.
 - The `avatars`, `flow-media` and `chat-media` buckets are private
   (migration 069). The app serves their files through
   `GET /api/media/<bucket>/<path>`, which checks that the signed-in user

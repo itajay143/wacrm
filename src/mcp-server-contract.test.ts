@@ -1,0 +1,142 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+// The MCP server is a separate package (`mcp-server/`, published as
+// `wacrm-mcp`) and is a thin wrapper over the public `/api/v1` surface.
+// Its tool names, argument names and return shapes are part of the
+// public contract, and its wording must stay provider-neutral after the
+// WhatsApp Web (Baileys) migration: templates are no longer Meta-only
+// and the 24-hour window is a product guardrail rather than a Meta
+// approval rule. These tests read the MCP sources as text — like the
+// i18n source-scan tests — so they run in the root suite without
+// installing the MCP package's own dependencies.
+
+const ROOT = process.cwd();
+const MCP = join(ROOT, 'mcp-server');
+
+function read(...parts: string[]): string {
+  return readFileSync(join(...parts), 'utf8');
+}
+
+const writeTool = read(MCP, 'src', 'tools', 'write.ts');
+const broadcastTool = read(MCP, 'src', 'tools', 'broadcast.ts');
+const readTool = read(MCP, 'src', 'tools', 'read.ts');
+const mcpReadme = read(MCP, 'README.md');
+const mcpDocs = read(ROOT, 'docs', 'mcp.md');
+const publicApiDocs = read(ROOT, 'docs', 'public-api.md');
+
+describe('MCP server tool contract', () => {
+  it('registers the same tool names as before the provider migration', () => {
+    const all = `${writeTool}\n${broadcastTool}\n${readTool}`;
+    const registered = [...all.matchAll(/registerTool\(\s*'([^']+)'/g)].map((m) => m[1]);
+    expect(registered.sort()).toEqual(
+      [
+        'whoami',
+        'list_contacts',
+        'get_contact',
+        'list_conversations',
+        'get_conversation',
+        'list_messages',
+        'get_broadcast',
+        'send_message',
+        'create_contact',
+        'update_contact',
+        'send_broadcast',
+      ].sort()
+    );
+  });
+
+  it('keeps the send_message input schema and template payload unchanged', () => {
+    const sendMessage = writeTool.slice(
+      writeTool.indexOf("registerTool(\n    'send_message'"),
+      writeTool.indexOf("registerTool(\n    'create_contact'")
+    );
+    for (const field of [
+      'to:',
+      'type:',
+      'text:',
+      'media_url:',
+      'filename:',
+      'template:',
+      'reply_to_message_id:',
+    ]) {
+      expect(sendMessage, `send_message is missing ${field}`).toContain(field);
+    }
+    // The template payload keeps name/language/params (positional array).
+    expect(sendMessage).toContain('templateSchema.optional()');
+    expect(writeTool).toContain('name: z');
+    expect(writeTool).toContain('language: z.string()');
+    expect(writeTool).toContain('params: z');
+    expect(writeTool).toMatch(
+      /\.enum\(\['text', 'template', 'image', 'video', 'document', 'audio'\]\)/
+    );
+  });
+
+  it('keeps the send_broadcast input schema and confirm gate unchanged', () => {
+    for (const field of [
+      'name: z.string()',
+      'template_name: z',
+      'template_language: z.string()',
+      'recipients: z',
+      'confirm: z',
+    ]) {
+      expect(broadcastTool, `send_broadcast is missing ${field}`).toContain(field);
+    }
+    expect(broadcastTool).toContain('confirm !== true');
+    expect(broadcastTool).toContain('.max(1000)');
+    expect(broadcastTool).toContain('destructiveHint: true');
+  });
+});
+
+describe('MCP server provider-neutral wording', () => {
+  it('does not describe templates as Meta-only in tool schemas', () => {
+    // The old wording said templates were "Meta-approved" — false for
+    // WhatsApp Web (Baileys) accounts, which use locally stored
+    // templates. Descriptions must not imply Meta is the only provider.
+    expect(writeTool).not.toMatch(/Meta-approved template name/i);
+    expect(broadcastTool).not.toMatch(/Meta-approved template name/i);
+    expect(writeTool).not.toMatch(/send an approved template/i);
+    expect(writeTool).toContain('template library');
+    expect(broadcastTool).toContain('template library');
+  });
+
+  it('documents the 24-hour guardrail and broadcast pacing for both providers', () => {
+    expect(writeTool).toMatch(/24-hour/);
+    expect(writeTool).toMatch(/Cloud API/);
+    expect(writeTool).toMatch(/WhatsApp Web/);
+    expect(broadcastTool).toMatch(/paced|queue/i);
+  });
+
+  it('docs/mcp.md and mcp-server/README.md describe both providers and opaque ids', () => {
+    for (const doc of [mcpReadme, mcpDocs]) {
+      expect(doc).toMatch(/Cloud API/);
+      expect(doc).toMatch(/WhatsApp Web\s+\(Baileys\)/);
+      expect(doc).toMatch(/opaque/);
+      expect(doc).toMatch(/template/i);
+      expect(doc).toMatch(/24-hour/);
+    }
+  });
+
+  it('docs/public-api.md documents the provider-neutral contract', () => {
+    expect(publicApiDocs).toContain('## Providers');
+    expect(publicApiDocs).toMatch(/opaque provider id/i);
+    expect(publicApiDocs).toContain('whatsapp_provider_unavailable');
+    expect(publicApiDocs).toMatch(/24-hour guardrail/i);
+    expect(publicApiDocs).toMatch(/locally stored/i);
+  });
+});
+
+describe('MCP package manifests stay in sync', () => {
+  it('package.json, server.json and the runtime banner agree on the version', () => {
+    const pkg = JSON.parse(read(MCP, 'package.json')) as { version: string };
+    const server = JSON.parse(read(MCP, 'server.json')) as {
+      version: string;
+      packages: Array<{ version: string }>;
+    };
+    const index = read(MCP, 'src', 'index.ts');
+    expect(server.version).toBe(pkg.version);
+    expect(server.packages.every((p) => p.version === pkg.version)).toBe(true);
+    expect(index).toContain(`const VERSION = '${pkg.version}'`);
+  });
+});

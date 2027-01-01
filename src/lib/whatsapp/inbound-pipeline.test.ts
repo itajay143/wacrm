@@ -578,6 +578,41 @@ describe('inbound pipeline: normalized status events', () => {
     )
   })
 
+  it('fans out a Baileys status event with the opaque key id', async () => {
+    h.applyMessageStatus.mockResolvedValue([
+      { id: 'msg-2', conversation_id: 'conv-2' },
+    ]);
+    const baileysStatus: NormalizedStatusEvent = {
+      kind: 'status',
+      provider: 'baileys',
+      accountId: 'acc-1',
+      providerMessageId: '3EB0STATUS1',
+      status: 'read',
+      timestamp: '1700000200',
+      failure: null,
+    };
+
+    const db = makeDb();
+    await processInboundEvent(db, baileysStatus);
+
+    expect(h.applyMessageStatus).toHaveBeenCalledWith(db, 'acc-1', {
+      wamid: '3EB0STATUS1',
+      status: 'read',
+      failure: null,
+      statusAt: new Date(1700000200 * 1000).toISOString(),
+    });
+    expect(h.dispatchWebhookEvent).toHaveBeenCalledWith(
+      db,
+      'acc-1',
+      'message.status_updated',
+      {
+        whatsapp_message_id: '3EB0STATUS1',
+        conversation_id: 'conv-2',
+        status: 'read',
+      }
+    );
+  });
+
   it('logs the failure reason once with wamid, code, title and details', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {

@@ -13,6 +13,18 @@ It's a thin wrapper over wacrm's public [`/api/v1`](../docs/public-api.md)
 REST API. All auth, scoping, and rate limiting are enforced by your
 wacrm instance — this server just exposes the API as MCP tools.
 
+The tools are provider-neutral: they work the same against an account
+connected to the official **Meta Cloud API** or to **WhatsApp Web
+(Baileys)** through the worker (see
+[docs/whatsapp-web-baileys.md](../docs/whatsapp-web-baileys.md)).
+`whatsapp_message_id` values are opaque provider ids (a Meta `wamid.…`
+or a WhatsApp Web key id) — pass them back verbatim. Templates resolve
+from the account's library: Meta-approved templates for Cloud API
+accounts, locally stored templates (no Meta approval) for WhatsApp Web
+accounts. The 24-hour customer-service window is a product guardrail
+for both providers. Broadcasts on WhatsApp Web accounts are queued and
+paced by the worker, so poll `get_broadcast` for progress.
+
 ## Prerequisites
 
 1. A running wacrm instance (your own self-hosted deploy).
@@ -80,7 +92,7 @@ when their guard is set.
 | `send_message`       | write     | `messages:send`      | Send a WhatsApp message (text/template/media)   |
 | `create_contact`     | write     | `contacts:write`     | Create (find-or-create) a contact               |
 | `update_contact`     | write     | `contacts:write`     | Update a contact / replace its tags             |
-| `send_broadcast`     | broadcast | `broadcasts:send`    | Launch a template broadcast (requires `confirm`)|
+| `send_broadcast`     | broadcast | `broadcasts:send`    | Launch a template broadcast (requires `confirm`; paced on WhatsApp Web accounts) |
 
 ## Safety model
 

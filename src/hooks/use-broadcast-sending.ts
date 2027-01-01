@@ -13,15 +13,9 @@ import {
 } from '@/lib/broadcast-audience';
 import { normalizeKey } from '@/lib/contacts/dedupe';
 import { contactVariableValue } from '@/lib/broadcast-variables';
-import {
-  acquireWizardDeliveryLease,
-  renewWizardDeliveryLease,
-  type DeliveryLeaseResult,
-} from '@/lib/whatsapp/broadcast-delivery-lease';
-import { fetchAllInChunks, fetchAllPages } from '@/lib/supabase/paged-query';
-import { BroadcastRecipient, Contact, MessageTemplate } from '@/types';
+import { fetchAllInChunks } from '@/lib/supabase/paged-query';
+import { Contact, MessageTemplate } from '@/types';
 import { getT } from '@/lib/i18n/translate';
-import { fetchBroadcastProvider } from '@/lib/whatsapp/broadcast-provider';
 
 export type {
   AudienceConfig,
@@ -47,10 +41,9 @@ interface BroadcastPayload {
   audience: AudienceConfig;
   variables: Record<string, VariableMapping>;
   /**
-   * Media URL for an IMAGE/VIDEO/DOCUMENT header. Required at send
-   * time for media-header templates — Meta rejects the send without
-   * it. Passed through as `messageParams.headerMediaUrl`; the builder
-   * falls back to the template's stored URL only when this is empty.
+   * Media URL for an IMAGE/VIDEO/DOCUMENT header. Passed through as
+   * `messageParams.headerMediaUrl`; the worker falls back to the
+   * template's stored URL only when this is empty.
    */
   headerMediaUrl?: string;
   /** Value for a TEXT header variable ({{1}}), when the template has one. */
@@ -63,7 +56,7 @@ interface BroadcastPayload {
   buttonParams?: Record<number, string>;
 }
 
-export type BroadcastSendInterruption = 'lease_lost' | 'lease_error' | 'cancelled';
+export type BroadcastSendInterruption = 'lease_lost' | 'lease_error';
 
 export interface BroadcastSendOutcome {
   broadcastId: string;
@@ -75,19 +68,6 @@ interface UseBroadcastSendingReturn {
   isProcessing: boolean;
   progress: number;
 }
-
-/**
- * Meta rate-limit buffer. 10 per batch + 1 s pause matches the spec
- * and keeps us comfortably under Meta's per-phone-number messaging
- * rate so a large broadcast never trips the upstream limiter.
- *
- * Note this shape when touching `RATE_LIMITS.broadcast`: a campaign is
- * many calls to `/api/whatsapp/broadcast`, not one. A 1 000-recipient
- * send is ~100 calls over several minutes, and a bucket sized for
- * "one call per campaign" throttles most of it away (issue #472).
- */
-const SEND_BATCH_SIZE = 10;
-const SEND_BATCH_DELAY_MS = 1000;
 
 /** `broadcast_recipients` inserts are independent of the send rate. */
 const INSERT_BATCH_SIZE = 200;
@@ -106,10 +86,8 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-type BroadcastProvider = 'cloud_api' | 'baileys';
-
 interface QueueStatusResponse {
-  provider?: BroadcastProvider;
+  provider?: 'baileys';
   broadcast: {
     status: string;
     total_recipients: number;
@@ -122,29 +100,6 @@ interface QueueStatusResponse {
   queue: { queued: number; processing: number; total: number };
   pending_recipients: number;
   done: boolean;
-}
-
-class DeliveryLeaseInterrupted extends Error {
-  constructor(readonly interruption: BroadcastSendInterruption) {
-    super(interruption);
-  }
-}
-
-function heldLeaseOrThrow(result: DeliveryLeaseResult): string {
-  if (result.status === 'held') return result.lease;
-  if (result.status === 'error') {
-    console.error('[broadcast] delivery lease renewal failed:', result.message);
-  }
-  throw new DeliveryLeaseInterrupted(
-    result.status === 'lost' ? 'lease_lost' : 'lease_error',
-  );
-}
-
-interface BroadcastApiResult {
-  phone: string;
-  status: 'sent' | 'failed' | 'queued';
-  whatsapp_message_id?: string;
-  error?: string;
 }
 
 /** contactId → (customFieldId → value). */
@@ -350,16 +305,8 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
         throw new Error(t('notLinkedToAccount'));
       }
 
-      // WhatsApp Web (Baileys) accounts hand fan-out to the worker queue
-      // (paced sends, survives tab close). Cloud API keeps the browser
-      // batch loop below unchanged.
-      let provider: BroadcastProvider;
-      try {
-        provider = await fetchBroadcastProvider();
-      } catch {
-        throw new Error(t('providerLookupFailed'));
-      }
-
+      // Hand fan-out to the worker queue: paced sends that survive the
+      // tab closing.
       // ── Step 1: Resolve audience contacts ─────────────────────────
       setProgress(5);
       const contacts = await resolveAudience(payload.audience);
@@ -408,11 +355,9 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
       // ── Step 3: Insert recipient rows ─────────────────────────────
       // Custom values are fetched BEFORE the insert so each row can
       // carry its resolved template params. Those params are what makes
-      // the campaign resumable server-side (issue #472): the send loop
-      // below runs in this browser tab, and if the tab goes away the
-      // only record of what {{1}} should be for each contact is this
-      // column. Resolving once here also means the resume sends exactly
-      // what this pass would have.
+      // the campaign resumable server-side (issue #472): if the tab goes
+      // away, the only record of what {{1}} should be for each contact
+      // is this column.
       setProgress(20);
       const customValueIndex = await fetchCustomValueIndex(
         supabase,
@@ -442,10 +387,10 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
           .insert(batch);
         if (recipientError) {
           // Previous impl logged and marched on — the broadcast then ran
-          // with an incomplete recipient set, so webhook status updates
-          // couldn't find some rows and the aggregate counts drifted.
-          // Flip the broadcast to failed so the user sees the problem
-          // immediately, then throw to abort the send loop.
+          // with an incomplete recipient set, so status updates couldn't
+          // find some rows and the aggregate counts drifted. Flip the
+          // broadcast to failed so the user sees the problem immediately,
+          // then throw to abort the send loop.
           await supabase
             .from('broadcasts')
             .update({
@@ -490,287 +435,92 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
       const sendMessageParams =
         Object.keys(messageParams).length > 0 ? messageParams : undefined;
 
-      // ── Step 4: Baileys — enqueue on the server and poll status ───
-      if (provider === 'baileys') {
-        setProgress(30);
-        // The queue endpoint is idempotent (one queue row per recipient),
-        // so retrying a 429 is safe.
-        let enqueueData: { error?: string; queued?: number } = {};
-        for (let attempt = 1; ; attempt++) {
+      // ── Step 4: Enqueue on the server and poll status ─────────────
+      setProgress(30);
+      // The queue endpoint is idempotent (one queue row per recipient),
+      // so retrying a 429 is safe.
+      let enqueueData: { error?: string; queued?: number } = {};
+      for (let attempt = 1; ; attempt++) {
+        const res = await fetch(
+          `/api/whatsapp/broadcast/${broadcast.id}/queue`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(
+              sendMessageParams ? { messageParams: sendMessageParams } : {},
+            ),
+          },
+        );
+        enqueueData = await res.json().catch(() => ({}));
+        if (res.ok) break;
+        const retryIn =
+          attempt < BATCH_SEND_ATTEMPTS
+            ? batchRetryDelayMs(res.status, res.headers.get('Retry-After'))
+            : null;
+        if (retryIn === null) {
+          throw new Error(enqueueData.error || t('apiRequestFailed'));
+        }
+        await sleep(retryIn);
+      }
+
+      const totalRecipients = contacts.length;
+      const deadline = Date.now() + QUEUE_POLL_TIMEOUT_MS;
+      let consecutiveErrors = 0;
+      let cancelled = false;
+
+      while (Date.now() < deadline) {
+        await sleep(QUEUE_POLL_INTERVAL_MS);
+        try {
           const res = await fetch(
             `/api/whatsapp/broadcast/${broadcast.id}/queue`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(
-                sendMessageParams ? { messageParams: sendMessageParams } : {},
-              ),
-            },
+            { cache: 'no-store' },
           );
-          enqueueData = await res.json().catch(() => ({}));
-          if (res.ok) break;
-          const retryIn =
-            attempt < BATCH_SEND_ATTEMPTS
-              ? batchRetryDelayMs(res.status, res.headers.get('Retry-After'))
-              : null;
-          if (retryIn === null) {
-            throw new Error(enqueueData.error || t('apiRequestFailed'));
-          }
-          await sleep(retryIn);
-        }
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const status = (await res.json()) as QueueStatusResponse;
+          consecutiveErrors = 0;
 
-        const totalRecipients = contacts.length;
-        const deadline = Date.now() + QUEUE_POLL_TIMEOUT_MS;
-        let consecutiveErrors = 0;
-        let cancelled = false;
-
-        while (Date.now() < deadline) {
-          await sleep(QUEUE_POLL_INTERVAL_MS);
-          try {
-            const res = await fetch(
-              `/api/whatsapp/broadcast/${broadcast.id}/queue`,
-              { cache: 'no-store' },
-            );
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const status = (await res.json()) as QueueStatusResponse;
-            consecutiveErrors = 0;
-
-            if (status.broadcast.status === 'cancelled') {
-              cancelled = true;
-              break;
-            }
-
-            const processed =
-              status.broadcast.sent_count +
-              status.broadcast.delivered_count +
-              status.broadcast.read_count +
-              status.broadcast.replied_count +
-              status.broadcast.failed_count;
-            const total = Math.max(
-              1,
-              status.broadcast.total_recipients || totalRecipients,
-            );
-            setProgress(
-              Math.min(95, 30 + Math.round((processed / total) * 65)),
-            );
-
-            const queueDrained =
-              status.done &&
-              (status.queue.total > 0 || status.pending_recipients === 0);
-            if (status.broadcast.status !== 'sending' || queueDrained) break;
-          } catch (err) {
-            consecutiveErrors++;
-            console.error(
-              '[broadcast] queue status poll failed:',
-              err instanceof Error ? err.message : err,
-            );
-            if (consecutiveErrors >= QUEUE_POLL_MAX_ERRORS) {
-              // The queue keeps running server-side; the detail page
-              // shows live progress and Resume if anything is left.
-              break;
-            }
-          }
-        }
-
-        setProgress(100);
-        return {
-          broadcastId: broadcast.id,
-          interruption: cancelled ? 'cancelled' : null,
-        };
-      }
-
-      // ── Step 4: Fetch recipients back (joined contact) ────────────
-      setProgress(30);
-      let recipients: BroadcastRecipient[];
-      try {
-        recipients = await fetchAllPages<BroadcastRecipient>(
-          (from, to) =>
-            supabase
-              .from('broadcast_recipients')
-              .select('*, contact:contacts(*)')
-              .eq('broadcast_id', broadcast.id)
-              .order('id')
-              .range(from, to),
-        );
-      } catch {
-        throw new Error(t('fetchRecipientsFailed'));
-      }
-
-      let failedCount = 0;
-      const totalRecipients = recipients.length;
-
-      let heldLease: string | null = null;
-      const keepDeliveryLease = async () => {
-        heldLease = heldLeaseOrThrow(
-          heldLease === null
-            ? await acquireWizardDeliveryLease(supabase, broadcast.id)
-            : await renewWizardDeliveryLease(supabase, broadcast.id, heldLease),
-        );
-      };
-      let interruption: BroadcastSendInterruption | null = null;
-
-      for (let i = 0; i < recipients.length; i += SEND_BATCH_SIZE) {
-        // Cancellation is checked before every batch: once the broadcast
-        // is cancelled no further recipients are sent.
-        const { data: currentBroadcast } = await supabase
-          .from('broadcasts')
-          .select('status')
-          .eq('id', broadcast.id)
-          .maybeSingle();
-        if (
-          (currentBroadcast as { status?: string } | null)?.status ===
-          'cancelled'
-        ) {
-          interruption = 'cancelled';
-          break;
-        }
-
-        const batch = recipients.slice(i, i + SEND_BATCH_SIZE);
-
-        const apiRecipients = batch
-          .filter((r) => r.contact?.phone)
-          .map((r) => ({
-            phone: r.contact!.phone as string,
-            // Read back off the row rather than re-resolved, so this
-            // pass and any later resume send identical params.
-            params: Array.isArray(r.template_params) ? r.template_params : [],
-            ...(sendMessageParams ? { messageParams: sendMessageParams } : {}),
-          }));
-
-        if (apiRecipients.length === 0) continue;
-
-        try {
-          await keepDeliveryLease();
-        } catch (err) {
-          if (!(err instanceof DeliveryLeaseInterrupted)) throw err;
-          interruption = err.interruption;
-          break;
-        }
-
-        try {
-          // Send the batch, waiting out a 429 rather than writing the
-          // whole batch off as failed. Only 429 is replayed — see
-          // batchRetryDelayMs for why nothing else can be.
-          let data: { error?: string; results?: BroadcastApiResult[] } = {};
-          for (let attempt = 1; ; attempt++) {
-            const res = await fetch('/api/whatsapp/broadcast', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                recipients: apiRecipients,
-                template_name: payload.template.name,
-                template_language: payload.template.language ?? 'en_US',
-              }),
-            });
-
-            data = await res.json();
-            if (res.ok) break;
-
-            const retryIn =
-              attempt < BATCH_SEND_ATTEMPTS
-                ? batchRetryDelayMs(res.status, res.headers.get('Retry-After'))
-                : null;
-            if (retryIn === null) {
-              throw new Error(data.error || t('apiRequestFailed'));
-            }
-            await sleep(retryIn);
-            await keepDeliveryLease();
-          }
-
-          const resultsByPhone = new Map<string, BroadcastApiResult>();
-          for (const r of (data.results ?? []) as BroadcastApiResult[]) {
-            resultsByPhone.set(r.phone, r);
-          }
-
-          for (const recipient of batch) {
-            const phone = recipient.contact?.phone;
-            const result = phone ? resultsByPhone.get(phone) : undefined;
-
-            if (!result) {
-              failedCount++;
-              await supabase
-                .from('broadcast_recipients')
-                .update({
-                  status: 'failed',
-                  error_message: t('noPhoneOnContact'),
-                })
-                .eq('id', recipient.id)
-                .neq('status', 'cancelled');
-              continue;
-            }
-
-            if (result.status === 'sent') {
-              await supabase
-                .from('broadcast_recipients')
-                .update({
-                  status: 'sent',
-                  sent_at: new Date().toISOString(),
-                  whatsapp_message_id: result.whatsapp_message_id ?? null,
-                  error_message: null,
-                })
-                .eq('id', recipient.id);
-            } else if (result.status === 'queued') {
-              // The account is on WhatsApp Web after all — the route
-              // handed the row to the worker queue. Leave the recipient
-              // pending so the worker stamps its real outcome.
-              continue;
-            } else {
-              failedCount++;
-              await supabase
-                .from('broadcast_recipients')
-                .update({
-                  status: 'failed',
-                  error_message: result.error ?? t('unknownError'),
-                })
-                .eq('id', recipient.id)
-                .neq('status', 'cancelled');
-            }
-          }
-        } catch (err) {
-          if (err instanceof DeliveryLeaseInterrupted) {
-            interruption = err.interruption;
+          if (status.broadcast.status === 'cancelled') {
+            cancelled = true;
             break;
           }
-          for (const recipient of batch) {
-            failedCount++;
-            await supabase
-              .from('broadcast_recipients')
-              .update({
-                status: 'failed',
-                error_message: err instanceof Error ? err.message : t('unknownError'),
-              })
-              .eq('id', recipient.id)
-              .neq('status', 'cancelled');
+
+          const processed =
+            status.broadcast.sent_count +
+            status.broadcast.delivered_count +
+            status.broadcast.read_count +
+            status.broadcast.replied_count +
+            status.broadcast.failed_count;
+          const total = Math.max(
+            1,
+            status.broadcast.total_recipients || totalRecipients,
+          );
+          setProgress(
+            Math.min(95, 30 + Math.round((processed / total) * 65)),
+          );
+
+          const queueDrained =
+            status.done &&
+            (status.queue.total > 0 || status.pending_recipients === 0);
+          if (status.broadcast.status !== 'sending' || queueDrained) break;
+        } catch (err) {
+          consecutiveErrors++;
+          console.error(
+            '[broadcast] queue status poll failed:',
+            err instanceof Error ? err.message : err,
+          );
+          if (consecutiveErrors >= QUEUE_POLL_MAX_ERRORS) {
+            // The queue keeps running server-side; the detail page
+            // shows live progress and Resume if anything is left.
+            break;
           }
         }
-
-        const progressPct =
-          30 + Math.round(((i + batch.length) / totalRecipients) * 60);
-        setProgress(progressPct);
-
-        if (i + SEND_BATCH_SIZE < recipients.length) {
-          await sleep(SEND_BATCH_DELAY_MS);
-        }
-      }
-
-      // ── Step 5: Finalize status ───────────────────────────────────
-      // Aggregate counts are maintained by the DB trigger (migration
-      // 003); we only flip the final status here.
-      setProgress(95);
-      if (!interruption) {
-        const finalStatus = failedCount === totalRecipients ? 'failed' : 'sent';
-        const finalize = supabase
-          .from('broadcasts')
-          .update({ status: finalStatus, delivery_lease_until: null })
-          .eq('id', broadcast.id)
-          .neq('status', 'cancelled');
-        await (heldLease === null
-          ? finalize.is('delivery_lease_until', null)
-          : finalize.eq('delivery_lease_until', heldLease));
       }
 
       setProgress(100);
-      return { broadcastId: broadcast.id, interruption };
+      return {
+        broadcastId: broadcast.id,
+        interruption: cancelled ? 'cancelled' : null,
+      };
     } finally {
       setIsProcessing(false);
     }

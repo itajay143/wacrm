@@ -95,6 +95,7 @@ const ALL_MIGRATION_VERSIONS = [
   '087',
   '088',
   '089',
+  '090',
   '092',
   '093',
 ];
@@ -106,7 +107,7 @@ function makeDbProbe(overrides: Record<string, unknown> = {}) {
     columns: async () => ({
       ok: true,
       columns: {
-        configProvider: { exists: true, defaultValue: "'cloud_api'::text" },
+        configProvider: { exists: true, defaultValue: "'baileys'::text" },
         enforce24hWindow: { exists: true, defaultValue: 'true' },
         messagesProvider: { exists: true },
         messagesKey: { exists: true },
@@ -406,7 +407,8 @@ describe('pure helpers', () => {
       '087',
       '088',
       '089',
-      '092',
+      '090',
+  '092',
       '093',
     ]);
     expect(
@@ -443,7 +445,7 @@ describe('pure helpers', () => {
     expect(evaluateGuardResult(probe, 200)).toBe('fail');
     expect(evaluateGuardResult(probe, 500)).toBe('fail');
     expect(describeGuardExpectation(probe)).toBe('HTTP 401');
-    expect(GUARD_PROBES.length).toBeGreaterThanOrEqual(8);
+    expect(GUARD_PROBES.length).toBeGreaterThanOrEqual(6);
 
     expect(
       summarizeRecovery({
@@ -872,7 +874,7 @@ describe('runVerification — read-only checks', () => {
       '1 active session(s)'
     );
     expect(checkById(result, 'db.provider_columns').detail).toContain(
-      'default cloud_api'
+      'default baileys'
     );
     expect(checkById(result, 'db.worker_tables').detail).toContain(
       'schema whatsapp_auth'
@@ -882,6 +884,9 @@ describe('runVerification — read-only checks', () => {
     );
     expect(checkById(result, 'accounts.sessions').detail).toContain(
       '2 account(s): 1 cloud_api, 1 baileys, all connected'
+    );
+    expect(checkById(result, 'accounts.sessions').detail).toContain(
+      'migrate:cloud-api-data'
     );
     expect(calls.every((c) => c.method === 'GET')).toBe(true);
     const workerCall = calls.find((c) => c.url.includes('worker:3100'));
@@ -1410,7 +1415,7 @@ describe('runVerification — read-only checks', () => {
     expect(check.detail).toContain('not connected');
   });
 
-  it('passes when all accounts are still cloud_api', async () => {
+  it('fails when all accounts are still cloud_api (data migration not run)', async () => {
     const { fetchImpl } = makeFetch(healthyHandler);
     const dbProbe = makeDbProbe({
       accounts: async () => ({
@@ -1426,8 +1431,9 @@ describe('runVerification — read-only checks', () => {
       log: () => {},
     });
     const check = checkById(result, 'accounts.sessions');
-    expect(check.status).toBe('pass');
+    expect(check.status).toBe('fail');
     expect(check.detail).toContain('all cloud_api');
+    expect(check.detail).toContain('migrate:cloud-api-data');
   });
 
   it('skips database checks when no probe is available', async () => {

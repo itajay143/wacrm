@@ -11,6 +11,46 @@ and polish.
 
 ## [Unreleased]
 
+### Cloud API removal — prepared, gated (do not merge/deploy yet)
+
+The removal branch prepares the retirement of the Meta Cloud API
+provider. **It is a draft PR and must not merge or deploy until the
+removal gate in
+[docs/whatsapp-web-baileys-cloud-api-removal.md](./docs/whatsapp-web-baileys-cloud-api-removal.md)
+is satisfied** (live QR verification, data audit, 30–60 days Baileys-only
+stability).
+
+- **Breaking:** WhatsApp Web (Baileys) is the only transport. The Meta
+  transport, `meta-api.ts`, webhook route, template sync/submit lifecycle,
+  phone health, registration helpers and the `POST /api/whatsapp/config`
+  Meta form are removed. Explicit legacy `provider = 'cloud_api'` rows
+  fail closed with an actionable "Cloud API is no longer supported" error.
+- **Defaults:** `normalizeProvider`, `normalizeConfigProvider`,
+  `loadAccountProvider`, the worker session manager and the UI default to
+  `baileys`. New migration `supabase/migrations/085_whatsapp_provider_default.sql`
+  flips `whatsapp_config.provider` and `messages.provider` defaults to
+  `'baileys'` (existing rows are converted by the data script, not the
+  migration).
+- **Data-preservation scripts (dry-run first, idempotent):**
+  `npm run migrate:cloud-api-data` converts APPROVED `source='meta'`
+  templates to the local contract, archives non-APPROVED legacy templates
+  as `DISABLED`, flips `whatsapp_config.provider` to `baileys` (keeping
+  `status`), backfills `flow_run_events.payload.provider_message_id`,
+  and reports BSUID-only contacts and legacy media rows.
+  `npm run migrate:legacy-media` backfills `/api/whatsapp/media/<id>`
+  rows into `chat-media` while inside Meta's ~30-day retention. Both
+  support `--apply --rollback-file=<path>`; see the runbook.
+- **Media compat window:** historical `/api/whatsapp/media/<id>` rows
+  keep loading through a guarded read-only proxy while the account still
+  has a Meta access token; the route is removed with the Step 5 schema
+  drop.
+- **Env/CI/docs:** `META_APP_SECRET`, `META_APP_ID`, `META_API_VERSION`
+  and `WHATSAPP_TEMPLATES_DRY_RUN` are removed from `.env.example`, CI
+  and vitest. `ENCRYPTION_KEY` / `ENCRYPTION_KEYS` stay.
+- **Step 5 (separate branch, not in this PR):** destructive schema-drop
+  migration for Meta-only columns, template status check relaxation and
+  `secret-rotation.ts` / `supabase/ci` updates.
+
 WhatsApp Web (Baileys) provider — a per-account alternative to the Meta
 Cloud API: worker service, QR pairing, shared inbound pipeline, identity,
 local templates, broadcast queue and the provider-aware 24-hour

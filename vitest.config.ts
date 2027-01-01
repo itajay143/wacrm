@@ -15,14 +15,13 @@ export default defineConfig({
       "worker/**/*.test.ts",
       "scripts/**/*.test.ts",
     ],
-    // Dummy secrets — encryption.ts / webhook-signature.ts read these
-    // at module load. Tests never hit a real Meta/Supabase service, so
-    // any 32-byte hex / non-empty string will do; keep them lexically
-    // identical to the CI build env so behaviour matches.
+    // Dummy secret — encryption.ts reads this at module load. Tests
+    // never hit a real WhatsApp/Supabase service, so any 32-byte hex
+    // string will do; keep it lexically identical to the CI build env
+    // so behaviour matches.
     env: {
       ENCRYPTION_KEY:
         "0000000000000000000000000000000000000000000000000000000000000000",
-      META_APP_SECRET: "test-meta-app-secret",
     },
     clearMocks: true,
   },

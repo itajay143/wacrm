@@ -1,14 +1,17 @@
 # WhatsApp Web (Baileys) provider
 
-> **Status — Phases 1–6 implemented and wired.** The worker service,
-> session manager, auth-state store, QR pairing, admin session API/UI,
-> shared inbound pipeline, identity helpers, media persistence, local
-> templates, interactive messages, the provider-aware 24-hour guardrail,
-> the app-side broadcast queue and the worker-side template dispatch are
-> in the repository and connected end to end (see
-> [Wiring status](#wiring-status-phases-16-complete)). The Cloud API
-> remains the default and every existing account keeps working
-> unchanged.
+> **Status — WhatsApp Web is the only provider (Cloud API removal
+> prepared, gated).** The worker service, session manager, auth-state
+> store, QR pairing, admin session API/UI, shared inbound pipeline,
+> identity helpers, media persistence, local templates, interactive
+> messages, the provider-aware 24-hour guardrail, the app-side broadcast
+> queue and the worker-side template dispatch are connected end to end
+> (see [Wiring status](#wiring-status-phases-16-complete)). The Meta
+> Cloud API provider is removed on the gated removal branch — see the
+> [Cloud API removal runbook](./whatsapp-web-baileys-cloud-api-removal.md)
+> for data migration and the merge/deploy gate. Where this page still
+> describes the dual-provider rollout (Cloud API fallback / provider
+> switching back to `cloud_api`), the removal runbook supersedes it.
 >
 > **Verification status:** Phases 1–6 and the Phase 15 features are
 > verified by CI tests, the migration/SQL replay and local Phase 19
@@ -18,14 +21,14 @@
 > per-item status in
 > [whatsapp-web-baileys-verification.md](whatsapp-web-baileys-verification.md#local-verification-status-phase-19).
 
-wacrm can run a WhatsApp number through the **official Meta Cloud API**
-(`provider = 'cloud_api'`, default) or through **WhatsApp Web via
+wacrm runs a WhatsApp number through **WhatsApp Web via
 [Baileys](https://github.com/WhiskeySockets/Baileys)** (`provider =
-'baileys'`). The provider is a per-account column
-(`whatsapp_config.provider`, migration 075), so both can coexist in one
-deployment and an account can be rolled back by flipping the value back
-to `cloud_api` (Settings → WhatsApp → provider, or
-`PATCH /api/whatsapp/config`).
+'baileys'`), the only supported provider and the schema default since
+migration 085. The Meta Cloud API provider was removed on the gated
+removal branch; an explicit legacy `cloud_api` row fails closed with an
+actionable error until the data migration runs and the account is
+paired by QR in Settings → WhatsApp. See the
+[Cloud API removal runbook](./whatsapp-web-baileys-cloud-api-removal.md).
 
 ## Risk: Baileys is unofficial
 
@@ -34,17 +37,16 @@ Baileys is a reverse-engineered WhatsApp Web multi-device client. It is
 rate-limit, or ban a number that uses it. The risks and the mitigations
 are accepted product decisions:
 
-- **Opt-in per account** — existing Cloud API accounts are untouched.
 - **Conservative pacing** — no browser-driven bulk fan-out over a Web
   session; queued sends go through the worker's token-bucket pacer.
 - **Stop on terminal errors** — `401 loggedOut`, `403 forbidden`,
   `411 multideviceMismatch` and `440 connectionReplaced` stop the
   session instead of retrying.
-- **Cloud API fallback** — keep the Meta credentials and webhook on file;
-  flipping `provider` back to `cloud_api` is the rollback path.
-- **Staged rollout** — internal test number first, then opt-in accounts,
-  then default for new accounts. Meta-only code is retired only after all
-  accounts have migrated and stayed stable for 30–60 days.
+- **Gated removal** — the Cloud API provider is removed only after live
+  verification, a production data audit and a 30–60 day Baileys-only
+  stability window; the data migration is dry-run first and reversible
+  from backup (see the
+  [removal runbook](./whatsapp-web-baileys-cloud-api-removal.md)).
 
 Read the [WhatsApp Business Terms](https://business.whatsapp.com/policy)
 before enabling the provider on a production number.
@@ -109,9 +111,13 @@ replica only** (with a startup warning and a DB lease).
   npm packages external).
 - **Schema** — additive, idempotent migrations:
   - `075_whatsapp_provider.sql` — `whatsapp_config.provider` (`cloud_api`
-    default, CHECK allows `cloud_api` / `baileys`), Meta-only columns
-    nullable, partial unique index on `phone_number_id`, member
-    `SELECT (provider)` grant.
+    default until `085_whatsapp_provider_default.sql` flips it to
+    `baileys`; CHECK still allows both), Meta-only columns nullable,
+    partial unique index on `phone_number_id`, member `SELECT (provider)`
+    grant.
+  - `085_whatsapp_provider_default.sql` — flips the defaults of
+    `whatsapp_config.provider` and `messages.provider` to `baileys`
+    (existing rows are converted by `npm run migrate:cloud-api-data`).
   - `076_whatsapp_sessions.sql` — `whatsapp_sessions` (safe connection
     state, no QR/credentials) plus lease RPCs
     `claim_whatsapp_session`, `renew_whatsapp_session_lease`,
@@ -223,9 +229,9 @@ replica only** (with a startup warning and a DB lease).
   localized numbered-text fallback; URL/phone/copy buttons appended as
   text lines). Template routes are provider-aware: for `baileys`
   accounts submit/edit/delete store `source = 'local'` rows as
-  `APPROVED` with no Meta calls, sync is a no-op, and the manager /
-  picker / broadcast wizard switch to local-mode copy. Cloud API
-  accounts keep the Meta lifecycle unchanged.
+  `APPROVED` with no Meta calls, and the manager / picker / broadcast
+  wizard use local-mode copy. The legacy Meta submit/sync lifecycle is
+  gone; all accounts use local templates.
 - **24-hour guardrail (Phase 4)** — `session-window.ts` centralizes the
   customer-service window; enforced by default for both providers,
   per-account off switch `whatsapp_config.enforce_24h_window` (admin
@@ -247,8 +253,7 @@ replica only** (with a startup warning and a DB lease).
   or queued broadcast atomically (pending recipients and active queue
   rows become `cancelled`; idempotent; finished broadcasts return 409
   `not_cancellable`; cancelled broadcasts cannot be resumed or
-  force-resumed). Cloud API accounts keep the existing browser/Meta
-  path (which also stops before the next recipient once cancelled).
+  force-resumed); the legacy browser/Meta path is gone.
   `src/app/api/whatsapp/provider` exposes `{provider, local_templates,
   enforce_24h_window}` (member read; admin PATCH).
 - **Worker service** (`worker/`):
@@ -382,9 +387,9 @@ Environment variables (names only — never commit values):
 | `WHATSAPP_SEND_RATE_PER_SEC`, `WHATSAPP_SEND_BURST` | Per-account pacing for the outbound queue (default 1/s, burst 3) |
 | `WHATSAPP_ENFORCE_24H_WINDOW` | Global kill switch for the 24-hour customer-service guardrail (`false`/`0`/`off` disables it for every account; default enforced) |
 
-Meta variables (`META_APP_SECRET`, `META_APP_ID`, `META_API_VERSION`,
-`WHATSAPP_TEMPLATES_DRY_RUN`) stay required while any Cloud API account
-exists. They are removed only after the dual-provider sunset.
+The retired Meta variables (`META_APP_SECRET`, `META_APP_ID`,
+`META_API_VERSION`, `WHATSAPP_TEMPLATES_DRY_RUN`) are no longer used;
+the removal branch drops them from `.env.example`, CI and vitest.
 
 ### Embedded single-process mode
 
@@ -457,12 +462,10 @@ lets someone impersonate the session.
   reachable (including the QR only while `pairing`) and falls back to
   the safe `whatsapp_sessions` columns otherwise. It never returns
   credentials or auth keys.
-- Switching provider is admin-only via `PATCH /api/whatsapp/config`
-  `{ provider: 'baileys' | 'cloud_api' }`. Switching to `baileys`
-  creates the config row if needed and keeps stored Meta credentials for
-  rollback; switching back to `cloud_api` requires stored Meta
-  credentials and best-effort disconnects the worker session (falling
-  back to marking the session row `disconnected` if the worker is down).
+- `PATCH /api/whatsapp/config` is admin-only and accepts
+  `{ provider: 'baileys' }`: it creates the config row if needed, and
+  rejects the removed `cloud_api` value with 400 and an actionable
+  "Cloud API is no longer supported" error.
 - One session per account (`whatsapp_config.account_id` is unique);
   history sync, groups, status broadcasts and newsletters stay out of
   scope.
@@ -496,10 +499,10 @@ lease lost to another worker stops the local session.
   local: `POST /api/whatsapp/templates/submit` validates against the
   product limits (no Meta review-only fields), inserts
   `source = 'local'`, `status = 'APPROVED'`, `meta_template_id = null`
-  and never calls Meta; `PATCH`/`DELETE` edit the local row; `sync` is a
-  200 no-op. The table, picker, broadcast/automation/flow/API/MCP
-  contracts and `UNIQUE(account_id, name, language)` are unchanged.
-  Cloud API accounts keep the Meta submit/sync/approval lifecycle.
+  and never calls Meta; `PATCH`/`DELETE` edit the local row. The table,
+  picker, broadcast/automation/flow/API/MCP contracts and
+  `UNIQUE(account_id, name, language)` are unchanged. The Meta
+  submit/sync/approval lifecycle is removed.
 - **Renderer.** `template-render.ts` turns a template row + params into
   media/text/buttons parts: header text/media, substituted body,
   footer, quick-reply buttons native when they fit the interactive
@@ -514,15 +517,14 @@ lease lost to another worker stops the local session.
   response normalization (`buttonsResponseMessage`,
   `listResponseMessage`, `templateButtonReplyMessage`, numeric replies)
   live in `baileys-interactive.ts`, producing the same
-  `interactive_reply_id` / `content_text` the Cloud API webhook
-  produces so flows `collect_input`, automations `wait_for_reply` and
+  `interactive_reply_id` / `content_text` the legacy Cloud API webhook
+  produced so flows `collect_input`, automations `wait_for_reply` and
   the inbox render unchanged — wired into the worker normalizer and
   `transport-baileys.ts` (see
   [Wiring status](#wiring-status-phases-16-complete)).
 - **24-hour guardrail.** WhatsApp Web has no Meta-enforced
   customer-service window; wacrm keeps its existing 24-hour timer and
-  template gate as a configurable product guardrail for both providers
-  (default enforced). `whatsapp_config.enforce_24h_window` (admin
+  template gate as a configurable product guardrail (default enforced). `whatsapp_config.enforce_24h_window` (admin
   `PATCH /api/whatsapp/provider`) and the global
   `WHATSAPP_ENFORCE_24H_WINDOW=false|0|off` can turn it off per account
   or deployment. The inbox shows a guardrail-off badge and
@@ -532,8 +534,8 @@ lease lost to another worker stops the local session.
   mandatory for Baileys accounts (`worker/media.ts` → private
   `chat-media/account-<id>/inbound/`, deterministic names, 16 MB cap and
   MIME allow-list, readable placeholder + `error_*` columns on failure).
-  `mirror_inbound_media` remains a Cloud API toggle; the Baileys path
-  always stores the file and serves it through the existing
+  The legacy `mirror_inbound_media` column is no longer read; the
+  Baileys path always stores the file and serves it through the existing
   `/api/media/...` proxy. The worker's inbound path downloads and stores
   the media at ingest (see
   [Wiring status](#wiring-status-phases-16-complete)).
@@ -579,8 +581,8 @@ For `baileys` accounts the browser no longer drives batches:
 - The wizard hook and broadcast detail page poll queue progress and stop
   on cancellation; the broadcast tables, wizard, statuses, resume and
   cancel endpoints, and public API/MCP contracts support `cancelled`.
-  Cloud API accounts keep the existing browser-batch / `after()`
-  fan-out, which checks for cancellation before each recipient/batch.
+  All broadcasts are enqueued for the worker; the legacy Cloud API
+  browser-batch / `after()` fan-out is gone.
 
 ## Durability, reactions, media and identity (Phase 15)
 
@@ -751,10 +753,12 @@ applied and a real WhatsApp number; they are not covered by CI.
   optional guarded API v1 smoke send. See
   [docs/whatsapp-web-baileys-verification.md](./whatsapp-web-baileys-verification.md)
   for the audit §8.1 coverage matrix and the harness options.
-- **Rollout and rollback:** staged rollout stages, the soak checklist
-  (S1–S45), the rollback drill (flip `provider` back to `cloud_api`),
-  monitoring queries and the Meta-sunset criteria live in
-  [docs/whatsapp-web-baileys-rollout.md](./whatsapp-web-baileys-rollout.md)
+- **Rollout, removal and rollback:** staged rollout stages, the soak
+  checklist (S1–S45), the rollback drill and monitoring queries live in
+  [docs/whatsapp-web-baileys-rollout.md](./whatsapp-web-baileys-rollout.md);
+  the data migration, backup/rollback steps and the Cloud API removal
+  gate live in
+  [docs/whatsapp-web-baileys-cloud-api-removal.md](./whatsapp-web-baileys-cloud-api-removal.md)
   and the short
   [quick-start](./whatsapp-web-baileys-quickstart.md).
 - **Phase 19 local verification:** image-recipe simulation (no Docker

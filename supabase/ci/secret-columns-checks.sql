@@ -181,8 +181,8 @@ BEGIN
     RAISE EXCEPTION 'a member can no longer read the non-secret WhatsApp status';
   END IF;
 
-  IF (SELECT provider FROM public.whatsapp_config WHERE account_id = v_account) <> 'cloud_api' THEN
-    RAISE EXCEPTION 'whatsapp_config.provider did not default to cloud_api';
+  IF (SELECT provider FROM public.whatsapp_config WHERE account_id = v_account) <> 'baileys' THEN
+    RAISE EXCEPTION 'whatsapp_config.provider did not default to baileys';
   END IF;
 
   BEGIN

@@ -39,6 +39,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "secrets:reencrypt": "node scripts/require-node.mjs && node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env.local scripts/reencrypt-secrets.mts",
+    "migrate:cloud-api-data": "node scripts/require-node.mjs && node --env-file-if-exists=.env.local scripts/migrate-cloud-api-data.mjs",
+    "migrate:legacy-media": "node scripts/require-node.mjs && node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env.local scripts/backfill-legacy-media.mts",
     "worker:build": "node scripts/build-worker.mjs",
     "worker:start": "node dist/worker/index.mjs",
     "worker:dev": "node scripts/build-worker.mjs && node dist/worker/index.mjs",

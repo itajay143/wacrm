@@ -5,6 +5,13 @@ This page documents the live verification harness
 `verify:whatsapp-web`) and maps the audit's "do not break" checklist
 (§8.1) to automated and manual verification steps.
 
+> **Note after Cloud API removal prep:** the harness still verifies
+> migrations 075–085 and per-account sessions. References below to
+> `cloud_api` accounts or Meta rollback describe the pre-removal
+> verification record; see
+> [Cloud API removal and data migration](whatsapp-web-baileys-cloud-api-removal.md)
+> for the current removal gate and data migration.
+
 Related: [Rollout runbook](whatsapp-web-baileys-rollout.md) ·
 [Operator quick-start](whatsapp-web-baileys-quickstart.md) ·
 [Provider guide](whatsapp-web-baileys.md) (including its

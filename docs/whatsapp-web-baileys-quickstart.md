@@ -7,9 +7,11 @@ for architecture and disconnect codes see the
 [provider guide](whatsapp-web-baileys.md).
 
 > **Before you start:** Baileys is an unofficial WhatsApp Web client.
-> WhatsApp can rate-limit or ban a number that uses it. Keep your Meta
-> Cloud API credentials on file — flipping `whatsapp_config.provider`
-> back to `cloud_api` is the rollback path. Read
+> WhatsApp can rate-limit or ban a number that uses it. WhatsApp Web is
+> the only supported provider; the Meta Cloud API provider has been
+> removed (see the
+> [Cloud API removal runbook](whatsapp-web-baileys-cloud-api-removal.md)
+> for migrating an existing Cloud API account). Read
 > [whatsapp-web-baileys.md](whatsapp-web-baileys.md#risk-baileys-is-unofficial)
 > first.
 
@@ -26,14 +28,18 @@ for architecture and disconnect codes see the
 
 Apply all pending migrations before restarting on the new build
 (`supabase db push` or your migration pipeline). The WhatsApp Web
-migrations are `075`–`089` and `092`–`093` (provider columns, sessions,
+migrations are `075`–`089`, `090`, and `092`–`093` (provider columns, sessions,
 auth state, commands/queue, local templates, messages key, contact
 identity, broadcast cancellation, durable inbound events, message cache,
 pending reactions, all-part template keys, queue links/kinds, dashboard
-KPI/setup fixes, resolved template text header) and any later
+KPI/setup fixes, resolved template text header, and `090` flips the
+provider defaults to `baileys`) and any later
 file in `supabase/migrations/` — see the
 [runbook §3.1](whatsapp-web-baileys-rollout.md#31-migrations) for the
-full list. Confirm `whatsapp_config.provider`, `whatsapp_sessions`,
+full list. If the database still has Cloud API accounts, run the data
+migration first (`npm run migrate:cloud-api-data -- --apply`; see the
+[removal runbook](whatsapp-web-baileys-cloud-api-removal.md)). Confirm
+`whatsapp_config.provider`, `whatsapp_sessions`,
 `whatsapp_session_commands`, `whatsapp_outbound_queue`,
 `whatsapp_inbound_events`, `whatsapp_message_cache`,
 `whatsapp_pending_reactions`, `contact_identities` and the
@@ -78,8 +84,8 @@ Optional tuning (defaults are conservative):
 `WHATSAPP_MESSAGE_CACHE_CLEANUP_MS=300000`,
 `WHATSAPP_MEDIA_CONCURRENCY=3`,
 `WHATSAPP_PENDING_REACTION_SWEEP_MS=60000`.
-Meta variables (`META_APP_SECRET` etc.) stay required while any
-`cloud_api` account exists.
+The retired Meta variables (`META_APP_SECRET`, `META_APP_ID`,
+`META_API_VERSION`, `WHATSAPP_TEMPLATES_DRY_RUN`) are no longer used.
 
 ## 3. Enable the worker service in Docker Compose
 
@@ -88,10 +94,8 @@ The worker runs as a second Compose service (`worker`, built from the
 internal network with **no published port**. It starts after the app is
 healthy and uses `Authorization: Bearer $WHATSAPP_WORKER_SECRET` for its
 healthcheck and all internal calls. The service is in the opt-in Compose
-profile `whatsapp-web`, so plain `docker compose up` starts only the app
-(Cloud API-only deployments never crash-loop the worker when the optional
-worker env vars are unset). Bring up both services explicitly from the
-repository root:
+profile `whatsapp-web`, so plain `docker compose up` starts only the app;
+bring up both services explicitly from the repository root:
 
 ```bash
 docker compose --env-file .env.local up -d --build app worker
@@ -128,18 +132,15 @@ with `WHATSAPP_WORKER_URL=http://127.0.0.1:3100`.
 
 ## 4. Pair the first number
 
-1. As an admin, open **Settings → WhatsApp**.
-2. In the **WhatsApp provider** selector choose **WhatsApp Web (QR)**
-   (or call the admin-only `PATCH /api/whatsapp/config` with
-   `{ "provider": "baileys" }`). This sets
-   `whatsapp_config.provider = 'baileys'` for the account; keep the Meta
-   credentials on file for rollback.
-3. In the **WhatsApp Web session** panel click **Connect WhatsApp** — a
+1. As an admin, open **Settings → WhatsApp**. The page is the
+   **WhatsApp Web session** panel (admin-only `PATCH /api/whatsapp/config`
+   with `{ "provider": "baileys" }` creates the config row if needed).
+2. Click **Connect WhatsApp** — a
    QR code appears with a 60-second expiry countdown (kept in worker
    memory only, never logged).
-4. On the phone: **WhatsApp → Settings → Linked devices → Link a
+3. On the phone: **WhatsApp → Settings → Linked devices → Link a
    device**, scan the QR.
-5. Wait for status **Connected** with the phone number and push name.
+4. Wait for status **Connected** with the phone number and push name.
    If the QR expires, click **Refresh QR code** or **Connect WhatsApp**
    again.
 
@@ -175,28 +176,27 @@ worker/auth-store/protocol checks, embedded fallback, harness runs and
 the per-item S1–S45 status — is recorded in
 [whatsapp-web-baileys-verification.md](whatsapp-web-baileys-verification.md#local-verification-status-phase-19).
 
-## 6. Rollback in one step
+## 6. Rollback
 
-```sql
--- service role only (authenticated cannot update provider)
-update whatsapp_config
-set provider = 'cloud_api'
-where account_id = '<account-uuid>';
-```
+The Cloud API provider is retired, so switching `provider` back to
+`cloud_api` no longer works (`PATCH /api/whatsapp/config` rejects it).
+Rollback depends on the phase:
 
-The UI switch (or the admin-only `PATCH /api/whatsapp/config` with
-`{ "provider": "cloud_api" }`) also best-effort disconnects the Baileys
-session and requires the stored Meta credentials. With the SQL fallback,
-click **Disconnect** (or **Log out**) in Settings → WhatsApp and restart
-the worker (`docker compose restart worker`) so it drops the socket.
-Sends and inbound messages return to the Meta Cloud API without a code
-deploy — see [runbook §6](whatsapp-web-baileys-rollout.md#6-rollback-drill)
-for the full drill.
+- **Before deploying the removal build** (only the data migration ran):
+  run the rollback SQL emitted by
+  `npm run migrate:cloud-api-data -- --apply --rollback-file=...` (and
+  the media rollback file if `migrate:legacy-media` ran), or restore the
+  `pg_dump` backup. See the
+  [Cloud API removal runbook](whatsapp-web-baileys-cloud-api-removal.md#step-5--rollback).
+- **After deploying the removal build**: redeploy the previous build and
+  restore the data rollback / backup.
 
 ## Next
 
+- [Cloud API removal runbook](whatsapp-web-baileys-cloud-api-removal.md)
+  — data migration, backup/rollback, removal gate.
 - [Rollout runbook](whatsapp-web-baileys-rollout.md) — stages, soak
-  checklist, monitoring, backups, incidents, Meta sunset.
+  checklist, monitoring, backups, incidents.
 - [Live verification](whatsapp-web-baileys-verification.md) — harness
   flags, output, §8.1 automated/manual matrix.
 - [Provider guide](whatsapp-web-baileys.md) — architecture, disconnect

@@ -1,12 +1,16 @@
 # WhatsApp Web (Baileys) rollout runbook
 
-> **Status — Phase 6 preparation.** This runbook covers the staged
-> rollout, soak testing, rollback drill, monitoring, auth-state
-> backup/restore, incident handling and the Meta-sunset checklist for
-> the WhatsApp Web (Baileys) provider. It assumes Phases 2–5 (worker,
-> media/receipts/interactive/identity, local templates/broadcast queue,
-> public API/MCP/docs) are merged and deployed. Cloud API accounts keep
-> working unchanged at every step; nothing here is executed in CI.
+> **Status — historical staged rollout; superseded by the Cloud API
+> removal runbook.** This runbook documents the dual-provider rollout
+> (staged per-account migration, soak testing, rollback to `cloud_api`,
+> monitoring and auth-state backup/restore) that was executed while
+> Cloud API still existed. The Cloud API provider is now removed on the
+> gated removal branch: for data migration, backup/rollback and the
+> exact merge/deploy gate use
+> [Cloud API removal and data migration](./whatsapp-web-baileys-cloud-api-removal.md).
+> The soak checklist (S1–S34) and monitoring queries here remain useful
+> for live verification; Cloud API rollback/flip instructions no longer
+> apply.
 >
 > **Related docs:** [WhatsApp Web provider guide](whatsapp-web-baileys.md)
 > (architecture, env vars, disconnect matrix) ·
@@ -15,7 +19,7 @@
 > [Docker](docker.md) · [Public API](public-api.md) · [MCP](mcp.md) ·
 > [Connection troubleshooting](whatsapp-connection-troubleshooting.md) ·
 > [Encryption key rotation](encryption-key-rotation.md) ·
-> [Multi-WABA (Cloud API legacy)](multi-waba.md)
+> [Cloud API removal runbook](whatsapp-web-baileys-cloud-api-removal.md)
 
 ## 1. Purpose and scope
 
@@ -1143,84 +1147,64 @@ by created_at limit 50;`
 
 ### 10.2 Retirement checklist (audit §6.3)
 
-Work through this list in the cleanup PR, in order; each item must be
-covered by tests or a documented reason to keep it:
+The removal wave is prepared on `feat/wacr-16-cloud-api-removal-prep`
+(draft PR, **do not merge** until §10.1 is satisfied) with the
+destructive schema drop on the separate
+`feat/wacr-16-cloud-api-schema-drop` branch. Items covered by the
+prepared removal branch:
 
-**Code / modules (Meta-only, remove only when no `cloud_api` account
-remains)**
-
-- [ ] Meta connection/registration helpers: `waba-pairing.ts`,
+- [x] Meta connection/registration helpers deleted (`waba-pairing.ts`,
       `registration-from-inbound.ts`, `app-binding.ts`, `verify-token.ts`,
       `meta-version.ts`, `meta-media-url.ts`, `template-header-handle.ts`,
-      `template-webhook.ts`, `template-category-edit.ts`, `phone-health.ts`,
-      legacy branch of `template-status-normalize.ts`.
-- [ ] Meta webhook verification/HMAC: `webhook-signature.ts`,
-      `webhook-body.ts`, GET handshake and POST HMAC branch in
-      `src/app/api/whatsapp/webhook/route.ts` (keep the route or remove
-      it entirely once no Meta account exists — document the decision).
-- [ ] Meta template submit/sync/webhook behavior and Meta phone-health
-      chip for Baileys accounts: `template-components.ts`,
-      `template-send-builder.ts` (move the shared `SendTimeParams` type
-      first), Meta branches of
-      `src/app/api/whatsapp/templates/{submit,sync,[id]}`,
-      `meta-error-explain.ts`.
-- [ ] `src/lib/whatsapp/meta-api.ts`, `transport-meta.ts`,
-      `mirror-inbound-media.ts`, Meta adapter tests and `META_*` env
-      validation.
-- [ ] Meta-only routes to delete or turn into explicit 410s:
-      `GET/POST /api/whatsapp/webhook`,
-      `GET /api/whatsapp/config/verify-registration`,
-      `GET /api/whatsapp/health`,
-      `GET /api/whatsapp/media/[mediaId]` (legacy proxy — keep a
-      documented read-only compatibility window only while unmigrated
-      `/api/whatsapp/media/<id>` rows remain), the Meta branches of
-      `POST/PATCH /api/whatsapp/config` and the inline Cloud API fan-out
-      in `POST /api/whatsapp/broadcast`.
-- [ ] Meta-only UI surfaces: Meta credentials form/registration/reset in
-      `src/components/settings/whatsapp-config.tsx`,
-      `whatsapp-health-chip.tsx`, Meta lifecycle UI in
-      `template-manager.tsx`, Meta empty states in `template-picker.tsx`
-      and `step1-choose-template.tsx`.
-- [ ] Meta registration columns usage on `whatsapp_config`
-      (`registered_at`, `subscribed_apps_at`,
-      `last_registration_error`, `phone_number_id`, `access_token`,
-      `waba_id`, `verify_token`, `app_secret_binding`,
-      `mirror_inbound_media`, `connected_at`) — keep the columns until a
-      separate migration is approved; do not drop columns in the same PR.
-- [ ] Meta-only tests and CI assertions: `meta-*.test.ts`,
-      `mirror-inbound-media.test.ts`, `registration*.test.ts`,
-      `template-{header-handle,lifecycle,send-builder,components,webhook,category-edit}.test.ts`,
-      `waba-pairing.test.ts`, `verify-token.test.ts`,
-      `webhook-{body,signature}.test.ts`,
-      `api/whatsapp/webhook/route.test.ts`,
-      `webhook/account-scope.test.ts`, `health/route.test.ts`, and the
-      Meta assertions in
-      `supabase/ci/{verify-schema,secret-columns-checks,tenant-write-checks}.sql`.
+      `template-webhook.ts`, `template-category-edit.ts`,
+      `template-status-meta.ts`, `meta-phone-retry.ts`).
+- [x] Meta webhook route + HMAC/body verification deleted
+      (`src/app/api/whatsapp/webhook/*`, `webhook-signature.ts`,
+      `webhook-body.ts`).
+- [x] Meta template submit/sync/webhook behavior and Meta phone-health
+      removed; templates are local-only and the health chip/route are
+      session-based (`src/lib/health/whatsapp-health.ts`).
+- [x] `src/lib/whatsapp/meta-api.ts`, `transport-meta.ts`, Meta error
+      explain/media/mirror modules and Meta tests deleted; Meta env
+      validation removed.
+- [x] Legacy Meta media proxy kept **only** as a guarded read-only compat
+      window (`src/lib/whatsapp/legacy-meta-media.ts` + media route;
+      404 without a Meta token) and backfilled by
+      `npm run migrate:legacy-media`; delete it in the schema-drop wave.
+- [x] `whatsapp_config.provider` and `messages.provider` defaults flipped
+      to `baileys` in migration `085_whatsapp_provider_default.sql`
+      (existing rows converted by `npm run migrate:cloud-api-data`).
+- [x] `META_APP_SECRET`, `META_APP_ID`, `META_API_VERSION`,
+      `WHATSAPP_TEMPLATES_DRY_RUN` removed from `.env.example`, CI and
+      vitest; `ENCRYPTION_KEY`/`ENCRYPTION_KEYS`, `SUPABASE_DB_URL` and
+      worker vars kept.
+- [x] Docs pass: `multi-waba.md` retired, troubleshooting is
+      WhatsApp Web-only, `public-api.md` / `mcp.md` / README /
+      `docker.md` / Baileys docs updated, CHANGELOG entry added,
+      `docs/whatsapp-web-baileys-cloud-api-removal.md` runbook added.
+- [x] Data-preservation scripts: `scripts/migrate-cloud-api-data.mjs`
+      (templates convert/archive, provider flip, `flow_run_events`
+      `provider_message_id` backfill, BSUID-only contact report, legacy
+      media report) and `scripts/backfill-legacy-media.mts` (chat-media
+      backfill within Meta retention) — dry-run first, idempotent,
+      `--rollback-file`.
 
-**Environment variables**
+Deferred to the separate Step 5 schema-drop branch (do **not** drop
+columns in the removal PR):
 
-- [ ] Remove requirements for `META_APP_SECRET`, `META_APP_ID`,
-      `META_API_VERSION`, `WHATSAPP_TEMPLATES_DRY_RUN` from docs,
-      `.env.example`, `.github/workflows/ci.yml`, `vitest.config.ts` and
-      code validation.
-- [ ] Keep `ENCRYPTION_KEY`/`ENCRYPTION_KEYS` if the encrypted auth
-      store or any encrypted column remains (`ai_configs`,
-      `webhook_endpoints.secret`, auth-state tables); keep
-      `SUPABASE_DB_URL` if the Postgres auth store is used.
-
-**Docs**
-
-- [ ] `docs/multi-waba.md` → mark legacy-only appendix or archive.
-- [ ] `docs/whatsapp-connection-troubleshooting.md` → Meta section
-      marked legacy/removed.
-- [ ] `docs/public-api.md`, `docs/mcp.md`, `docs/docker.md`,
-      `docs/whatsapp-web-baileys.md`, `README.md` → Baileys-only
-      wording; remove "dual provider" instructions.
-- [ ] `CHANGELOG.md` → record the sunset and migration notes (keep the
-      history of the migration).
-- [ ] `.env.example` → remove retired Meta variables.
-- [ ] `docs/whatsapp-web-baileys-rollout.md` (this file) → mark Stage 5
-      complete and archive the Cloud API rollback sections.
+- [ ] Drop `whatsapp_config` Meta columns: `phone_number_id`, `waba_id`,
+      `access_token`, `verify_token`, `app_secret_binding`,
+      `registered_at`, `subscribed_apps_at`, `last_registration_error`,
+      `connected_at`, `mirror_inbound_media`.
+- [ ] Drop `message_templates` Meta columns: `meta_template_id`,
+      `quality_score`, `rejection_reason`, `submission_error`,
+      `header_handle`, `sample_values`, `last_submitted_at`; relax the
+      template status check; drop `idx_message_templates_meta_template_id`.
+- [ ] Delete `legacy-meta-media.ts` + the media compat route; update
+      `secret-rotation.ts`, `supabase/ci/{verify-schema,secret-columns-checks,tenant-write-checks}.sql`
+      and `docs/encryption-key-rotation.md`.
+- [ ] Optional: rename `pending_message_statuses.wamid` with a
+      compatibility migration.
 
 **What is kept (and why)**
 

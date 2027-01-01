@@ -1024,12 +1024,12 @@ BEGIN
       AND data_type = 'jsonb'
   ) THEN
     RAISE EXCEPTION
-      'messages.whatsapp_message_parts / broadcast_recipients.whatsapp_message_ids missing — migration 086 did not apply';
+      'messages.whatsapp_message_parts / broadcast_recipients.whatsapp_message_ids missing — migration 088 did not apply';
   END IF;
   IF to_regclass('public.idx_messages_whatsapp_message_parts') IS NULL
      OR to_regclass('public.idx_broadcast_recipients_message_ids') IS NULL THEN
     RAISE EXCEPTION
-      'multi-part message key indexes missing — migration 086 did not apply';
+      'multi-part message key indexes missing — migration 088 did not apply';
   END IF;
   IF coalesce(
        pg_get_functiondef(
@@ -1038,7 +1038,7 @@ BEGIN
        ''
      ) NOT LIKE '%whatsapp_message_ids%' THEN
     RAISE EXCEPTION
-      'complete_whatsapp_outbound_queue_broadcast does not persist all part ids — migration 086 did not apply';
+      'complete_whatsapp_outbound_queue_broadcast does not persist all part ids — migration 088 did not apply';
   END IF;
 
   RAISE NOTICE 'schema verification passed';

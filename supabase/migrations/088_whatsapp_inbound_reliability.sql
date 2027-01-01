@@ -1,5 +1,5 @@
 -- ============================================================
--- 085_whatsapp_inbound_reliability
+-- 087_whatsapp_inbound_reliability
 --
 -- Phase 15 reliability gaps for the WhatsApp Web (Baileys) worker.
 --
@@ -453,7 +453,7 @@ GRANT EXECUTE ON FUNCTION public.cleanup_whatsapp_message_cache(INTEGER, BIGINT)
 -- ------------------------------------------------------------
 -- Account-membership guard: redeem_invitation deletes the caller's
 -- personal account when it has no domain data, so the new account-scoped
--- tables from 085 must be checked too (keeps the invariant tested by
+-- tables from 087 must be checked too (keeps the invariant tested by
 -- src/lib/auth/redeem-invitation-migration.test.ts).
 -- ------------------------------------------------------------
 

@@ -1,5 +1,5 @@
 /**
- * Durable inbound event outbox store (migration 085).
+ * Durable inbound event outbox store (migration 087).
  *
  * The worker persists normalized inbound events into
  * `whatsapp_inbound_events` before delivery, then claims pending rows

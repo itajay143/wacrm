@@ -1,7 +1,7 @@
 /**
  * Deterministic dedupe and ordering keys for normalized inbound events.
  *
- * Shared by the worker's durable event outbox (migration 085) and the
+ * Shared by the worker's durable event outbox (migration 087) and the
  * app's internal events route, so both sides compute the exact same
  * `dedupe_key` and `chat_key` for a given event:
  *

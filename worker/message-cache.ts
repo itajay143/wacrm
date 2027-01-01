@@ -1,5 +1,5 @@
 /**
- * Persistent Baileys message protocol cache (migration 085).
+ * Persistent Baileys message protocol cache (migration 087).
  *
  * `BaileysSession.getMessage` answers retry receipts, poll decryption
  * and message-secret/addon lookups from memory first and falls back to

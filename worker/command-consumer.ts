@@ -136,33 +136,38 @@ export class SessionCommandConsumer {
       return 0
     }
     const rows = (data ?? []) as SessionCommandRow[]
-    let processed = 0
-    for (const row of rows) {
-      if (!isSessionCommandType(row.type)) {
-        await this.complete(row.id, 'failed', `Unknown command type: ${row.type}`)
-        continue
-      }
-      try {
-        await this.execute(row.type, row.account_id)
-        await this.complete(row.id, 'done')
-        processed += 1
-        this.logger.info('session command executed', {
-          commandId: row.id,
-          type: row.type,
-          accountId: row.account_id,
-        })
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Session command failed'
-        await this.complete(row.id, 'failed', message)
-        this.logger.warn('session command failed', {
-          commandId: row.id,
-          type: row.type,
-          accountId: row.account_id,
-          error: message,
-        })
-      }
-    }
-    return processed
+    // Execute claimed commands concurrently: SessionManager serializes
+    // per account, while one account's slow logout/restart must not block
+    // another account's connect/disconnect.
+    const outcomes = await Promise.all(
+      rows.map(async (row): Promise<number> => {
+        if (!isSessionCommandType(row.type)) {
+          await this.complete(row.id, 'failed', `Unknown command type: ${row.type}`)
+          return 0
+        }
+        try {
+          await this.execute(row.type, row.account_id)
+          await this.complete(row.id, 'done')
+          this.logger.info('session command executed', {
+            commandId: row.id,
+            type: row.type,
+            accountId: row.account_id,
+          })
+          return 1
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Session command failed'
+          await this.complete(row.id, 'failed', message)
+          this.logger.warn('session command failed', {
+            commandId: row.id,
+            type: row.type,
+            accountId: row.account_id,
+            error: message,
+          })
+          return 0
+        }
+      })
+    )
+    return outcomes.reduce((sum, value) => sum + value, 0)
   }
 
   start(): void {

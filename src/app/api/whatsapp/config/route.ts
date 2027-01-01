@@ -393,7 +393,7 @@ export async function POST(request: Request) {
     // rather than null it out.
     const { data: existing } = await supabaseAdmin()
       .from('whatsapp_config')
-      .select('id, registered_at, phone_number_id, verify_token')
+      .select('id, registered_at, phone_number_id, verify_token, provider')
       .eq('account_id', accountId)
       .maybeSingle()
 
@@ -492,6 +492,25 @@ export async function POST(request: Request) {
         subscribedAppsAt = new Date().toISOString()
       } catch (err) {
         return metaFailure(err, 'subscribe_waba', metaCtx)
+      }
+    }
+
+    // Saving Meta credentials switches the account back to Cloud API.
+    // Stop any live Baileys socket first (best-effort) so both providers
+    // are not receiving on the same number; do this before the config
+    // write so the worker's disconnect status mirror cannot overwrite the
+    // Meta status we persist below.
+    if (
+      existing &&
+      normalizeConfigProvider(existing.provider) === 'baileys'
+    ) {
+      try {
+        await workerSessionCommand('disconnect', accountId)
+      } catch {
+        await supabaseAdmin()
+          .from('whatsapp_sessions')
+          .update({ status: 'disconnected' })
+          .eq('account_id', accountId)
       }
     }
 

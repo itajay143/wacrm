@@ -275,22 +275,29 @@ export async function POST(request: Request) {
 
   const db = supabaseAdmin()
   let processed = 0
-  for (const event of events) {
+  const failed: Array<{ index: number; error: string }> = []
+  for (let i = 0; i < events.length; i++) {
+    const event = events[i]
     try {
       await processInboundEvent(db, event)
       processed += 1
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
       console.error('[internal/whatsapp/events] processing failed:', {
+        index: i,
         kind: event.kind,
         providerMessageId: event.providerMessageId,
-        error: err instanceof Error ? err.message : String(err),
+        error: message,
       })
-      return NextResponse.json(
-        { error: 'Event processing failed', processed },
-        { status: 500 }
-      )
+      // Keep processing later events: a single poison event must not
+      // drop valid events that shared its batch. The worker retries only
+      // the failed indexes (or dead-letters them after max attempts).
+      failed.push({ index: i, error: 'Event processing failed' })
     }
   }
 
+  if (failed.length > 0) {
+    return NextResponse.json({ ok: true, processed, failed })
+  }
   return NextResponse.json({ ok: true, processed })
 }

@@ -169,7 +169,9 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps): WorkerRuntime {
       await server.stop().catch((err) => {
         logger.warn('stopping internal server failed', { error: err })
       })
-      events.stop()
+      await Promise.resolve(events.stop()).catch((err) => {
+        logger.warn('flushing event sink failed', { error: err })
+      })
       await authStore.close().catch((err) => {
         logger.warn('closing auth store failed', { error: err })
       })

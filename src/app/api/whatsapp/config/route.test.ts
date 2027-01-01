@@ -261,6 +261,36 @@ describe('POST /api/whatsapp/config write path', () => {
   })
 })
 
+describe('POST /api/whatsapp/config provider switch', () => {
+  it('disconnects a live Baileys session before saving Meta credentials', async () => {
+    storedConfig = { ...STORED_CONFIG, provider: 'baileys', status: 'connected' }
+
+    const res = await saveConfig()
+
+    expect(res.status).toBe(200)
+    expect(workerClient.workerSessionCommand).toHaveBeenCalledWith(
+      'disconnect',
+      'acct-1'
+    )
+    expect(configUpdates).toHaveLength(1)
+    expect(configUpdates[0]).toMatchObject({
+      provider: 'cloud_api',
+      status: 'connected',
+    })
+  })
+
+  it('marks the session disconnected when the worker is unreachable while saving Meta credentials', async () => {
+    storedConfig = { ...STORED_CONFIG, provider: 'baileys' }
+    workerClient.workerSessionCommand.mockRejectedValueOnce(new Error('down'))
+
+    const res = await saveConfig()
+
+    expect(res.status).toBe(200)
+    expect(sessionUpdates).toEqual([{ status: 'disconnected' }])
+    expect(configUpdates[0]).toMatchObject({ provider: 'cloud_api' })
+  })
+})
+
 describe('POST /api/whatsapp/config registration state', () => {
   const REGISTERED_AT = '2026-01-01T00:00:00.000Z'
 

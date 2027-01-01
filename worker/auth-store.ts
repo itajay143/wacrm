@@ -314,13 +314,11 @@ export function createEncryptedSupabaseAuthStore(
     },
 
     async has(accountId) {
-      try {
-        const creds = await loadCreds(accountId)
-        return Boolean(creds.me?.id)
-      } catch (err) {
-        logger.warn('auth state lookup failed', { accountId, error: err })
-        return false
-      }
+      // Let DB/decrypt errors propagate: callers must distinguish "no
+      // credentials row" from "could not read credentials" so a transient
+      // outage or keyring mismatch does not mark a healthy session logged_out.
+      const creds = await loadCreds(accountId)
+      return Boolean(creds.me?.id)
     },
 
     async clear(accountId) {

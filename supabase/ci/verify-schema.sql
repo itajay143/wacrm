@@ -537,6 +537,34 @@ BEGIN
       'whatsapp_config.enforce_24h_window is missing or not NOT NULL DEFAULT true — migration 079 did not apply';
   END IF;
 
+  -- 084: worker command lease/reclaim + atomic broadcast queue completion.
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'whatsapp_session_commands'
+      AND column_name = 'lease_until'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'whatsapp_session_commands'
+      AND column_name = 'attempts'
+      AND is_nullable = 'NO'
+      AND column_default = '0'
+  ) THEN
+    RAISE EXCEPTION
+      'whatsapp_session_commands lease_until/attempts missing — migration 084 did not apply';
+  END IF;
+  IF to_regprocedure('public.renew_whatsapp_outbound_queue_lease(uuid,text,integer)') IS NULL
+     OR to_regprocedure('public.defer_whatsapp_outbound_queue(uuid,text,text,timestamptz)') IS NULL
+     OR to_regprocedure('public.complete_whatsapp_outbound_queue_broadcast(uuid,text,text,jsonb,text,timestamptz,uuid,uuid,uuid,text)') IS NULL THEN
+    RAISE EXCEPTION
+      'worker reliability queue RPCs are missing — migration 084 did not apply';
+  END IF;
+  IF has_function_privilege('anon', 'public.complete_whatsapp_outbound_queue_broadcast(uuid,text,text,jsonb,text,timestamptz,uuid,uuid,uuid,text)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.complete_whatsapp_outbound_queue_broadcast(uuid,text,text,jsonb,text,timestamptz,uuid,uuid,uuid,text)', 'EXECUTE')
+     OR NOT has_function_privilege('service_role', 'public.complete_whatsapp_outbound_queue_broadcast(uuid,text,text,jsonb,text,timestamptz,uuid,uuid,uuid,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION
+      'complete_whatsapp_outbound_queue_broadcast grants are wrong — migration 084 did not apply';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

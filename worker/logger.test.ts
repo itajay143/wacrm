@@ -81,10 +81,12 @@ describe('worker logger redaction', () => {
     expect(JSON.stringify(redacted)).not.toContain('nope')
   })
 
-  it('baileys adapter routes through the redacting logger and defaults to warn', () => {
+  it('baileys adapter routes through the redacting logger and mirrors the worker level', () => {
     const { lines, sink } = collect()
-    const logger = createLogger('worker', { sink, level: 'debug' })
-    const baileys = createBaileysLogger(logger)
+    const debugLogger = createLogger('worker', { sink, level: 'debug' })
+    expect(createBaileysLogger(debugLogger).level).toBe('debug')
+    const warnLogger = createLogger('worker', { sink, level: 'warn' })
+    const baileys = createBaileysLogger(warnLogger)
     expect(baileys.level).toBe('warn')
     baileys.warn({ qr: 'QR_SECRET', class: 'socket' }, 'warning')
     expect(lines.join('\n')).not.toContain('QR_SECRET')

@@ -292,21 +292,35 @@ export async function sendMessageToConversation(
     throw err;
   }
 
-  // Self-heal legacy CBC ciphertexts. Fire-and-forget; idempotent.
-  if (config.access_token && isLegacyFormat(config.access_token)) {
-    const accessToken = decrypt(config.access_token);
-    void supabaseAdmin()
-      .from('whatsapp_config')
-      .update({ access_token: encrypt(accessToken) })
-      .eq('id', config.id)
-      .then(({ error }: { error: { message: string } | null }) => {
-        if (error) {
-          console.warn(
-            '[send-message] access_token GCM upgrade failed:',
-            error.message
-          );
-        }
-      });
+  // Self-heal legacy CBC ciphertexts for Cloud API accounts. Never
+  // decrypt a retained Meta token on a Baileys send: provider switching
+  // keeps the token for rollback, and a missing/mismatched keyring must
+  // not break WhatsApp Web sends. Fire-and-forget; idempotent.
+  if (
+    transport.provider !== 'baileys' &&
+    config.access_token &&
+    isLegacyFormat(config.access_token)
+  ) {
+    try {
+      const accessToken = decrypt(config.access_token);
+      void supabaseAdmin()
+        .from('whatsapp_config')
+        .update({ access_token: encrypt(accessToken) })
+        .eq('id', config.id)
+        .then(({ error }: { error: { message: string } | null }) => {
+          if (error) {
+            console.warn(
+              '[send-message] access_token GCM upgrade failed:',
+              error.message
+            );
+          }
+        });
+    } catch (err) {
+      console.warn(
+        '[send-message] legacy access_token self-heal skipped:',
+        err instanceof Error ? err.message : String(err)
+      );
+    }
   }
 
   // Resolve the reply target to its Meta message_id. The parent must
@@ -367,6 +381,13 @@ export async function sendMessageToConversation(
     }
     templateRow = resolved.row;
     sendLanguage = resolved.language;
+    if (transport.provider === 'baileys' && !templateRow) {
+      throw new SendMessageError(
+        'template_not_found',
+        'Template not found locally — create it in Settings → Templates before sending.',
+        400
+      );
+    }
   }
 
   const attempt = async (phone: string): Promise<ProviderSendResult> => {

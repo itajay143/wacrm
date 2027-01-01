@@ -31,16 +31,51 @@ function setup(
     tables?: Record<string, Row[]>
     pollIntervalMs?: number
     now?: () => number
+    leaseSeconds?: number
   } = {}
 ) {
+  const baseRpc: RpcHandler =
+    opts.rpc ??
+    ((name) => {
+      if (name === 'claim_whatsapp_outbound_queue') return { data: opts.rows ?? [] }
+      return { data: null }
+    })
   const db = createFakeSupabase({
     tables: opts.tables,
-    rpc:
-      opts.rpc ??
-      ((name) => {
-        if (name === 'claim_whatsapp_outbound_queue') return { data: opts.rows ?? [] }
-        return { data: null }
-      }),
+    rpc: async (name, args) => {
+      const result = await baseRpc(name, args)
+      const completeNames = [
+        'complete_whatsapp_outbound_queue',
+        'complete_whatsapp_outbound_queue_broadcast',
+        'defer_whatsapp_outbound_queue',
+        'renew_whatsapp_outbound_queue_lease',
+      ]
+      const normalized =
+        completeNames.includes(name) &&
+        !result.error &&
+        (result.data === null || result.data === undefined)
+          ? { ...result, data: true }
+          : result
+      if (
+        name === 'complete_whatsapp_outbound_queue_broadcast' &&
+        normalized.data === true
+      ) {
+        const recipient = (db.tables.broadcast_recipients ?? []).find(
+          (r) => r.id === args.p_recipient_id && r.broadcast_id === args.p_broadcast_id
+        )
+        if (recipient && args.p_recipient_status === 'sent') {
+          recipient.status = 'sent'
+          recipient.sent_at = '2023-11-14T22:13:20.000Z'
+          const resultPayload = args.p_result as { providerMessageId?: string } | null
+          recipient.whatsapp_message_id = resultPayload?.providerMessageId ?? null
+          recipient.error_message = null
+        } else if (recipient && args.p_recipient_status === 'failed') {
+          recipient.status = 'failed'
+          recipient.error_message = args.p_error ?? null
+        }
+      }
+      return normalized
+    },
   })
   const manager = {
     send: vi.fn(async () => ({
@@ -66,13 +101,24 @@ function setup(
     now: opts.now ?? (() => 1_700_000_000_000),
     retryBaseMs: 5000,
     retryMaxMs: 20_000,
+    ...(opts.leaseSeconds ? { leaseSeconds: opts.leaseSeconds } : {}),
   })
   return { consumer, db, manager, pacer, acquireSpy, lines }
 }
 
 function completionCalls(db: ReturnType<typeof setup>['db']) {
   return db.rpcCalls
-    .filter((c) => c.name === 'complete_whatsapp_outbound_queue')
+    .filter(
+      (c) =>
+        c.name === 'complete_whatsapp_outbound_queue' ||
+        c.name === 'complete_whatsapp_outbound_queue_broadcast'
+    )
+    .map((c) => c.args)
+}
+
+function deferCalls(db: ReturnType<typeof setup>['db']) {
+  return db.rpcCalls
+    .filter((c) => c.name === 'defer_whatsapp_outbound_queue')
     .map((c) => c.args)
 }
 
@@ -179,15 +225,15 @@ describe('OutboundQueueConsumer.pollOnce', () => {
       .mockRejectedValueOnce(new WorkerError('send_failed', 'timeout'))
     const processed = await ctx.consumer.pollOnce()
     expect(processed).toBe(0)
-    expect(completionCalls(ctx.db)).toEqual([
+    expect(deferCalls(ctx.db)).toEqual([
       {
         p_id: 'row-1',
         p_worker_id: 'worker-test',
-        p_status: 'queued',
-        p_result: null,
         p_error: 'session is pairing',
         p_retry_at: '2023-11-14T22:13:25.000Z',
       },
+    ])
+    expect(completionCalls(ctx.db)).toEqual([
       {
         p_id: 'row-2',
         p_worker_id: 'worker-test',
@@ -216,7 +262,7 @@ describe('OutboundQueueConsumer.pollOnce', () => {
       ],
     })
     ctx.manager.send
-      .mockRejectedValueOnce(new WorkerError('not_connected', 'session is disconnected'))
+      .mockRejectedValueOnce(new WorkerError('send_failed', 'timed out'))
       .mockRejectedValueOnce(new WorkerError('unsupported', 'media not supported'))
       .mockRejectedValueOnce(new WorkerError('bad_request', 'invalid recipient'))
     const processed = await ctx.consumer.pollOnce()
@@ -225,7 +271,7 @@ describe('OutboundQueueConsumer.pollOnce', () => {
       expect.objectContaining({
         p_id: 'row-1',
         p_status: 'failed',
-        p_error: 'session is disconnected',
+        p_error: 'timed out',
         p_retry_at: null,
       }),
       expect.objectContaining({
@@ -240,6 +286,18 @@ describe('OutboundQueueConsumer.pollOnce', () => {
       }),
     ])
     expect(ctx.lines.join('\n')).toContain('outbound queue row failed permanently')
+  })
+
+  it('defers not_connected even when the row is at max attempts', async () => {
+    const ctx = setup({
+      rows: [queueRow({ id: 'row-1', attempts: 5, max_attempts: 5 })],
+    })
+    ctx.manager.send.mockRejectedValueOnce(
+      new WorkerError('not_connected', 'session is pairing')
+    )
+    await ctx.consumer.pollOnce()
+    expect(deferCalls(ctx.db)).toHaveLength(1)
+    expect(completionCalls(ctx.db)).toEqual([])
   })
 
   it('fails permanently on a non-retryable send failure without burning attempts', async () => {
@@ -304,6 +362,72 @@ describe('OutboundQueueConsumer.pollOnce', () => {
     const processed = await ctx.consumer.pollOnce()
     expect(processed).toBe(1)
     expect(ctx.lines.join('\n')).toContain('completing outbound queue row failed')
+  })
+})
+
+describe('OutboundQueueConsumer lease and tenant safety', () => {
+  it('renews the lease while a slow send is in flight', async () => {
+    vi.useFakeTimers()
+    const ctx = setup({ rows: [queueRow()], leaseSeconds: 60 })
+    let resolveSend!: (value: {
+      providerMessageId: string
+      key: { remoteJid: string; id: string; fromMe: boolean }
+      timestamp: number
+    }) => void
+    ctx.manager.send.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSend = resolve
+        })
+    )
+    const poll = ctx.consumer.pollOnce()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(
+      ctx.db.rpcCalls.filter((c) => c.name === 'renew_whatsapp_outbound_queue_lease')
+    ).toEqual([
+      {
+        name: 'renew_whatsapp_outbound_queue_lease',
+        args: { p_id: 'row-1', p_worker_id: 'worker-test', p_lease_seconds: 60 },
+      },
+    ])
+    resolveSend({
+      providerMessageId: 'OUT-1',
+      key: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-1', fromMe: true },
+      timestamp: 1_700_000_200,
+    })
+    await poll
+    vi.useRealTimers()
+  })
+
+  it('skips recipient finalization when the completion RPC reports a lost lease', async () => {
+    const tables = broadcastTables()
+    tables.broadcast_recipients = [tables.broadcast_recipients[0]]
+    const ctx = setup({
+      rows: [templateQueueRow()],
+      tables,
+      rpc: (name) => {
+        if (name === 'claim_whatsapp_outbound_queue') return { data: [templateQueueRow()] }
+        if (name === 'complete_whatsapp_outbound_queue_broadcast') {
+          return { data: false }
+        }
+        return { data: null }
+      },
+    })
+    const processed = await ctx.consumer.pollOnce()
+    expect(processed).toBe(1)
+    expect(ctx.db.tables.broadcast_recipients[0].status).toBe('pending')
+    expect(ctx.db.tables.broadcasts[0].status).toBe('sending')
+    expect(ctx.lines.join('\n')).toContain('lease may have been lost')
+  })
+
+  it('does not finalize a broadcast owned by another account', async () => {
+    const tables = broadcastTables()
+    tables.broadcast_recipients = [tables.broadcast_recipients[0]]
+    tables.broadcasts = [{ id: 'bc-1', account_id: 'other-account', status: 'sending' }]
+    const ctx = setup({ rows: [templateQueueRow()], tables })
+    await ctx.consumer.pollOnce()
+    expect(ctx.db.tables.broadcasts[0].status).toBe('sending')
+    expect(ctx.lines.join('\n')).toContain('account scope mismatch')
   })
 })
 
@@ -392,7 +516,7 @@ function broadcastTables(): Record<string, Row[]> {
         error_message: null,
       },
     ],
-    broadcasts: [{ id: 'bc-1', status: 'sending' }],
+    broadcasts: [{ id: 'bc-1', account_id: 'acc-1', status: 'sending' }],
     message_templates: [],
   }
 }
@@ -417,6 +541,10 @@ describe('OutboundQueueConsumer template rows (broadcast queue)', () => {
     expect(completionCalls(ctx.db)).toEqual([
       expect.objectContaining({
         p_id: 'row-tpl-1',
+        p_account_id: 'acc-1',
+        p_broadcast_id: 'bc-1',
+        p_recipient_id: 'rec-1',
+        p_recipient_status: 'sent',
         p_status: 'sent',
         p_result: expect.objectContaining({ providerMessageId: 'OUT-1' }),
       }),
@@ -429,19 +557,14 @@ describe('OutboundQueueConsumer template rows (broadcast queue)', () => {
       error_message: null,
     })
     expect(ctx.db.tables.broadcasts[0].status).toBe('sent')
-    expect(ctx.db.updates).toContainEqual({
-      table: 'broadcast_recipients',
-      patch: expect.objectContaining({
-        status: 'sent',
-        whatsapp_message_id: 'OUT-1',
-        error_message: null,
-      }),
-      filters: [['id', 'rec-1']],
-    })
     expect(ctx.db.updates).toContainEqual(
       expect.objectContaining({
         table: 'broadcasts',
         patch: expect.objectContaining({ status: 'sent' }),
+        filters: expect.arrayContaining([
+          ['id', 'bc-1'],
+          ['account_id', 'acc-1'],
+        ]),
       })
     )
   })

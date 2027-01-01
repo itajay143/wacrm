@@ -413,11 +413,16 @@ export async function processInboundMessage(
     return
   }
 
-  const isFirstInboundMessage = await claimFirstInboundMessage(
-    db,
-    conversation,
-    receivedAt
-  )
+  let isFirstInboundMessage = false
+  try {
+    isFirstInboundMessage = await claimFirstInboundMessage(
+      db,
+      conversation,
+      receivedAt
+    )
+  } catch (err) {
+    console.error('[webhook] first-inbound claim failed:', err)
+  }
 
   // Update conversation. The unread bump is done DB-side (migration 037's
   // bump_conversation_on_inbound) rather than as a read-modify-write of the
@@ -439,7 +444,11 @@ export async function processInboundMessage(
   // separate conditional statement rather than a `status` field on the
   // update above so the write can be gated on the row's CURRENT status in
   // SQL — see the helper for why that matters.
-  await reopenClosedConversation(db, conversation)
+  try {
+    await reopenClosedConversation(db, conversation)
+  } catch (err) {
+    console.error('[webhook] reopening closed conversation failed:', err)
+  }
 
   // If this contact was a recent broadcast recipient, flag the reply
   // so the broadcast's `replied_count` advances (via the aggregate

@@ -45,11 +45,22 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
     let limitCount: number | null = null
     let countMode = false
     let headMode = false
+    let orderSpec: { column: string; ascending: boolean } | null = null
 
     const runSelect = () => {
       let matched = rows
         .filter((r) => filters.every((f) => f(r)))
         .map((r) => ({ ...r }))
+      if (orderSpec) {
+        const { column, ascending } = orderSpec
+        matched = matched.sort((a, b) => {
+          const av = a[column]
+          const bv = b[column]
+          if (av === bv) return 0
+          const cmp = (av ?? '') > (bv ?? '') ? 1 : -1
+          return ascending ? cmp : -cmp
+        })
+      }
       if (limitCount !== null) matched = matched.slice(0, limitCount)
       return matched
     }
@@ -73,6 +84,23 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
       },
       limit: (n: number) => {
         limitCount = n
+        return b
+      },
+      order: (column: string, opts?: { ascending?: boolean }) => {
+        orderSpec = { column, ascending: opts?.ascending !== false }
+        return b
+      },
+      not: (col: string, op: string, val: unknown) => {
+        if (op === 'is' && val === null) {
+          filters.push((r) => r[col] !== null && r[col] !== undefined)
+        }
+        return b
+      },
+      gte: (col: string, val: unknown) => {
+        filters.push((r) => {
+          const value = r[col]
+          return value !== null && value !== undefined && String(value) >= String(val)
+        })
         return b
       },
       maybeSingle: async () => {

@@ -383,6 +383,37 @@ describe('normalizeBaileysMessage — location, interactive, unsupported', () =>
     })
   })
 
+  it('maps an unquoted numeric reply using the last outbound prompt for the chat', () => {
+    const event = normalizeBaileysMessage(
+      message({
+        key: { remoteJid: '15551230000@s.whatsapp.net', id: 'IN-BARE', fromMe: false },
+        message: { conversation: '2' },
+      }),
+      { ...ctx, interactivePayloadByMessageId: { 'IN-BARE': BUTTON_PAYLOAD } }
+    )
+    expect(event).toMatchObject({
+      rawType: 'interactive',
+      contentType: 'interactive',
+      contentText: 'Work',
+      interactiveReplyId: 'work',
+    })
+  })
+
+  it('keeps a bare numeric reply as text when the tracked prompt has no matching option', () => {
+    const event = normalizeBaileysMessage(
+      message({
+        key: { remoteJid: '15551230000@s.whatsapp.net', id: 'IN-BARE-9', fromMe: false },
+        message: { conversation: '9' },
+      }),
+      { ...ctx, interactivePayloadByMessageId: { 'IN-BARE-9': BUTTON_PAYLOAD } }
+    )
+    expect(event).toMatchObject({
+      contentType: 'text',
+      contentText: '9',
+      interactiveReplyId: null,
+    })
+  })
+
   it('keeps numeric and non-numeric text as text without a quoted interactive payload', () => {
     const numeric = normalizeBaileysMessage(
       message({ message: { conversation: '2' } }),

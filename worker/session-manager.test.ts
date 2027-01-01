@@ -449,7 +449,7 @@ describe('SessionManager.send', () => {
       kind: 'typing',
       messageId: 'IN-1',
     })
-    expect(session.sendTyping).toHaveBeenCalledWith({ to: '15551230000' })
+    expect(session.sendTyping).toHaveBeenCalledWith({ to: '15551230000', messageId: 'IN-1' })
     expect(result).toEqual({ providerMessageId: '' })
   })
 
@@ -596,7 +596,7 @@ describe('SessionManager.send', () => {
       kind: 'typing',
       messageId: 'IN-LID',
     })
-    expect(session.sendTyping).toHaveBeenCalledWith({ to: '998877665544@lid' })
+    expect(session.sendTyping).toHaveBeenCalledWith({ to: '998877665544@lid', messageId: 'IN-LID' })
   })
 
   it('wires media/template/quote deps into the session and looks keys up by key id', async () => {
@@ -906,6 +906,20 @@ describe('SessionManager concurrency and reconciliation', () => {
     ).toBe(false)
   })
 
+  it('removes a terminal session and releases its lease via onTerminal', async () => {
+    const ctx = setup()
+    await ctx.manager.connect('acc-1')
+    const session = ctx.sessions.get('acc-1')!
+    const onTerminal = ctx.sessionDeps[0].onTerminal as () => Promise<void>
+    await onTerminal()
+    expect(ctx.manager.sessionCount()).toBe(0)
+    expect(session.stop).toHaveBeenCalled()
+    expect(ctx.db.rpcCalls).toContainEqual({
+      name: 'release_whatsapp_session_lock',
+      args: { p_account_id: 'acc-1', p_owner: 'worker-test' },
+    })
+  })
+
   it('stops a local session when the account leaves the baileys provider', async () => {
     const ctx = setup()
     await ctx.manager.connect('acc-1')
@@ -1047,5 +1061,63 @@ describe('SessionManager.applyLidMapping', () => {
     })
     await ctx.manager.applyLidMapping('acc-1', { lid: LID, pn: LID })
     expect(ctx.db.updates).toHaveLength(0)
+  })
+})
+
+
+describe('SessionManager last interactive prompt lookup', () => {
+  it('finds the latest outbound interactive payload for a chat JID', async () => {
+    const payload = {
+      kind: 'buttons',
+      body: 'Pick one',
+      buttons: [{ id: 'home', title: 'Home' }],
+    }
+    const ctx = setup({
+      tables: {
+        contacts: [
+          { id: 'contact-1', account_id: 'acc-1', wa_jid: '15551230000@s.whatsapp.net' },
+        ],
+        conversations: [
+          { id: 'conv-1', account_id: 'acc-1', contact_id: 'contact-1' },
+        ],
+        messages: [
+          {
+            id: 'msg-1',
+            conversation_id: 'conv-1',
+            interactive_payload: payload,
+            created_at: '2027-01-01T00:00:00.000Z',
+          },
+        ],
+      },
+    })
+    await ctx.manager.connect('acc-1')
+    const lookup = ctx.sessionDeps[0].lookupLastInteractivePrompt as (
+      accountId: string,
+      jid: string
+    ) => Promise<unknown>
+    await expect(lookup('acc-1', '15551230000@s.whatsapp.net')).resolves.toEqual(payload)
+  })
+})
+
+describe('SessionManager auth lookup failures', () => {
+  it('does not mark a session logged_out when auth lookup errors', async () => {
+    const ctx = setup({
+      tables: {
+        whatsapp_sessions: [
+          { account_id: 'acc-1', provider: 'baileys', status: 'connected' },
+        ],
+      },
+      authHas: () => {
+        throw new Error('keyring unavailable')
+      },
+    })
+    await ctx.manager.reconcile()
+    expect(ctx.sessions.has('acc-1')).toBe(false)
+    expect(
+      ctx.db.upserts.some(
+        (u) => u.table === 'whatsapp_sessions' && u.payload.status === 'logged_out'
+      )
+    ).toBe(false)
+    expect(ctx.lines.join('\n')).toContain('session reconcile skipped')
   })
 })

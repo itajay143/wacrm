@@ -746,7 +746,8 @@
       "phoneOptionalHint": "선택 사항 — 이 연락처는 WhatsApp 주소로 식별됩니다",
       "loadFailed": "연락처를 불러오지 못했습니다.",
       "notFound": "연락처를 찾을 수 없습니다",
-      "retry": "다시 시도"
+      "retry": "다시 시도",
+      "toastPhoneTaken": "이 전화번호를 사용하는 연락처가 이미 있습니다"
     },
     "importModal": {
       "title": "연락처 가져오기",

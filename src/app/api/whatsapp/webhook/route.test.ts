@@ -908,6 +908,11 @@ describe('inbound webhook: business-scoped user IDs (#519)', () => {
       wa_user_id: 'US.13491208655302741918',
       wa_username: 'realsheenanelson',
     }
+    // No pre-existing contact under the newly disclosed phone — only the
+    // BSUID contact exists. (The pipeline also probes the phone identity
+    // to detect cross-identity duplicates, so the default phone fixture
+    // would otherwise look like a second, unrelated contact.)
+    mockFindExistingContact.mockResolvedValue(null)
 
     await runWebhook(
       {

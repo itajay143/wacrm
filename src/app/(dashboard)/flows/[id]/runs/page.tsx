@@ -52,7 +52,15 @@ interface RunRow {
   end_reason: string | null;
   vars: Record<string, unknown>;
   reprompt_count: number;
-  contact: { id: string; name: string | null; phone: string } | null;
+  contact: {
+    id: string;
+    name: string | null;
+    phone: string;
+    wa_username?: string | null;
+    wa_user_id?: string | null;
+    wa_jid?: string | null;
+    wa_lid?: string | null;
+  } | null;
 }
 
 interface EventRow {

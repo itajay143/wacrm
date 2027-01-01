@@ -131,6 +131,12 @@ replica only** (with a startup warning and a DB lease).
     expression index.
   - `081_contacts_jid_lid.sql` — `contacts.wa_jid` / `contacts.wa_lid`
     with per-account partial unique indexes.
+  - `086_contact_identity_map.sql` — account-scoped `contact_identities`
+    alias table (synced from contact columns by trigger), service-role
+    `contact_lid_mappings` (persisted LID ↔ PN mappings), transactional
+    `merge_contacts` RPC, identity-aware tag filtering and duplicate
+    merging, a one-time alias/mapping backfill + cross-column duplicate
+    merge, and an updated `redeem_invitation` guard.
   All are covered by `supabase/ci/verify-schema.sql`,
   `secret-columns-checks.sql` and `new-project-grants-after.sql`.
 - **Shared inbound pipeline** — `src/lib/whatsapp/inbound-pipeline.ts`
@@ -152,12 +158,21 @@ replica only** (with a startup warning and a DB lease).
   a silent Meta fallback; the only remaining `unsupported` path is a
   queued broadcast row of kind `media` or `interactive` (the app only
   enqueues template/text rows today).
-- **Identity (Phase 3)** — `src/lib/whatsapp/jid.ts` (PN/LID parsing,
-  `areJidsSameUser`, target resolution), `wa-identity.ts` (contact
-  send-target resolution: phone → PN JID → stored LID), `phone-utils.ts`
-  JID helpers, and `inbound-pipeline.ts` contact resolution by
-  `wa_jid` / `wa_lid` with write-back on match (Cloud API rows never
-  write those columns).
+- **Identity (Phase 3 + 15.3)** — `src/lib/whatsapp/jid.ts` (PN/LID
+  parsing, `areJidsSameUser`, target resolution), `wa-identity.ts`
+  (contact send-target resolution: phone → PN JID → stored LID),
+  `phone-utils.ts` JID helpers, and `src/lib/contacts/identity.ts`
+  (canonical BSUID / phone / PN JID / LID identities, account-scoped
+  alias resolution through `contact_identities` plus legacy columns,
+  persisted LID ↔ PN mappings, and transactional auto-merge of distinct
+  matched contacts via `merge_contacts`). Inbound deliveries enrich
+  from known LID mappings, record new mappings, fill only blank identity
+  columns, register aliases, and merge a legacy phone/Meta contact with
+  a Baileys LID contact without losing conversations, messages, notes,
+  tags, deals, automations or aliases. A pure BSUID-only Meta contact
+  and a LID-only Baileys delivery share no identifier WhatsApp exposes
+  to the app, so they link only after a phone/PN disclosure or a manual
+  merge; once merged, both identities resolve to the survivor.
 - **Message keys, status and interactive helpers (Phase 3)** —
   `message-keys.ts` (Baileys key lookup for replies/reactions/quotes),
   `baileys-status.ts` (message status + receipt normalization onto the
@@ -257,8 +272,9 @@ replica only** (with a startup warning and a DB lease).
 Apply, in order, before restarting on this version:
 `075_whatsapp_provider.sql`, `076_whatsapp_sessions.sql`,
 `077_whatsapp_auth_state.sql`, `078_whatsapp_commands_queue.sql`,
-`079_whatsapp_templates_local.sql`, `080_messages_provider_key.sql` and
-`081_contacts_jid_lid.sql`. All are additive and idempotent. The new
+`079_whatsapp_templates_local.sql`, `080_messages_provider_key.sql`,
+`081_contacts_jid_lid.sql` and `086_contact_identity_map.sql`. All are
+additive and idempotent. The new
 code reads/writes the new tables and columns, so they must exist first.
 The migrations are verified by replaying every migration on a clean
 Postgres 16 database and by the CI SQL checks.

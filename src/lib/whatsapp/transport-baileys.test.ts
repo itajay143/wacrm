@@ -80,6 +80,59 @@ describe('Baileys recipient resolution', () => {
     await expect(resolveBaileysRecipient(db, 'acc-1', BSUID)).resolves.toBeNull()
   })
 
+  it('falls back to a contact_identities alias when wa_user_id was moved by a merge', async () => {
+    const calls: Array<{ table: string; filters: Array<[string, unknown]> }> = [];
+    const db = {
+      from(table: string) {
+        const filters: Array<[string, unknown]> = [];
+        calls.push({ table, filters });
+        const chain: Record<string, unknown> = {
+          select: () => chain,
+          eq: (col: string, val: unknown) => {
+            filters.push([col, val]);
+            return chain;
+          },
+          limit: () => chain,
+          maybeSingle: async () => {
+            if (table === 'contacts') {
+              if (filters.some(([c]) => c === 'id')) {
+                return {
+                  data: {
+                    id: 'c-alias',
+                    phone: '',
+                    wa_jid: null,
+                    wa_lid: '998877665544@lid',
+                    wa_user_id: 'US.99999999999999999999',
+                  },
+                  error: null,
+                };
+              }
+              return { data: null, error: null };
+            }
+            if (table === 'contact_identities') {
+              return { data: { contact_id: 'c-alias' }, error: null };
+            }
+            return { data: null, error: null };
+          },
+        };
+        return chain;
+      },
+    } as unknown as SupabaseClient;
+
+    await expect(resolveBaileysRecipient(db, 'acc-1', BSUID)).resolves.toBe(
+      '998877665544@lid'
+    );
+    expect(
+      calls.some(
+        (c) =>
+          c.table === 'contact_identities' &&
+          c.filters.some(([k, v]) => k === 'account_id' && v === 'acc-1') &&
+          c.filters.some(([k, v]) => k === 'kind' && v === 'bsuid') &&
+          c.filters.some(([k, v]) => k === 'value' && v === BSUID)
+      )
+    ).toBe(true);
+  });
+
   it('passes phone numbers and JIDs through without querying the database', async () => {
     const { db, calls } = fakeContactsDb(null)
     await expect(resolveBaileysRecipient(db, 'acc-1', '15551230000')).resolves.toBe(

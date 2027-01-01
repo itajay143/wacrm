@@ -13,19 +13,21 @@ interface ContactActivityRow {
   phone?: string | null
   wa_username?: string | null
   wa_user_id?: string | null
+  wa_jid?: string | null
+  wa_lid?: string | null
 }
 
 export async function loadActivity(db: DB, limit = 20): Promise<ActivityItem[]> {
   const [msgs, contacts, deals, broadcasts, autoLogs] = await Promise.all([
     db
       .from('messages')
-      .select('id, content_text, sender_type, created_at, conversation_id, conversations(contact_id, contacts(name, phone, wa_username, wa_user_id))')
+      .select('id, content_text, sender_type, created_at, conversation_id, conversations(contact_id, contacts(name, phone, wa_username, wa_user_id, wa_jid, wa_lid))')
       .eq('sender_type', 'customer')
       .order('created_at', { ascending: false })
       .limit(40),
     db
       .from('contacts')
-      .select('id, name, phone, wa_username, wa_user_id, created_at')
+      .select('id, name, phone, wa_username, wa_user_id, wa_jid, wa_lid, created_at')
       .order('created_at', { ascending: false })
       .limit(10),
     db
@@ -40,7 +42,7 @@ export async function loadActivity(db: DB, limit = 20): Promise<ActivityItem[]> 
       .limit(5),
     db
       .from('automation_logs')
-      .select('id, trigger_event, status, created_at, automation:automations(name), contact:contacts(name, phone, wa_username, wa_user_id)')
+      .select('id, trigger_event, status, created_at, automation:automations(name), contact:contacts(name, phone, wa_username, wa_user_id, wa_jid, wa_lid)')
       .order('created_at', { ascending: false })
       .limit(10),
   ])

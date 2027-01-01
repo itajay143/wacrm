@@ -170,10 +170,17 @@ export function pickContactDisplayName(contact: {
   wa_username?: string | null;
   phone?: string | null;
   wa_user_id?: string | null;
+  wa_jid?: string | null;
+  wa_lid?: string | null;
 } | null | undefined): string | null {
   if (!contact) return null;
   const name = cleanContactName(contact.name);
-  if (name) return name;
+  const nameIsIdentity =
+    name != null &&
+    (name === contact.wa_user_id?.trim() ||
+      name === contact.wa_jid?.trim() ||
+      name === contact.wa_lid?.trim());
+  if (name && !nameIsIdentity) return name;
   const username = contact.wa_username?.trim().replace(/^@/, "");
   if (username) return `@${username}`;
   const phone = contact.phone?.trim();

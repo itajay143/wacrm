@@ -130,11 +130,51 @@ async function resolveBroadcastContacts(
     }
   }
 
+  // Alias matches cover secondary phones preserved from a merged duplicate
+  // (best effort; older schemas / test doubles without contact_identities
+  // simply fall through to the primary phone columns).
+  const aliasMatches = new Map<string, string>();
+  try {
+    const allVariants = [
+      ...new Set(
+        uniquePhones.flatMap((phone) => phoneVariants(normalizePhone(phone)))
+      ),
+    ];
+    for (let i = 0; i < allVariants.length; i += CONTACT_LOOKUP_CHUNK) {
+      const slice = allVariants.slice(i, i + CONTACT_LOOKUP_CHUNK);
+      const { data, error } = await db
+        .from('contact_identities')
+        .select('contact_id, value')
+        .eq('account_id', accountId)
+        .eq('kind', 'phone')
+        .in('value', slice);
+      if (!error && Array.isArray(data)) {
+        for (const row of data as { contact_id?: unknown; value?: unknown }[]) {
+          if (
+            typeof row.contact_id === 'string' &&
+            typeof row.value === 'string'
+          ) {
+            aliasMatches.set(row.value, row.contact_id);
+          }
+        }
+      }
+    }
+  } catch {
+    // best effort
+  }
+
   const matched = new Map<string, string>();
   const missing: string[] = [];
   for (const phone of uniquePhones) {
     const best = pickBestPhoneMatch(candidates, phone);
-    if (best) matched.set(phone, best.id);
+    if (best) {
+      matched.set(phone, best.id);
+      continue;
+    }
+    const aliasId = phoneVariants(normalizePhone(phone))
+      .map((variant) => aliasMatches.get(variant))
+      .find((id): id is string => typeof id === 'string');
+    if (aliasId) matched.set(phone, aliasId);
     else missing.push(phone);
   }
 

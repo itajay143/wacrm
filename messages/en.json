@@ -746,7 +746,8 @@
       "phoneOptionalHint": "Optional — this contact is identified by its WhatsApp address",
       "loadFailed": "Could not load contact.",
       "notFound": "Contact not found",
-      "retry": "Retry"
+      "retry": "Retry",
+      "toastPhoneTaken": "A contact with this phone number already exists"
     },
     "importModal": {
       "title": "Import Contacts",

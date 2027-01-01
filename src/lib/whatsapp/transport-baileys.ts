@@ -32,6 +32,10 @@ import type {
 } from './transport'
 import { WorkerClientError, workerSend } from './worker-client'
 import { isBusinessScopedUserId, resolveBaileysSendTarget } from './wa-identity'
+import {
+  getContactRow,
+  lookupContactIdByIdentity,
+} from '@/lib/contacts/identity'
 import type {
   WorkerFailure,
   WorkerSendRequest,
@@ -138,15 +142,25 @@ export async function resolveBaileysRecipient(
   to: string
 ): Promise<string | null> {
   if (!isBusinessScopedUserId(to)) return to
+  const bsuid = to.trim()
   const { data, error } = await db
     .from('contacts')
     .select('phone, wa_user_id, wa_jid, wa_lid')
     .eq('account_id', accountId)
-    .eq('wa_user_id', to.trim())
+    .eq('wa_user_id', bsuid)
     .limit(1)
     .maybeSingle()
-  if (error || !data) return null
-  return resolveBaileysSendTarget(data)?.jid ?? null
+  if (!error && data) {
+    return resolveBaileysSendTarget(data)?.jid ?? null
+  }
+  // A merged duplicate's BSUID may live only in contact_identities.
+  const aliasId = await lookupContactIdByIdentity(db, accountId, {
+    kind: 'bsuid',
+    value: bsuid,
+  })
+  if (!aliasId) return null
+  const contact = await getContactRow(db, accountId, aliasId)
+  return resolveBaileysSendTarget(contact)?.jid ?? null
 }
 
 function buttonsPayload(input: SendInteractiveButtonsInput): InteractiveMessagePayload {

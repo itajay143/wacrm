@@ -130,6 +130,7 @@ interface ContactJidRow {
   phone?: string | null
   wa_jid?: string | null
   wa_lid?: string | null
+  created_at?: string | null
 }
 
 export class SessionManager {
@@ -476,10 +477,18 @@ export class SessionManager {
   }
 
   /**
-   * Backfill a contact's JID/LID/phone when WhatsApp discloses a new
-   * LID ↔ PN mapping (`lid-mapping.update`). Matches the contact by LID,
-   * then PN JID, then phone; fills only the missing/outdated address
-   * fields so an operator-edited name or number is never overwritten.
+   * Persist a LID ↔ PN mapping learned from Baileys `lid-mapping.update`
+   * and reconcile the contact rows it links.
+   *
+   * - The mapping is always persisted first (`record_contact_lid_mapping`
+   *   RPC), even when no contact exists yet, so the app can resolve future
+   *   LID-only/PN-only deliveries.
+   * - Matches a contact by LID, then PN JID, then phone. When two distinct
+   *   contacts match (a legacy phone/Meta contact and a Baileys LID
+   *   contact), they are merged transactionally through `merge_contacts`
+   *   (oldest survives; conversations/messages/deals/etc. preserved).
+   * - Otherwise fills only the missing/outdated address fields so an
+   *   operator-edited name or number is never overwritten.
    */
   async applyLidMapping(
     accountId: string,
@@ -489,7 +498,22 @@ export class SessionManager {
     const pn = normalizeJid(mapping.pn)
     if (!isLidJid(lid) || !isPnJid(pn)) return
     const phone = phoneFromJid(pn)
-    const applyPatch = async (contactId: string, patch: Record<string, unknown> | null) => {
+
+    const { error: mappingError } = await this.supabase.rpc(
+      'record_contact_lid_mapping',
+      { p_account_id: accountId, p_lid: lid, p_pn: pn }
+    )
+    if (mappingError) {
+      this.logger.warn('persisting lid mapping failed', {
+        accountId,
+        error: mappingError.message,
+      })
+    }
+
+    const applyPatch = async (
+      contactId: string,
+      patch: Record<string, unknown> | null
+    ) => {
       if (!patch) return
       const { error } = await this.supabase
         .from('contacts')
@@ -504,9 +528,15 @@ export class SessionManager {
       }
     }
 
+    const matches: ContactJidRow[] = []
+    const add = (row: ContactJidRow | null | undefined) => {
+      if (!row || typeof row.id !== 'string') return
+      if (!matches.some((m) => m.id === row.id)) matches.push(row)
+    }
+
     const { data: byLid, error: lidError } = await this.supabase
       .from('contacts')
-      .select('id, phone, wa_jid, wa_lid')
+      .select('id, phone, wa_jid, wa_lid, created_at')
       .eq('account_id', accountId)
       .eq('wa_lid', lid)
       .maybeSingle()
@@ -517,17 +547,11 @@ export class SessionManager {
       })
       return
     }
-    if (byLid) {
-      await applyPatch(
-        (byLid as ContactJidRow).id,
-        this.lidBackfillPatch(byLid as ContactJidRow, { pn, phone })
-      )
-      return
-    }
+    add(byLid as ContactJidRow | null)
 
     const { data: byJid, error: jidError } = await this.supabase
       .from('contacts')
-      .select('id, phone, wa_jid, wa_lid')
+      .select('id, phone, wa_jid, wa_lid, created_at')
       .eq('account_id', accountId)
       .eq('wa_jid', pn)
       .maybeSingle()
@@ -538,20 +562,53 @@ export class SessionManager {
       })
       return
     }
-    if (byJid) {
+    add(byJid as ContactJidRow | null)
+
+    if (phone) {
+      const byPhone = await findExistingContact(
+        this.supabase,
+        accountId,
+        phone
+      )
+      add(byPhone as unknown as ContactJidRow | null)
+    }
+
+    if (matches.length === 0) return
+
+    if (matches.length > 1) {
+      const ordered = [...matches].sort((a, b) => {
+        const at = a.created_at ?? ''
+        const bt = b.created_at ?? ''
+        if (at !== bt) return at < bt ? -1 : 1
+        return String(a.id).localeCompare(String(b.id))
+      })
+      const survivor = ordered[0]
+      for (const loser of ordered.slice(1)) {
+        const { error } = await this.supabase.rpc('merge_contacts', {
+          p_account_id: accountId,
+          p_survivor_id: survivor.id,
+          p_loser_id: loser.id,
+        })
+        if (error) {
+          this.logger.warn('merging contacts from lid mapping failed', {
+            accountId,
+            error: error.message,
+          })
+        }
+      }
+      // The RPC merges missing fields itself; keep the backfill as a
+      // fallback when the merge could not run.
       await applyPatch(
-        (byJid as ContactJidRow).id,
-        this.lidBackfillPatch(byJid as ContactJidRow, { lid })
+        survivor.id,
+        this.lidBackfillPatch(survivor, { lid, pn, phone })
       )
       return
     }
 
-    if (!phone) return
-    const byPhone = await findExistingContact(this.supabase, accountId, phone)
-    if (!byPhone) return
+    const contact = matches[0]
     await applyPatch(
-      byPhone.id,
-      this.lidBackfillPatch(byPhone as unknown as ContactJidRow, { lid, pn })
+      contact.id,
+      this.lidBackfillPatch(contact, { lid, pn, phone })
     )
   }
 

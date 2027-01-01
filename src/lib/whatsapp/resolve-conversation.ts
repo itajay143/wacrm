@@ -20,7 +20,11 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe';
+import { isUniqueViolation } from '@/lib/contacts/dedupe';
+import {
+  findContactByPhoneIdentity,
+  registerContactIdentities,
+} from '@/lib/contacts/identity';
 import { parseInternationalPhone } from '@/lib/whatsapp/phone-utils';
 import { SendMessageError } from '@/lib/whatsapp/send-message';
 import { resolveAuditUserId, ContactError } from '@/lib/api/v1/contacts';
@@ -92,9 +96,12 @@ export async function resolveConversationByPhone(
   let contactId: string;
   let contactCreated = false;
 
-  const existing = await findExistingContact(db, accountId, sanitized);
+  const existing = await findContactByPhoneIdentity(db, accountId, sanitized);
   if (existing) {
     contactId = existing.id;
+    await registerContactIdentities(db, accountId, contactId, [
+      { kind: 'phone', value: sanitized },
+    ]);
   } else {
     const { data: created, error: createErr } = await db
       .from('contacts')
@@ -111,9 +118,12 @@ export async function resolveConversationByPhone(
       // Lost a race against a concurrent inbound/API create — the
       // unique index (migration 022) rejected the duplicate. Re-resolve.
       if (isUniqueViolation(createErr)) {
-        const raced = await findExistingContact(db, accountId, sanitized);
+        const raced = await findContactByPhoneIdentity(db, accountId, sanitized);
         if (raced) {
           contactId = raced.id;
+          await registerContactIdentities(db, accountId, contactId, [
+            { kind: 'phone', value: sanitized },
+          ]);
         } else {
           throw new SendMessageError(
             'db_error',
@@ -131,6 +141,9 @@ export async function resolveConversationByPhone(
     } else {
       contactId = created.id;
       contactCreated = true;
+      await registerContactIdentities(db, accountId, contactId, [
+        { kind: 'phone', value: sanitized },
+      ]);
     }
   }
 

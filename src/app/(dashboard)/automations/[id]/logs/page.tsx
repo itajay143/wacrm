@@ -50,7 +50,7 @@ export default function AutomationLogsPage({
             .maybeSingle(),
           supabase
             .from("automation_logs")
-            .select("*, contact:contacts(id, name, phone)")
+            .select("*, contact:contacts(id, name, phone, wa_username, wa_user_id, wa_jid, wa_lid)")
             .eq("automation_id", id)
             .order("created_at", { ascending: false })
             .limit(100),

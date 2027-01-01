@@ -397,8 +397,8 @@ below with the exact external prerequisites.
   port closed. Read-only harness run against the real standalone app +
   real worker + local PG: **9 passed, 0 failed, 0 warnings, 5 skipped**
   (app.health, worker.health, app.guards 6/6 on removal / 5/5 schema-drop, db.provider_columns,
-  db.worker_tables, db.migrations 075–090 (075–089 on main plus 090 on
-  the removal branch), db.feature_schema 28/28,
+  db.worker_tables, db.migrations 075–090 on the removal branch
+  (075–089 on main plus 090; 075–091 on schema-drop), db.feature_schema 28/28,
   db.recovery, accounts.sessions; smoke checks skipped without
   `--smoke`).
 - **Embedded mode:** standalone app with
@@ -409,8 +409,11 @@ below with the exact external prerequisites.
   (001–089) replay from the Supabase-like baseline on main; the Cloud API
   removal branch adds `090_whatsapp_provider_default.sql` and all 88
   migrations (001–090) replay cleanly, with `090` idempotent (WACR-24).
-  All seven `supabase/ci/*.sql` suites pass; the WhatsApp migrations
-  075–089 re-run idempotently. Drills passed for session lease RPCs (8/8);
+  The schema-drop branch adds `091_whatsapp_cloud_api_schema_drop.sql`
+  (89 migrations, 001–091), which also replays cleanly with `091`
+  idempotent and its guard fixture passing. All seven
+  `supabase/ci/*.sql` suites pass; the WhatsApp migrations re-run
+  idempotently. Drills passed for session lease RPCs (8/8);
   session-command lease/retry (084); outbound queue
   claim/renew/defer/complete (084); broadcast cancellation (085:
   cancel result counts, broadcast/recipient/queue row states, sent-row

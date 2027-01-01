@@ -956,9 +956,12 @@ account to `cloud_api` (§6) — it is fast and non-destructive.
 - **Act:** check worker health, session status, pacing env
   (`WHATSAPP_SEND_RATE_PER_SEC`, `WHATSAPP_SEND_BURST`), and rate-limit
   errors in queue rows (`error`). If the session is disconnected, fix
-  the session; queued rows resume. To clear a stuck delivery pass, use
-  force-resume on the broadcast detail page (`/resume` with `force: true`);
-  there is no cancel endpoint.
+  the session; queued rows resume. To stop a campaign, use Cancel
+  broadcast on the detail page (`POST /api/whatsapp/broadcast/{id}/cancel`)
+  — pending recipients and active queue rows are cancelled and the
+  broadcast becomes terminal `cancelled`. To clear a stuck delivery pass
+  without cancelling, use force-resume on the broadcast detail page
+  (`/resume` with `force: true`).
 - **Inspect:** `select id, status, attempts, error, next_attempt_at from
 whatsapp_outbound_queue where status in ('queued','processing') order
 by created_at limit 50;`

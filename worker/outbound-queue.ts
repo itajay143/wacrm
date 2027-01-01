@@ -385,9 +385,44 @@ export class OutboundQueueConsumer {
   }
 
   /**
+   * True when the row belongs to a broadcast that was cancelled. The
+   * claim RPC skips cancelled broadcasts; this closes the race where a
+   * row was claimed just before the cancel landed.
+   */
+  private async isBroadcastCancelled(row: OutboundQueueRow): Promise<boolean> {
+    const broadcastId = this.broadcastIdFor(row)
+    if (!broadcastId) return false
+    try {
+      const { data, error } = await this.supabase
+        .from('broadcasts')
+        .select('status')
+        .eq('id', broadcastId)
+        .eq('account_id', row.account_id)
+        .maybeSingle()
+      if (error) {
+        this.logger.warn('checking broadcast cancellation failed', {
+          rowId: row.id,
+          broadcastId,
+          error: error.message,
+        })
+        return false
+      }
+      return (data as { status?: string } | null)?.status === 'cancelled'
+    } catch (err) {
+      this.logger.warn('checking broadcast cancellation threw', {
+        rowId: row.id,
+        broadcastId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return false
+    }
+  }
+
+  /**
    * Flip a broadcast's status once every recipient is done, scoped to
    * the queue row's account so a mismatched/cross-tenant row can never
-   * finalize another account's broadcast.
+   * finalize another account's broadcast. A cancelled broadcast is
+   * terminal and is never overwritten.
    */
   private async finalizeBroadcastIfDrained(row: OutboundQueueRow): Promise<void> {
     const broadcastId = this.broadcastIdFor(row)
@@ -395,7 +430,7 @@ export class OutboundQueueConsumer {
     try {
       const { data: broadcast, error: broadcastError } = await this.supabase
         .from('broadcasts')
-        .select('id')
+        .select('id, status')
         .eq('id', broadcastId)
         .eq('account_id', row.account_id)
         .maybeSingle()
@@ -406,6 +441,7 @@ export class OutboundQueueConsumer {
         })
         return
       }
+      if ((broadcast as { status?: string }).status === 'cancelled') return
       const countWhere = async (status: string): Promise<number> => {
         const { count } = await this.supabase
           .from('broadcast_recipients')
@@ -428,6 +464,7 @@ export class OutboundQueueConsumer {
         })
         .eq('id', broadcastId)
         .eq('account_id', row.account_id)
+        .eq('status', 'sending')
     } catch (err) {
       this.logger.warn('finalizing broadcast status failed', {
         rowId: row.id,
@@ -450,6 +487,20 @@ export class OutboundQueueConsumer {
     const rows = (data ?? []) as OutboundQueueRow[]
     let processed = 0
     for (const row of rows) {
+      // Cancelled after claim but before dispatch: never send; finish
+      // the queue row as cancelled (the recipient is already cancelled).
+      if (await this.isBroadcastCancelled(row)) {
+        const completed = await this.complete(row, 'cancelled', {
+          error: 'Broadcast cancelled',
+        })
+        this.logger.info('outbound queue row cancelled with its broadcast', {
+          rowId: row.id,
+          accountId: row.account_id,
+          kind: row.kind,
+          completed,
+        })
+        continue
+      }
       await this.pacer.acquire(row.account_id)
       const renewTimer = this.startLeaseRenewal(row)
       try {
@@ -468,6 +519,21 @@ export class OutboundQueueConsumer {
         clearInterval(renewTimer)
         const code = err instanceof WorkerError ? err.code : 'internal'
         const message = formatQueueError(err)
+        if (await this.isBroadcastCancelled(row)) {
+          // The broadcast was cancelled while this row was in flight and
+          // the send failed: keep the row + recipient cancelled instead
+          // of failing/requeueing it.
+          const completed = await this.complete(row, 'cancelled', {
+            error: message,
+          })
+          this.logger.info('outbound queue row cancelled after broadcast cancellation', {
+            rowId: row.id,
+            accountId: row.account_id,
+            kind: row.kind,
+            completed,
+          })
+          continue
+        }
         const terminal =
           TERMINAL_ERROR_CODES.has(code) ||
           (err instanceof WorkerError && err.retryable === false) ||

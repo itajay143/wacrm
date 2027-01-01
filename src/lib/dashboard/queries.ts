@@ -4,7 +4,7 @@ import type { ActivityItem } from './types'
 import { getT } from '@/lib/i18n/translate'
 import { contactDisplayName } from '@/lib/contacts/display'
 
-const BROADCAST_STATUS_KEYS = new Set(['draft', 'scheduled', 'sending', 'sent', 'failed'])
+const BROADCAST_STATUS_KEYS = new Set(['draft', 'scheduled', 'sending', 'sent', 'failed', 'cancelled'])
 
 type DB = SupabaseClient
 

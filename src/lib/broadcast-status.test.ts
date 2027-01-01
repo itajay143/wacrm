@@ -14,6 +14,7 @@ describe("getBroadcastStatus", () => {
     expect(getBroadcastStatus("sending")).toBe(broadcastStatusConfig.sending);
     expect(getBroadcastStatus("sent")).toBe(broadcastStatusConfig.sent);
     expect(getBroadcastStatus("failed")).toBe(broadcastStatusConfig.failed);
+    expect(getBroadcastStatus("cancelled")).toBe(broadcastStatusConfig.cancelled);
   });
 
   it("flags `sending` as a live/pulsing state", () => {
@@ -46,6 +47,9 @@ describe("getRecipientStatus", () => {
       recipientStatusConfig.delivered,
     );
     expect(getRecipientStatus("read")).toBe(recipientStatusConfig.read);
+    expect(getRecipientStatus("cancelled")).toBe(
+      recipientStatusConfig.cancelled,
+    );
   });
 
   it("falls back to pending on an unknown status string", () => {
@@ -80,6 +84,12 @@ describe("recipient status transitions", () => {
     ]);
     expect(allowedPredecessors("failed")).toEqual(["pending", "sent"]);
     expect(allowedPredecessors("pending")).toEqual([]);
+    // cancelled is terminal; only a still-pending recipient can be cancelled.
+    expect(allowedPredecessors("cancelled")).toEqual(["pending"]);
+    expect(isValidRecipientTransition("pending", "cancelled")).toBe(true);
+    expect(isValidRecipientTransition("sent", "cancelled")).toBe(false);
+    expect(isValidRecipientTransition("cancelled", "sent")).toBe(false);
+    expect(isValidRecipientTransition("cancelled", "failed")).toBe(false);
     for (const next of RECIPIENT_STATUSES) {
       for (const current of allowedPredecessors(next)) {
         expect(isValidRecipientTransition(current, next)).toBe(true);

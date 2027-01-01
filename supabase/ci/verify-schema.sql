@@ -678,6 +678,54 @@ BEGIN
     END IF;
   END LOOP;
 
+  -- 085: broadcast cancellation end to end.
+  IF coalesce(pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'broadcasts_status_check'
+          AND conrelid = 'public.broadcasts'::regclass)
+     ), '') NOT LIKE '%cancelled%' THEN
+    RAISE EXCEPTION
+      'broadcasts_status_check does not allow cancelled — migration 085 did not apply';
+  END IF;
+  IF coalesce(pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'broadcast_recipients_status_check'
+          AND conrelid = 'public.broadcast_recipients'::regclass)
+     ), '') NOT LIKE '%cancelled%' THEN
+    RAISE EXCEPTION
+      'broadcast_recipients_status_check does not allow cancelled — migration 085 did not apply';
+  END IF;
+  IF to_regprocedure('public.cancel_broadcast(uuid,uuid)') IS NULL THEN
+    RAISE EXCEPTION
+      'cancel_broadcast(uuid,uuid) is missing — migration 085 did not apply';
+  END IF;
+  IF pg_get_functiondef('public.cancel_broadcast(uuid,uuid)'::regprocedure)
+       NOT LIKE '%already_cancelled%' THEN
+    RAISE EXCEPTION
+      'cancel_broadcast is missing its idempotent already_cancelled path — migration 085 did not apply';
+  END IF;
+  IF pg_get_functiondef('public.claim_whatsapp_outbound_queue(text,integer,integer)'::regprocedure)
+       NOT LIKE '%cancelled%' THEN
+    RAISE EXCEPTION
+      'claim_whatsapp_outbound_queue does not skip cancelled broadcasts — migration 085 did not apply';
+  END IF;
+  IF pg_get_functiondef('public.complete_whatsapp_outbound_queue_broadcast(uuid,text,text,jsonb,text,timestamptz,uuid,uuid,uuid,text)'::regprocedure)
+       NOT LIKE '%v_effective_status%' THEN
+    RAISE EXCEPTION
+      'complete_whatsapp_outbound_queue_broadcast does not handle cancelled in-flight rows — migration 085 did not apply';
+  END IF;
+  IF pg_get_functiondef('public.dashboard_overview(integer,text)'::regprocedure)
+       NOT LIKE '%cancelled%' THEN
+    RAISE EXCEPTION
+      'dashboard_overview latestBroadcast does not include cancelled — migration 085 did not apply';
+  END IF;
+  IF has_function_privilege('anon', 'public.cancel_broadcast(uuid,uuid)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.cancel_broadcast(uuid,uuid)', 'EXECUTE')
+     OR NOT has_function_privilege('service_role', 'public.cancel_broadcast(uuid,uuid)', 'EXECUTE') THEN
+    RAISE EXCEPTION
+      'cancel_broadcast grants are wrong — migration 085 did not apply';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

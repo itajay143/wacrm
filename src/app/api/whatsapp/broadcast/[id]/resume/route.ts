@@ -24,7 +24,10 @@ import {
   enqueueBroadcastPlan,
   finalizeBroadcastStatus,
 } from '@/lib/whatsapp/broadcast-core';
-import { cancelActiveBroadcastQueueRows } from '@/lib/whatsapp/broadcast-queue';
+import {
+  BroadcastQueueError,
+  cancelActiveBroadcastQueueRows,
+} from '@/lib/whatsapp/broadcast-queue';
 import {
   claimBroadcastDelivery,
   markBroadcastSending,
@@ -183,6 +186,13 @@ export async function POST(
       if (error.code === 'nothing_to_resume' && claimedId) {
         await finalizeBroadcastStatus(supabaseAdmin(), claimedId).catch(() => {});
       }
+      return NextResponse.json(
+        { error: error.message, code: error.code },
+        { status: error.status }
+      );
+    }
+    if (error instanceof BroadcastQueueError) {
+      // A cancel raced the resume between planning and enqueueing.
       return NextResponse.json(
         { error: error.message, code: error.code },
         { status: error.status }

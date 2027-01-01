@@ -310,6 +310,33 @@ describe('finalizeBroadcastStatus', () => {
     );
     expect(writes.update?.status).toBe('sent');
   });
+
+  it('only updates broadcasts still in sending, so cancelled/terminal statuses are never overwritten', async () => {
+    const filters: Record<string, unknown> = {};
+    let update: Record<string, unknown> | undefined;
+    const db = {
+      from(table: string) {
+        const b: Record<string, unknown> = {
+          select: () => b,
+          update: (row: Record<string, unknown>) => {
+            if (table === 'broadcasts') update = row;
+            return b;
+          },
+          eq: (col: string, val: unknown) => {
+            if (table === 'broadcasts') filters[col] = val;
+            return b;
+          },
+          then: (resolve: (r: { count: number; error: null }) => unknown) =>
+            resolve({ count: 0, error: null }),
+        };
+        return b;
+      },
+    } as unknown as SupabaseClient;
+
+    await finalizeBroadcastStatus(db, 'b-1');
+    expect(update?.status).toBe('sent');
+    expect(filters).toEqual({ id: 'b-1', status: 'sending' });
+  });
 });
 
 describe('createBroadcast Cloud API credential validation', () => {

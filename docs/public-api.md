@@ -55,7 +55,7 @@ it. Grant the minimum.
 | `contacts:write`     | Create and update contacts               |
 | `conversations:read` | List and read conversations              |
 | `broadcasts:read`    | Read broadcast status and delivery counts |
-| `broadcasts:send`    | Launch broadcast campaigns               |
+| `broadcasts:send`    | Launch and cancel broadcast campaigns    |
 | `webhooks:manage`    | Register and manage outbound webhooks    |
 
 A key with **no scopes** still authenticates and can call
@@ -383,17 +383,60 @@ exist in the account's local library (`template_not_found` 400;
 ### `GET /api/v1/broadcasts/{id}`
 
 Broadcast status + counts. Scope: `broadcasts:read` (or
-`broadcasts:send`, so a launch key can poll its own campaigns). `status` moves
-`sending` → `sent`; `delivered_count` / `read_count` keep climbing as
-delivery receipts arrive (Meta webhooks for Cloud API accounts, the
-worker's receipt events for WhatsApp Web accounts). `404` for another
-account's broadcast.
+`broadcasts:send`, so a launch key can poll its own campaigns). `status`
+moves `sending` → `sent` / `failed` / `cancelled` (see cancel below);
+`delivered_count` / `read_count` keep climbing as delivery receipts
+arrive (Meta webhooks for Cloud API accounts, the worker's receipt
+events for WhatsApp Web accounts). `404` for another account's broadcast.
 
 For Cloud API accounts the fan-out runs in the request's background
 `after()` window; for WhatsApp Web accounts the recipients are queued
 and sent by the worker with per-account pacing, so a large broadcast
 takes longer to drain but survives restarts. The response shape and the
 status ladder are the same for both.
+
+### `POST /api/v1/broadcasts/{id}/cancel`
+
+Cancel an active or queued broadcast. Scope: `broadcasts:send`.
+Idempotent — cancelling an already-cancelled broadcast returns `200`
+with `already_cancelled: true` and changes nothing.
+
+Cancellation takes effect atomically: pending recipients become
+`cancelled` and will not be messaged, queued (and in-flight) queue rows
+become `cancelled`, and the broadcast becomes `cancelled`. Messages
+already sent are preserved in broadcast history and their statuses
+(`sent` / `delivered` / `read` / `replied`) are untouched. A message
+already in flight when cancel lands either completes as `sent` (the
+message left the device) or stays `cancelled` if it was not sent —
+never both, and never resent. A cancelled broadcast is terminal: it
+cannot be resumed or force-resumed. A finished broadcast (`sent` or
+`failed`) cannot be cancelled.
+
+```bash
+curl -X POST https://your-crm.example.com/api/v1/broadcasts/3f2b8c1e-…/cancel \
+  -H "Authorization: Bearer wacrm_live_xxx"
+```
+
+Response (`200`):
+
+```json
+{
+  "data": {
+    "broadcast_id": "…",
+    "status": "cancelled",
+    "already_cancelled": false,
+    "cancelled_recipients": 12,
+    "cancelled_queue_rows": 12,
+    "in_flight": 1
+  }
+}
+```
+
+`in_flight` is the number of queue rows that were being sent when
+cancel ran. Errors: `404 not_found` for a missing or another account's
+broadcast; `409 not_cancellable` for a `sent` / `failed` broadcast.
+`cancelled` recipients are not counted in `sent_count` / `failed_count`;
+`total_recipients` still includes them.
 
 ## Providers
 
@@ -442,8 +485,13 @@ API hides the choice behind the same contract:
   (status, opaque `whatsapp_message_id`, error) and finalizes the
   broadcast to `sent` / `failed` once no recipient is left pending.
   Queue rows survive restarts and retry retryable failures with
-  exponential backoff. Poll `GET /api/v1/broadcasts/{id}` the same way
-  for both.
+  exponential backoff. `POST /api/v1/broadcasts/{id}/cancel` works for
+  both providers: it cancels pending recipients and active queue rows,
+  stops further sends, keeps already-sent messages, and leaves the
+  broadcast in the terminal `cancelled` status. The worker's claim
+  query skips rows of cancelled broadcasts, so a cancelled campaign is
+  never picked up again. Poll `GET /api/v1/broadcasts/{id}` the same
+  way for both.
 - **Inbound events.** `message.received`, `message.status_updated` and
   `conversation.created` come from the shared inbound pipeline with the
   same payload shapes for both providers — including

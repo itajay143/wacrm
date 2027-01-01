@@ -34,7 +34,7 @@ export const SCOPE_DESCRIPTIONS: Record<ApiScope, string> = {
   'contacts:write': 'Create and update contacts',
   'conversations:read': 'List and read conversations',
   'broadcasts:read': 'Read broadcast status and delivery counts',
-  'broadcasts:send': 'Launch broadcast campaigns',
+  'broadcasts:send': 'Launch and cancel broadcast campaigns',
   'webhooks:manage': 'Register and manage outbound event webhooks',
 };
 

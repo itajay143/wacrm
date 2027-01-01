@@ -23,6 +23,28 @@ export interface StatusDisplay {
   pulse?: boolean;
 }
 
+export const CANCELLABLE_BROADCAST_STATUSES = [
+  "draft",
+  "scheduled",
+  "sending",
+] as const;
+
+export const TERMINAL_BROADCAST_STATUSES = [
+  "sent",
+  "failed",
+  "cancelled",
+] as const;
+
+/** Active or queued broadcasts can be cancelled; terminal ones cannot. */
+export function isBroadcastCancellable(status: string): boolean {
+  return (CANCELLABLE_BROADCAST_STATUSES as readonly string[]).includes(status);
+}
+
+/** Terminal statuses are final — cancel, resume and finalization leave them alone. */
+export function isTerminalBroadcastStatus(status: string): boolean {
+  return (TERMINAL_BROADCAST_STATUSES as readonly string[]).includes(status);
+}
+
 export const broadcastStatusConfig: Record<BroadcastStatus, StatusDisplay> = {
   draft: {
     label: "draft",
@@ -44,6 +66,10 @@ export const broadcastStatusConfig: Record<BroadcastStatus, StatusDisplay> = {
   failed: {
     label: "failed",
     classes: "bg-red-500/10 text-red-400 border-red-500/20",
+  },
+  cancelled: {
+    label: "cancelled",
+    classes: "bg-slate-500/10 text-muted-foreground border-slate-500/20",
   },
 };
 
@@ -71,6 +97,10 @@ export const recipientStatusConfig: Record<RecipientStatus, StatusDisplay> = {
   failed: {
     label: "failed",
     classes: "bg-red-500/10 text-red-400 border-red-500/20",
+  },
+  cancelled: {
+    label: "cancelled",
+    classes: "bg-slate-500/10 text-muted-foreground border-slate-500/20",
   },
 };
 
@@ -100,6 +130,7 @@ export const RECIPIENT_STATUSES: readonly RecipientStatus[] = [
   "read",
   "replied",
   "failed",
+  "cancelled",
 ];
 
 const RECIPIENT_SUCCESS_LADDER: readonly RecipientStatus[] = [
@@ -123,6 +154,8 @@ export function isValidRecipientTransition(
   current: RecipientStatus,
   incoming: RecipientStatus
 ): boolean {
+  if (incoming === "cancelled") return current === "pending";
+  if (current === "cancelled") return false;
   if (incoming === "failed") {
     return RECIPIENT_STATUSES_THAT_CAN_FAIL.includes(current);
   }

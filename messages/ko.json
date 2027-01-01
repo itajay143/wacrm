@@ -95,7 +95,8 @@
           "scheduled": "예약됨",
           "sending": "전송 중",
           "sent": "전송됨",
-          "failed": "실패"
+          "failed": "실패",
+          "cancelled": "취소됨"
         },
         "automationFailed": "자동화 \"{name}\" 실행 실패: {who}",
         "automationTriggered": "자동화 \"{name}\" 실행됨: {who}",
@@ -973,7 +974,8 @@
       "delivered": "전달됨",
       "read": "읽음",
       "replied": "응답함",
-      "unknown": "알 수 없음"
+      "unknown": "알 수 없음",
+      "cancelled": "취소됨"
     },
     "detail": {
       "backToBroadcasts": "브로드캐스트로 돌아가기",
@@ -1029,7 +1031,17 @@
       "queueStalledTitle": "백그라운드 전송이 멈춘 것 같습니다",
       "queueStalledHint": "{count}개 메시지가 대기 중이지만 진행되지 않고 있습니다. 강제 재개는 다시 대기열에 넣습니다. 이미 전송 중인 메시지는 두 번 전달될 수 있습니다.",
       "forceResume": "강제 재개",
-      "toastForceResumeStarted": "수신자 {count}명을 다시 대기열에 넣었습니다."
+      "toastForceResumeStarted": "수신자 {count}명을 다시 대기열에 넣었습니다.",
+      "cancelBroadcast": "브로드캐스트 취소",
+      "cancelHover": "이 브로드캐스트를 중지하고 대기 중인 수신자를 취소합니다",
+      "cancelPrompt": "{count, plural, =1 {대기 중인 수신자 1명에게 메시지가 전송되지 않습니다.} other {대기 중인 수신자 #명에게 메시지가 전송되지 않습니다.}} 이 작업은 되돌릴 수 없습니다.",
+      "cancelPromptNoPending": "이 브로드캐스트가 취소됨으로 표시됩니다. 이 작업은 되돌릴 수 없습니다.",
+      "cancelConfirm": "예, 취소",
+      "cancelling": "취소 중…",
+      "toastCancelled": "브로드캐스트가 취소되었습니다. {count, plural, =1 {대기 중인 수신자 1명이} other {대기 중인 수신자 #명이}} 전송되지 않았습니다.",
+      "toastAlreadyCancelled": "이 브로드캐스트는 이미 취소되었습니다.",
+      "toastCancelFailed": "취소할 수 없습니다: {error}",
+      "cancelledNotice": "이 브로드캐스트는 취소되었습니다. {count, plural, =1 {수신자 1명에게} other {수신자 #명에게}} 전송되지 않았습니다."
     },
     "new": {
       "title": "새 브로드캐스트",
@@ -1047,7 +1059,8 @@
       "toastDraftSaved": "초안이 저장되었습니다",
       "broadcastFailed": "브로드캐스트 실패",
       "toastSendTakenOver": "다른 전송 작업이 이 브로드캐스트를 넘겨받아 이 탭에서는 전송을 중단했습니다. 브로드캐스트를 열어 진행 상황을 확인하세요.",
-      "toastSendInterrupted": "서버 연결이 끊겨 전송이 중단되었습니다. 브로드캐스트를 열고 이어서 발송을 눌러 남은 수신자에게 보내세요. 버튼은 5분 이내에 표시됩니다."
+      "toastSendInterrupted": "서버 연결이 끊겨 전송이 중단되었습니다. 브로드캐스트를 열고 이어서 발송을 눌러 남은 수신자에게 보내세요. 버튼은 5분 이내에 표시됩니다.",
+      "toastSendCancelled": "브로드캐스트가 취소되어 전송이 중지되었습니다."
     },
     "wizard": {
       "next": "다음",
@@ -3128,7 +3141,8 @@
       "templateNotFoundLocal": "로컬에서 템플릿을 찾을 수 없습니다. 방송을 보내기 전에 설정 → 템플릿에서 만드세요.",
       "broadcastNotFound": "이 계정의 브로드캐스트를 찾을 수 없습니다",
       "invalidRecipient": "하나 이상의 수신자가 이 브로드캐스트에 속하지 않습니다",
-      "invalidScope": "scope는 pending, failed, all 중 하나여야 합니다"
+      "invalidScope": "scope는 pending, failed, all 중 하나여야 합니다",
+      "broadcastCancelled": "이 브로드캐스트는 취소되어 대기열에 추가할 수 없습니다"
     },
     "whatsappConfig": {
       "fetchFailed": "설정을 가져오지 못했습니다",

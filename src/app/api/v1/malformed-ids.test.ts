@@ -18,6 +18,7 @@ import {
   PATCH as patchContact,
 } from './contacts/[id]/route';
 import { GET as getBroadcast } from './broadcasts/[id]/route';
+import { POST as cancelBroadcast } from './broadcasts/[id]/cancel/route';
 import {
   GET as getWebhook,
   PATCH as patchWebhook,
@@ -43,6 +44,10 @@ describe('v1 [id] routes with a non-UUID id', () => {
     ['GET contacts/{id}', () => getContact(req(), params)],
     ['PATCH contacts/{id}', () => patchContact(req('PATCH', { name: 'x' }), params)],
     ['GET broadcasts/{id}', () => getBroadcast(req(), params)],
+    [
+      'POST broadcasts/{id}/cancel',
+      () => cancelBroadcast(req('POST'), params),
+    ],
     ['GET webhooks/{id}', () => getWebhook(req(), params)],
     [
       'PATCH webhooks/{id}',

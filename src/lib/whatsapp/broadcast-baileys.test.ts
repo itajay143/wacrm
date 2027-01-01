@@ -255,7 +255,12 @@ describe('deliverBroadcast — Baileys provider', () => {
           return b;
         };
         b.eq = () => b;
+        b.neq = () => b;
         b.select = () => b;
+        b.maybeSingle = async () => ({
+          data: table === 'broadcasts' ? { status: 'sending' } : null,
+          error: null,
+        });
         b.then = (resolve: (r: { count: number; error: null }) => unknown) =>
           resolve({ count: 0, error: null });
         return b;
@@ -282,6 +287,86 @@ describe('deliverBroadcast — Baileys provider', () => {
       status: 'sent',
       whatsapp_message_id: 'wamid.1',
     });
+  });
+
+  it('stops the Cloud API fan-out when the broadcast is cancelled', async () => {
+    h.getTransport.mockResolvedValue({
+      provider: 'cloud_api',
+      sendTemplate: h.sendTemplate,
+    });
+    const updates: Record<string, unknown>[] = [];
+    const db = {
+      from: (table: string) => {
+        const b: Record<string, unknown> = {};
+        b.update = (row: Record<string, unknown>) => {
+          if (table === 'broadcast_recipients') updates.push(row);
+          return b;
+        };
+        b.eq = () => b;
+        b.neq = () => b;
+        b.select = () => b;
+        b.maybeSingle = async () => ({
+          data: table === 'broadcasts' ? { status: 'cancelled' } : null,
+          error: null,
+        });
+        b.then = (resolve: (r: { count: number; error: null }) => unknown) =>
+          resolve({ count: 0, error: null });
+        return b;
+      },
+    } as unknown as SupabaseClient;
+
+    await deliverBroadcast(db, {
+      ...plan,
+      provider: 'cloud_api',
+      phoneNumberId: 'pn-1',
+      accessToken: 'tok',
+    });
+
+    expect(h.sendTemplate).not.toHaveBeenCalled();
+    expect(updates).toEqual([]);
+  });
+
+  it('stops before the next Cloud API recipient when cancel lands mid-pass', async () => {
+    h.getTransport.mockResolvedValue({
+      provider: 'cloud_api',
+      sendTemplate: h.sendTemplate,
+    });
+    let statusReads = 0;
+    const updates: Record<string, unknown>[] = [];
+    const db = {
+      from: (table: string) => {
+        const b: Record<string, unknown> = {};
+        b.update = (row: Record<string, unknown>) => {
+          if (table === 'broadcast_recipients') updates.push(row);
+          return b;
+        };
+        b.eq = () => b;
+        b.neq = () => b;
+        b.select = () => b;
+        b.maybeSingle = async () => {
+          if (table !== 'broadcasts') return { data: null, error: null };
+          statusReads++;
+          return {
+            data: { status: statusReads === 1 ? 'sending' : 'cancelled' },
+            error: null,
+          };
+        };
+        b.then = (resolve: (r: { count: number; error: null }) => unknown) =>
+          resolve({ count: 0, error: null });
+        return b;
+      },
+    } as unknown as SupabaseClient;
+
+    await deliverBroadcast(db, {
+      ...plan,
+      provider: 'cloud_api',
+      phoneNumberId: 'pn-1',
+      accessToken: 'tok',
+    });
+
+    expect(h.sendTemplate).toHaveBeenCalledTimes(1);
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({ status: 'sent' });
   });
 });
 

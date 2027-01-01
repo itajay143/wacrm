@@ -215,6 +215,32 @@ export async function enqueueBroadcastRecipients(
     return { enqueued: 0, requeued: 0, skipped: 0 };
   }
 
+  // A cancelled broadcast is terminal — never enqueue new rows for it
+  // (a cancel can race a resume/queue request). The worker's claim RPC
+  // also skips cancelled broadcasts as a database-level backstop.
+  if (input.broadcastId) {
+    const { data: broadcast, error: bcError } = await db
+      .from('broadcasts')
+      .select('status')
+      .eq('id', input.broadcastId)
+      .eq('account_id', input.accountId)
+      .maybeSingle();
+    if (bcError) {
+      throw new BroadcastQueueError(
+        'internal',
+        `Failed to read broadcast: ${bcError.message}`,
+        500,
+      );
+    }
+    if ((broadcast as { status?: string } | null)?.status === 'cancelled') {
+      throw new BroadcastQueueError(
+        'broadcast_cancelled',
+        'This broadcast was cancelled and cannot be queued',
+        409,
+      );
+    }
+  }
+
   const baseItems = input.recipients.map((recipient) => {
     const key =
       input.broadcastId && recipient.recipientRowId
@@ -438,12 +464,19 @@ export async function enqueuePendingBroadcastRecipients(
 ): Promise<EnqueuePendingResult> {
   const { data: broadcast, error: bcError } = await db
     .from('broadcasts')
-    .select('id, template_name, template_language')
+    .select('id, status, template_name, template_language')
     .eq('id', params.broadcastId)
     .eq('account_id', params.accountId)
     .maybeSingle();
   if (bcError || !broadcast) {
     throw new BroadcastQueueError('not_found', 'Broadcast not found', 404);
+  }
+  if ((broadcast as { status?: string }).status === 'cancelled') {
+    throw new BroadcastQueueError(
+      'broadcast_cancelled',
+      'This broadcast was cancelled and cannot be queued',
+      409,
+    );
   }
 
   const { data: config, error: configError } = await db
@@ -714,8 +747,10 @@ export async function getBroadcastQueueStatus(
     ['status', 'pending'],
   ]);
 
+  const row = broadcast as BroadcastStatusRow;
+  const cancelled = row.status === 'cancelled';
   let stale = false;
-  if (counts.queued + counts.processing > 0) {
+  if (!cancelled && counts.queued + counts.processing > 0) {
     const { data: activeRows } = await db
       .from(OUTBOUND_QUEUE_TABLE)
       .select('status, next_attempt_at, lease_until')
@@ -740,7 +775,6 @@ export async function getBroadcastQueueStatus(
     });
   }
 
-  const row = broadcast as BroadcastStatusRow;
   return {
     provider,
     broadcast: {
@@ -758,7 +792,7 @@ export async function getBroadcastQueueStatus(
       total: QUEUE_STATUSES.reduce((sum, s) => sum + counts[s], 0),
     },
     pending_recipients: pendingRecipients,
-    done: counts.queued === 0 && counts.processing === 0,
+    done: cancelled || (counts.queued === 0 && counts.processing === 0),
     stale,
   };
 }

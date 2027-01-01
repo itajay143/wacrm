@@ -36,11 +36,15 @@ export async function finalizeBroadcastStatus(
     .select('id', { count: 'exact', head: true })
     .eq('broadcast_id', broadcastId);
 
+  // Only a broadcast still in `sending` may be finalized. Cancelled is
+  // terminal and must never be flipped to sent/failed; a retry pass on
+  // an already-settled broadcast keeps its existing terminal status.
   await db
     .from('broadcasts')
     .update({
       status: failed > 0 && failed === (total ?? 0) ? 'failed' : 'sent',
       updated_at: new Date().toISOString(),
     })
-    .eq('id', broadcastId);
+    .eq('id', broadcastId)
+    .eq('status', 'sending');
 }

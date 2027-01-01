@@ -46,15 +46,17 @@ import type {
 } from '../src/lib/whatsapp/events'
 import type { InteractiveMessagePayload } from '../src/lib/whatsapp/interactive'
 import type { MessageTemplate } from '../src/types'
-import type {
-  SessionStatus,
-  WorkerSessionSnapshot,
-  WorkerSendResult,
+import {
+  isTerminalSessionStatus,
+  type SessionStatus,
+  type WorkerSessionSnapshot,
+  type WorkerSendResult,
 } from '../src/lib/whatsapp/worker-protocol'
 import { explainDisconnectReason } from '../src/lib/whatsapp/baileys-errors'
 import {
   buildBaileysInteractiveContent,
   buildNumberedInteractiveFallback,
+  numberedOptionsForPayload,
 } from '../src/lib/whatsapp/baileys-interactive'
 import { isLidJid, isPnJid, normalizeJid, parseJid } from '../src/lib/whatsapp/jid'
 import { normalizeProviderMessageKey } from '../src/lib/whatsapp/message-keys'
@@ -65,7 +67,7 @@ import {
   normalizeMessagesUpsert,
   normalizeReactionEvents,
   normalizeStatusEvents,
-  quotedNumericReplyStanzaId,
+  numericReplyCandidate,
 } from './event-normalizer'
 import { createBaileysLogger, type WorkerLogger } from './logger'
 import {
@@ -128,6 +130,15 @@ export interface BaileysSessionDeps {
   }): Promise<MessageTemplate | null>
   /** Persist a newly learned LID ↔ PN mapping onto the contact row. */
   onLidMapping?(mapping: { lid: string; pn: string }): void | Promise<void>
+  /** Look up the last outbound interactive prompt for a chat (DB fallback). */
+  lookupLastInteractivePrompt?(
+    accountId: string,
+    chatJid: string
+  ): Promise<InteractiveMessagePayload | null>
+  /** Active window for unquoted numeric replies (default 24h). */
+  promptTtlMs?: number
+  /** Notify the manager when the session reaches a terminal status. */
+  onTerminal?(): void | Promise<void>
   makeSocket?: (config: UserFacingSocketConfig) => WASocket
   now?: () => number
   random?: () => number
@@ -222,6 +233,24 @@ function loginFailureMessage(failure: LoginFailure | null | undefined): string |
   }
 }
 
+const DEFAULT_PROMPT_TTL_MS = 24 * 60 * 60 * 1000
+
+function chatPromptKeys(jid: string | null | undefined): string[] {
+  const parsed = parseJid(jid)
+  if (!parsed || (parsed.kind !== 'pn' && parsed.kind !== 'lid')) return []
+  const normalized = normalizeJid(parsed.raw)
+  const keys = new Set<string>()
+  if (normalized) keys.add(normalized)
+  keys.add(`${parsed.kind}:${parsed.user}`)
+  if (parsed.user) keys.add(parsed.user)
+  return [...keys]
+}
+
+interface TrackedPrompt {
+  payload: InteractiveMessagePayload
+  sentAt: number
+}
+
 export class BaileysSession {
   readonly accountId: string
   private readonly configOwnerUserId: string
@@ -237,6 +266,9 @@ export class BaileysSession {
   private readonly loadOutboundMedia?: BaileysSessionDeps['loadOutboundMedia']
   private readonly loadTemplate?: BaileysSessionDeps['loadTemplate']
   private readonly onLidMapping?: BaileysSessionDeps['onLidMapping']
+  private readonly onTerminal?: BaileysSessionDeps['onTerminal']
+  private readonly lookupLastInteractivePrompt?: BaileysSessionDeps['lookupLastInteractivePrompt']
+  private readonly promptTtlMs: number
   private readonly makeSocket: (config: UserFacingSocketConfig) => WASocket
   private readonly now: () => number
   private readonly random: () => number
@@ -266,6 +298,9 @@ export class BaileysSession {
   private loginFailure: LoginFailure | null = null
   private inboundChain: Promise<void> = Promise.resolve()
   private readonly messageCache = new Map<string, WAMessage>()
+  private readonly promptByChat = new Map<string, TrackedPrompt>()
+  private readonly promptByMessage = new Map<string, TrackedPrompt>()
+  private terminalNotified = false
 
   constructor(deps: BaileysSessionDeps) {
     this.accountId = deps.accountId
@@ -282,6 +317,9 @@ export class BaileysSession {
     this.loadOutboundMedia = deps.loadOutboundMedia
     this.loadTemplate = deps.loadTemplate
     this.onLidMapping = deps.onLidMapping
+    this.onTerminal = deps.onTerminal
+    this.lookupLastInteractivePrompt = deps.lookupLastInteractivePrompt
+    this.promptTtlMs = deps.promptTtlMs ?? DEFAULT_PROMPT_TTL_MS
     this.makeSocket = deps.makeSocket ?? ((config) => makeWASocket(config))
     this.now = deps.now ?? (() => Date.now())
     this.random = deps.random ?? (() => Math.random())
@@ -380,17 +418,16 @@ export class BaileysSession {
       last_error: null,
     })
 
-    try {
-      await this.sock.connect()
-    } catch (err) {
-      // The connection.update 'close' handler owns reconnect/terminal
-      // decisions; connect() rejecting is expected when the connection
-      // closes before opening.
+    // Do not await sock.connect(): it resolves only after the connection
+    // opens (or rejects when it closes), which for a new pairing means
+    // waiting for a QR scan. The connect RPC returns once the socket is
+    // started; QR/connected/error state flows through connection.update.
+    void Promise.resolve(this.sock.connect()).catch((err) => {
       this.logger.debug('socket connect promise rejected', {
         accountId: this.accountId,
         error: err instanceof Error ? err.message : String(err),
       })
-    }
+    })
   }
 
   private attachListeners(sock: WASocket): void {
@@ -425,13 +462,17 @@ export class BaileysSession {
     })
     ev.on('messages.update', (updates: BaileysEventMap['messages.update']) => {
       if (!isCurrent()) return
-      this.handleStatusUpdates({ updates })
+      this.enqueueInbound(async () => {
+        this.handleStatusUpdates({ updates })
+      })
     })
     ev.on(
       'message-receipt.update',
       (receipts: BaileysEventMap['message-receipt.update']) => {
         if (!isCurrent()) return
-        this.handleStatusUpdates({ receipts })
+        this.enqueueInbound(async () => {
+          this.handleStatusUpdates({ receipts })
+        })
       }
     )
     ev.on(
@@ -441,6 +482,65 @@ export class BaileysSession {
         this.handleLidMapping(mapping)
       }
     )
+  }
+
+  private rememberPrompt(
+    payload: InteractiveMessagePayload,
+    jid: string,
+    messageId?: string | null
+  ): void {
+    if (numberedOptionsForPayload(payload).length === 0) return
+    const entry: TrackedPrompt = { payload, sentAt: this.now() }
+    for (const key of chatPromptKeys(jid)) {
+      this.promptByChat.delete(key)
+      this.promptByChat.set(key, entry)
+    }
+    if (messageId) {
+      this.promptByMessage.delete(messageId)
+      this.promptByMessage.set(messageId, entry)
+    }
+    while (this.promptByChat.size > 1000) {
+      const oldest = this.promptByChat.keys().next().value
+      if (oldest === undefined) break
+      this.promptByChat.delete(oldest)
+    }
+    while (this.promptByMessage.size > 500) {
+      const oldest = this.promptByMessage.keys().next().value
+      if (oldest === undefined) break
+      this.promptByMessage.delete(oldest)
+    }
+  }
+
+  private findPromptForMessage(messageId: string): InteractiveMessagePayload | null {
+    const entry = this.promptByMessage.get(messageId)
+    if (!entry) return null
+    if (this.now() - entry.sentAt > this.promptTtlMs) {
+      this.promptByMessage.delete(messageId)
+      return null
+    }
+    return entry.payload
+  }
+
+  private findPromptForChat(
+    jids: Array<string | null | undefined>
+  ): InteractiveMessagePayload | null {
+    for (const jid of jids) {
+      for (const key of chatPromptKeys(jid)) {
+        const entry = this.promptByChat.get(key)
+        if (!entry) continue
+        if (this.now() - entry.sentAt > this.promptTtlMs) {
+          this.promptByChat.delete(key)
+          continue
+        }
+        return entry.payload
+      }
+    }
+    return null
+  }
+
+  private clearPrompts(): void {
+    this.promptByChat.clear()
+    this.promptByMessage.clear()
   }
 
   private cacheMessage(message: WAMessage | null | undefined): void {
@@ -513,6 +613,10 @@ export class BaileysSession {
         string,
         InteractiveMessagePayload
       > = {}
+      const interactivePayloadByMessageId: Record<
+        string,
+        InteractiveMessagePayload
+      > = {}
       const messages = Array.isArray(upsert?.messages) ? upsert.messages : []
       const downloadContext: DownloadMediaMessageContext = {
         reuploadRequest: (message: WAMessage) =>
@@ -544,21 +648,51 @@ export class BaileysSession {
           if (media) mediaByMessageId[key.id] = media
         }
 
-        const stanzaId = quotedNumericReplyStanzaId(message)
-        if (stanzaId && this.lookupQuotedInteractivePayload) {
-          try {
-            const payload = await this.lookupQuotedInteractivePayload(
-              this.accountId,
-              stanzaId
-            )
-            if (payload) {
-              quotedInteractivePayloadByStanzaId[stanzaId] = payload
+        const candidate = numericReplyCandidate(message)
+        if (candidate?.stanzaId) {
+          const cached = this.findPromptForMessage(candidate.stanzaId)
+          if (cached) {
+            quotedInteractivePayloadByStanzaId[candidate.stanzaId] = cached
+          } else if (this.lookupQuotedInteractivePayload) {
+            try {
+              const payload = await this.lookupQuotedInteractivePayload(
+                this.accountId,
+                candidate.stanzaId
+              )
+              if (payload) {
+                quotedInteractivePayloadByStanzaId[candidate.stanzaId] = payload
+              }
+            } catch (err) {
+              this.logger.warn('quoted interactive payload lookup failed', {
+                accountId: this.accountId,
+                error: err instanceof Error ? err.message : String(err),
+              })
             }
-          } catch (err) {
-            this.logger.warn('quoted interactive payload lookup failed', {
-              accountId: this.accountId,
-              error: err instanceof Error ? err.message : String(err),
-            })
+          }
+        } else if (candidate && key.id) {
+          let payload = this.findPromptForChat([
+            key.remoteJid,
+            key.remoteJidAlt,
+          ])
+          if (!payload && this.lookupLastInteractivePrompt) {
+            for (const jid of [key.remoteJid, key.remoteJidAlt]) {
+              if (!jid) continue
+              try {
+                payload = await this.lookupLastInteractivePrompt(
+                  this.accountId,
+                  jid
+                )
+              } catch (err) {
+                this.logger.warn('last interactive prompt lookup failed', {
+                  accountId: this.accountId,
+                  error: err instanceof Error ? err.message : String(err),
+                })
+              }
+              if (payload) break
+            }
+          }
+          if (payload) {
+            interactivePayloadByMessageId[key.id] = payload
           }
         }
       }
@@ -569,6 +703,7 @@ export class BaileysSession {
         nowMs: this.now,
         mediaByMessageId,
         quotedInteractivePayloadByStanzaId,
+        interactivePayloadByMessageId,
         includeAppend,
       })
       if (events.length > 0) {
@@ -637,6 +772,22 @@ export class BaileysSession {
   private setStatus(status: SessionStatus): void {
     this.status = status
     this.updatedAt = new Date(this.now()).toISOString()
+    if (!isTerminalSessionStatus(status)) {
+      this.terminalNotified = false
+      return
+    }
+    if (this.stopping || this.terminalNotified) return
+    this.terminalNotified = true
+    const notify = this.onTerminal
+    if (!notify) return
+    void Promise.resolve()
+      .then(() => notify())
+      .catch((err) => {
+        this.logger.warn('terminal session notification failed', {
+          accountId: this.accountId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
   }
 
   private async persistPatch(patch: SessionPersistPatch): Promise<void> {
@@ -998,6 +1149,7 @@ export class BaileysSession {
     this.phoneE164 = null
     this.pushName = null
     this.messageCache.clear()
+    this.clearPrompts()
   }
 
   /** Ends the socket and closes the auth state without deleting creds. */
@@ -1138,6 +1290,7 @@ export class BaileysSession {
     }
     await this.stopSocketKeepCreds()
     this.messageCache.clear()
+    this.clearPrompts()
   }
 
   private requireConnected(): WASocket {
@@ -1315,9 +1468,33 @@ export class BaileysSession {
     return this.resultFromSent(sent, jid)
   }
 
-  async sendTyping(input: { to: string }): Promise<void> {
+  async sendTyping(input: { to: string; messageId?: string }): Promise<void> {
     const sock = this.requireConnected()
     const jid = resolveRecipientJid(input.to)
+    if (input.messageId) {
+      let key: WAMessageKey | null = null
+      const stored = this.lookupMessageKey
+        ? await this.lookupMessageKey(this.accountId, input.messageId)
+        : null
+      if (stored) {
+        key = {
+          remoteJid: stored.remoteJid,
+          id: stored.id,
+          fromMe: stored.fromMe,
+          ...(stored.participant ? { participant: stored.participant } : {}),
+        }
+      } else {
+        key = { remoteJid: jid, id: input.messageId, fromMe: false }
+      }
+      try {
+        await sock.readMessages([key])
+      } catch (err) {
+        this.logger.debug('read receipt failed', {
+          accountId: this.accountId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }
     try {
       await sock.sendPresenceUpdate('composing', jid)
     } catch (err) {
@@ -1428,8 +1605,9 @@ export class BaileysSession {
       native as unknown as Record<string, unknown>,
       contextInfo
     ) as unknown as AnyMessageContent
+    let result: WorkerSendResult
     try {
-      return await this.sendContent(jid, nativeContent, 'send')
+      result = await this.sendContent(jid, nativeContent, 'send')
     } catch (err) {
       if (!this.canFallbackInteractive(err)) throw err
       this.logger.warn(
@@ -1446,8 +1624,10 @@ export class BaileysSession {
         { text: fallback.text },
         contextInfo
       ) as AnyMessageContent
-      return this.sendContent(jid, fallbackContent, 'send')
+      result = await this.sendContent(jid, fallbackContent, 'send')
     }
+    this.rememberPrompt(payload, jid, result.key?.id)
+    return result
   }
 
   async sendInteractive(input: {
@@ -1541,6 +1721,21 @@ export class BaileysSession {
           buttons: part.buttons,
         }
         result = await this.sendInteractivePayload(jid, payload, contextInfo)
+      }
+      if (
+        rendered.numbered &&
+        rendered.quickReplies.length > 0 &&
+        part.type !== 'buttons'
+      ) {
+        this.rememberPrompt(
+          {
+            kind: 'buttons',
+            body: rendered.body,
+            buttons: rendered.quickReplies,
+          },
+          jid,
+          result.key?.id
+        )
       }
       contextInfo = null
       if (!firstResult) firstResult = result

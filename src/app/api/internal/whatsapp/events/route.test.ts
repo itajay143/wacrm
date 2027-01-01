@@ -243,20 +243,22 @@ describe('POST /api/internal/whatsapp/events processing', () => {
     ])
   })
 
-  it('returns 500 with the processed count when the pipeline fails mid-batch', async () => {
+  it('keeps processing after a mid-batch failure and reports only the failed index', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     pipeline.processInboundEvent
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error('constraint violation'))
+      .mockResolvedValueOnce(undefined)
     const res = await POST(
       request({ events: [messageEvent(), reactionEvent(), statusEvent()] })
     )
-    expect(res.status).toBe(500)
+    expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
-      error: 'Event processing failed',
-      processed: 1,
+      ok: true,
+      processed: 2,
+      failed: [{ index: 1, error: 'Event processing failed' }],
     })
-    expect(pipeline.processInboundEvent).toHaveBeenCalledTimes(2)
+    expect(pipeline.processInboundEvent).toHaveBeenCalledTimes(3)
     expect(spy).toHaveBeenCalled()
     spy.mockRestore()
   })

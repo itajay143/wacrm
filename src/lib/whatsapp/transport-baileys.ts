@@ -98,7 +98,8 @@ function mapWorkerError(err: unknown): never {
     else if (err.code === 'bad_request' || err.code === 'not_configured') status = 400
     else if (err.code === 'locked') status = 409
     else if (err.code === 'unsupported') status = 501
-    throw new BaileysTransportError(err.code, err.message, status, {
+    const code = err.code === 'unsupported' ? 'baileys_unsupported' : err.code
+    throw new BaileysTransportError(code, err.message, status, {
       failure: err.failure,
       action: err.action,
       retryable: err.retryable,

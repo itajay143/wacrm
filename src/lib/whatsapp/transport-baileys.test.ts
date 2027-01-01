@@ -401,7 +401,7 @@ describe('createBaileysTransport', () => {
     [new WorkerClientError('bad_request', 'bad recipient', 400), 'bad_request', 400],
     [new WorkerClientError('not_configured', 'no config', 400), 'not_configured', 400],
     [new WorkerClientError('locked', 'lease held', 409), 'locked', 409],
-    [new WorkerClientError('unsupported', 'unsupported', 501), 'unsupported', 501],
+    [new WorkerClientError('unsupported', 'unsupported', 501), 'baileys_unsupported', 501],
     [new WorkerClientError('send_failed', 'rejected by WhatsApp', 502), 'send_failed', 502],
     [new WorkerClientError('internal', 'boom', 500), 'internal', 502],
   ])('maps worker error %s to BaileysTransportError', async (workerErr, code, status) => {

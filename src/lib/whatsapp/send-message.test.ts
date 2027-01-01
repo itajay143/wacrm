@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import {
@@ -6,6 +6,13 @@ import {
   SendMessageError,
   type SendMessageParams,
 } from './send-message';
+import { decrypt, isLegacyFormat } from './encryption';
+
+afterEach(() => {
+  adminConfig.provider = undefined;
+  vi.mocked(isLegacyFormat).mockReset().mockReturnValue(false);
+  vi.mocked(decrypt).mockReset().mockImplementation((v: string) => v);
+});
 
 // A db that explodes if touched — these tests cover the param
 // validation that MUST short-circuit before any query runs.
@@ -177,11 +184,38 @@ vi.mock('@/lib/whatsapp/meta-api', async (importOriginal) => ({
 }));
 
 vi.mock('@/lib/whatsapp/encryption', () => ({
-  decrypt: (v: string) => v,
-  encrypt: (v: string) => v,
-  isLegacyFormat: () => false,
+  decrypt: vi.fn((v: string) => v),
+  encrypt: vi.fn((v: string) => v),
+  isLegacyFormat: vi.fn(() => false),
 }));
 
+const workerSendMock = vi.hoisted(() =>
+  vi.fn(async () => ({
+    providerMessageId: 'OUT-W',
+    key: { remoteJid: '15551234567@s.whatsapp.net', id: 'OUT-W', fromMe: true },
+    timestamp: 1_700_000_200,
+  }))
+);
+vi.mock('./worker-client', () => ({
+  workerSend: workerSendMock,
+  WorkerClientError: class WorkerClientError extends Error {
+    code: string;
+    httpStatus: number;
+    failure = null;
+    action = null;
+    retryable = null;
+    constructor(code: string, message: string, httpStatus: number) {
+      super(message);
+      this.code = code;
+      this.httpStatus = httpStatus;
+    }
+  },
+  WorkerUnavailableError: class WorkerUnavailableError extends Error {},
+}));
+
+const adminConfig = vi.hoisted(() => ({
+  provider: undefined as string | undefined,
+}));
 vi.mock('@/lib/flows/admin-client', () => ({
   supabaseAdmin: () => ({
     from: (table: string) => {
@@ -192,7 +226,12 @@ vi.mock('@/lib/flows/admin-client', () => ({
       b.single = async () =>
         table === 'whatsapp_config'
           ? {
-              data: { id: 'cfg-1', phone_number_id: 'pn-1', access_token: 'token' },
+              data: {
+                id: 'cfg-1',
+                phone_number_id: 'pn-1',
+                access_token: 'token',
+                ...(adminConfig.provider ? { provider: adminConfig.provider } : {}),
+              },
               error: null,
             }
           : { data: null, error: null };
@@ -222,7 +261,8 @@ interface CapturedWrites {
 function sendPathDb(
   templateRows: unknown[],
   captured: CapturedWrites,
-  contact: Record<string, unknown> = { id: 'ct-1', phone: '+15551234567' }
+  contact: Record<string, unknown> = { id: 'ct-1', phone: '+15551234567' },
+  configOverrides: Record<string, unknown> = {}
 ): SupabaseClient {
   const conversation = {
     id: 'cv-1',
@@ -232,6 +272,7 @@ function sendPathDb(
     id: 'cfg-1',
     phone_number_id: 'pn-1',
     access_token: 'token',
+    ...configOverrides,
   };
 
   return {
@@ -538,5 +579,71 @@ describe('sendMessageToConversation — statuses that beat the insert', () => {
       'acct-1',
       'wamid.text'
     );
+  });
+});
+
+
+describe('sendMessageToConversation — Baileys provider and retained Meta token', () => {
+  it('never decrypts a retained Meta access token on a Baileys send', async () => {
+    adminConfig.provider = 'baileys';
+    vi.mocked(isLegacyFormat).mockReturnValueOnce(true);
+    vi.mocked(decrypt).mockClear();
+    workerSendMock.mockClear();
+    const captured: CapturedWrites = {};
+
+    const result = await sendMessageToConversation(
+      sendPathDb([], captured, { id: 'ct-1', phone: '+15551234567' }, { provider: 'baileys' }),
+      'acct-1',
+      { conversationId: 'cv-1', messageType: 'text', contentText: 'hello' }
+    );
+
+    expect(result.whatsappMessageId).toBe('OUT-W');
+    expect(workerSendMock).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'text', to: '15551234567', text: 'hello' })
+    );
+    expect(decrypt).not.toHaveBeenCalled();
+  });
+
+  it('swallows a legacy self-heal decrypt failure on Cloud API sends', async () => {
+    adminConfig.provider = 'cloud_api';
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(isLegacyFormat).mockReturnValueOnce(true);
+    vi.mocked(decrypt)
+      .mockImplementationOnce((v: string) => v)
+      .mockImplementationOnce(() => {
+        throw new Error('keyring unavailable');
+      });
+    const captured: CapturedWrites = {};
+
+    const result = await sendMessageToConversation(
+      sendPathDb([], captured, { id: 'ct-1', phone: '+15551234567' }, { provider: 'cloud_api' }),
+      'acct-1',
+      { conversationId: 'cv-1', messageType: 'text', contentText: 'hello' }
+    );
+
+    expect(result.whatsappMessageId).toBe('wamid.text');
+    expect(warn).toHaveBeenCalledWith(
+      '[send-message] legacy access_token self-heal skipped:',
+      'keyring unavailable'
+    );
+    warn.mockRestore();
+  });
+
+  it('returns template_not_found when a Baileys template has no local row', async () => {
+    adminConfig.provider = 'baileys';
+    workerSendMock.mockClear();
+    const captured: CapturedWrites = {};
+    await expect(
+      sendMessageToConversation(
+        sendPathDb([], captured, { id: 'ct-1', phone: '+15551234567' }, { provider: 'baileys' }),
+        'acct-1',
+        {
+          conversationId: 'cv-1',
+          messageType: 'template',
+          templateName: 'missing_template',
+        }
+      )
+    ).rejects.toMatchObject({ code: 'template_not_found', status: 400 });
+    expect(workerSendMock).not.toHaveBeenCalled();
   });
 });

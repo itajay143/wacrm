@@ -14,10 +14,10 @@
  * `BroadcastTemplateQueuePayload` in `src/lib/whatsapp/broadcast-queue.ts`)
  * are rendered locally by the session (`renderTemplate` → media/text/
  * interactive parts) and dispatched over the Baileys socket. After each
- * row the matching `broadcast_recipients` row is updated
- * (`status`/`sent_at`/`whatsapp_message_id`/`error_message`) and
- * `finalizeBroadcastStatus` flips the parent broadcast once no recipient
- * is left pending.
+ * row the matching `broadcast_recipients` row is updated atomically in
+ * the same RPC, scoped to `account_id` + `broadcast_id`, and the parent
+ * broadcast is finalized (also account-scoped) once no recipient is left
+ * pending.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -27,7 +27,6 @@ import type {
   WorkerSendResult,
 } from '../src/lib/whatsapp/worker-protocol'
 import type { BroadcastTemplateQueuePayload } from '../src/lib/whatsapp/broadcast-queue'
-import { finalizeBroadcastStatus } from '../src/lib/whatsapp/broadcast-core'
 import { normalizeProviderMessageKey } from '../src/lib/whatsapp/message-keys'
 import { resolveTemplateRow } from '../src/lib/whatsapp/template-body'
 import { isMessageTemplate } from '../src/lib/whatsapp/template-row-guard'
@@ -77,7 +76,9 @@ function formatQueueError(err: unknown): string {
 
 function isRateLimitFailure(err: unknown): boolean {
   if (!(err instanceof WorkerError) || !err.failure) return false
-  return err.failure.code === 429 || err.failure.code === 463
+  // 429 is a transient rate limit; 463 (reachout timelock) is
+  // non-retryable and already classified terminal by `retryable === false`.
+  return err.failure.code === 429
 }
 
 export class OutboundQueueConsumer {
@@ -251,20 +252,114 @@ export class OutboundQueueConsumer {
       result?: WorkerSendResult | null
       error?: string | null
       retryAt?: string | null
+      recipientStatus?: 'sent' | 'failed' | null
     } = {}
-  ): Promise<void> {
-    const { error } = await this.supabase.rpc('complete_whatsapp_outbound_queue', {
+  ): Promise<boolean> {
+    const broadcastId = this.broadcastIdFor(row)
+    const recipientId = this.recipientIdFor(row)
+    const usesBroadcastRpc = Boolean(broadcastId && recipientId)
+    const rpcName = usesBroadcastRpc
+      ? 'complete_whatsapp_outbound_queue_broadcast'
+      : 'complete_whatsapp_outbound_queue'
+    const params: Record<string, unknown> = {
       p_id: row.id,
       p_worker_id: this.workerId,
       p_status: status,
       p_result: args.result ?? null,
       p_error: args.error ?? null,
       p_retry_at: args.retryAt ?? null,
-    })
+    }
+    if (usesBroadcastRpc) {
+      params.p_account_id = row.account_id
+      params.p_broadcast_id = broadcastId
+      params.p_recipient_id = recipientId
+      params.p_recipient_status =
+        status === 'sent' || status === 'failed'
+          ? (args.recipientStatus ?? status)
+          : null
+    }
+    const { data, error } = await this.supabase.rpc(rpcName, params)
     if (error) {
       this.logger.warn('completing outbound queue row failed', {
         rowId: row.id,
         error: error.message,
+      })
+      return false
+    }
+    if (data !== true) {
+      this.logger.warn('outbound queue row completion rejected; lease may have been lost', {
+        rowId: row.id,
+        accountId: row.account_id,
+      })
+      return false
+    }
+    return true
+  }
+
+  private async defer(
+    row: OutboundQueueRow,
+    errorMessage: string,
+    retryAt: string
+  ): Promise<boolean> {
+    const { data, error } = await this.supabase.rpc('defer_whatsapp_outbound_queue', {
+      p_id: row.id,
+      p_worker_id: this.workerId,
+      p_error: errorMessage,
+      p_retry_at: retryAt,
+    })
+    if (error) {
+      this.logger.warn('deferring outbound queue row failed', {
+        rowId: row.id,
+        error: error.message,
+      })
+      return false
+    }
+    if (data !== true) {
+      this.logger.warn('outbound queue defer rejected; lease may have been lost', {
+        rowId: row.id,
+        accountId: row.account_id,
+      })
+      return false
+    }
+    return true
+  }
+
+  private startLeaseRenewal(row: OutboundQueueRow): ReturnType<typeof setInterval> {
+    const intervalMs = Math.max(1000, Math.floor((this.leaseSeconds * 1000) / 3))
+    const timer = setInterval(() => {
+      void this.renewLease(row)
+    }, intervalMs)
+    if (typeof timer === 'object' && timer && 'unref' in timer) {
+      timer.unref()
+    }
+    return timer
+  }
+
+  private async renewLease(row: OutboundQueueRow): Promise<void> {
+    try {
+      const { data, error } = await this.supabase.rpc(
+        'renew_whatsapp_outbound_queue_lease',
+        {
+          p_id: row.id,
+          p_worker_id: this.workerId,
+          p_lease_seconds: this.leaseSeconds,
+        }
+      )
+      if (error) {
+        this.logger.warn('renewing outbound queue lease failed', {
+          rowId: row.id,
+          error: error.message,
+        })
+      } else if (data !== true) {
+        this.logger.warn('outbound queue lease lost during send', {
+          rowId: row.id,
+          accountId: row.account_id,
+        })
+      }
+    } catch (err) {
+      this.logger.warn('renewing outbound queue lease threw', {
+        rowId: row.id,
+        error: err instanceof Error ? err.message : String(err),
       })
     }
   }
@@ -289,44 +384,50 @@ export class OutboundQueueConsumer {
       : null
   }
 
-  private async updateRecipient(
-    row: OutboundQueueRow,
-    outcome:
-      | { status: 'sent'; result: WorkerSendResult }
-      | { status: 'failed'; error: string }
-  ): Promise<void> {
-    const recipientId = this.recipientIdFor(row)
-    if (!recipientId) return
-    const patch =
-      outcome.status === 'sent'
-        ? {
-            status: 'sent',
-            sent_at: new Date(this.now()).toISOString(),
-            whatsapp_message_id: outcome.result.providerMessageId || null,
-            error_message: null,
-          }
-        : {
-            status: 'failed',
-            error_message: outcome.error,
-          }
-    const { error } = await this.supabase
-      .from('broadcast_recipients')
-      .update(patch)
-      .eq('id', recipientId)
-    if (error) {
-      this.logger.warn('updating broadcast recipient failed', {
-        rowId: row.id,
-        recipientId,
-        error: error.message,
-      })
-    }
-  }
-
+  /**
+   * Flip a broadcast's status once every recipient is done, scoped to
+   * the queue row's account so a mismatched/cross-tenant row can never
+   * finalize another account's broadcast.
+   */
   private async finalizeBroadcastIfDrained(row: OutboundQueueRow): Promise<void> {
     const broadcastId = this.broadcastIdFor(row)
     if (!broadcastId) return
     try {
-      await finalizeBroadcastStatus(this.supabase, broadcastId)
+      const { data: broadcast, error: broadcastError } = await this.supabase
+        .from('broadcasts')
+        .select('id')
+        .eq('id', broadcastId)
+        .eq('account_id', row.account_id)
+        .maybeSingle()
+      if (broadcastError || !broadcast) {
+        this.logger.warn('finalizing broadcast skipped: account scope mismatch', {
+          rowId: row.id,
+          broadcastId,
+        })
+        return
+      }
+      const countWhere = async (status: string): Promise<number> => {
+        const { count } = await this.supabase
+          .from('broadcast_recipients')
+          .select('id', { count: 'exact', head: true })
+          .eq('broadcast_id', broadcastId)
+          .eq('status', status)
+        return count ?? 0
+      }
+      if ((await countWhere('pending')) > 0) return
+      const failed = await countWhere('failed')
+      const { count: total } = await this.supabase
+        .from('broadcast_recipients')
+        .select('id', { count: 'exact', head: true })
+        .eq('broadcast_id', broadcastId)
+      await this.supabase
+        .from('broadcasts')
+        .update({
+          status: failed > 0 && failed === (total ?? 0) ? 'failed' : 'sent',
+          updated_at: new Date(this.now()).toISOString(),
+        })
+        .eq('id', broadcastId)
+        .eq('account_id', row.account_id)
     } catch (err) {
       this.logger.warn('finalizing broadcast status failed', {
         rowId: row.id,
@@ -350,24 +451,49 @@ export class OutboundQueueConsumer {
     let processed = 0
     for (const row of rows) {
       await this.pacer.acquire(row.account_id)
+      const renewTimer = this.startLeaseRenewal(row)
       try {
         const request = await this.buildRequest(row)
         const result = await this.manager.send(row.account_id, request)
-        await this.complete(row, 'sent', { result })
-        await this.updateRecipient(row, { status: 'sent', result })
-        await this.finalizeBroadcastIfDrained(row)
+        clearInterval(renewTimer)
+        const completed = await this.complete(row, 'sent', {
+          result,
+          recipientStatus: 'sent',
+        })
         processed += 1
+        if (completed) {
+          await this.finalizeBroadcastIfDrained(row)
+        }
       } catch (err) {
+        clearInterval(renewTimer)
         const code = err instanceof WorkerError ? err.code : 'internal'
         const message = formatQueueError(err)
         const terminal =
           TERMINAL_ERROR_CODES.has(code) ||
           (err instanceof WorkerError && err.retryable === false) ||
           row.attempts >= row.max_attempts
-        if (terminal) {
-          await this.complete(row, 'failed', { error: message })
-          await this.updateRecipient(row, { status: 'failed', error: message })
-          await this.finalizeBroadcastIfDrained(row)
+        if (code === 'not_connected') {
+          // Session is temporarily disconnected: defer without consuming an
+          // attempt or failing the recipient row; retry with backoff. This
+          // takes precedence over attempt exhaustion — a disconnected
+          // session is not a failure of the message itself.
+          const delay = this.retryDelayMs(row.attempts)
+          const retryAt = new Date(this.now() + delay).toISOString()
+          await this.defer(row, message, retryAt)
+          this.logger.info('outbound queue row deferred until session connects', {
+            rowId: row.id,
+            accountId: row.account_id,
+            kind: row.kind,
+            retryAt,
+          })
+        } else if (terminal) {
+          const completed = await this.complete(row, 'failed', {
+            error: message,
+            recipientStatus: 'failed',
+          })
+          if (completed) {
+            await this.finalizeBroadcastIfDrained(row)
+          }
           this.logger.warn('outbound queue row failed permanently', {
             rowId: row.id,
             accountId: row.account_id,
@@ -389,6 +515,8 @@ export class OutboundQueueConsumer {
             retryAt,
           })
         }
+      } finally {
+        clearInterval(renewTimer)
       }
     }
     return processed

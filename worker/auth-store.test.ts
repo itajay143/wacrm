@@ -141,6 +141,14 @@ describe('createEncryptedSupabaseAuthStore', () => {
     expect(lines.join('\n')).not.toContain('15551230000')
   })
 
+  it('propagates decrypt/read failures from has() instead of reporting missing creds', async () => {
+    const { tables, client } = createFakeSupabase()
+    const { logger } = testLogger()
+    const store = createEncryptedSupabaseAuthStore({ supabase: client, logger })
+    tables.whatsapp_auth_creds.push({ account_id: 'acc-1', value: 'corrupted-ciphertext' })
+    await expect(store.has('acc-1')).rejects.toThrow()
+  })
+
   it('isolates accounts', async () => {
     const { client } = createFakeSupabase()
     const { logger } = testLogger()
@@ -225,6 +233,21 @@ describe('createPostgresAuthStore', () => {
     await authStore.close()
     expect(closeStore).toHaveBeenCalledTimes(1)
     expect(pool.end).toHaveBeenCalledTimes(1)
+  })
+
+  it('propagates listAccounts errors from has()', async () => {
+    const pool = fakePool()
+    const { store } = fakeAuthStore()
+    vi.mocked(store.listAccounts).mockRejectedValueOnce(new Error('db read failed'))
+    const { logger } = testLogger()
+    const authStore = createPostgresAuthStore({
+      dbUrl: 'postgresql://u:p@h/db',
+      schema: 'whatsapp_auth',
+      logger,
+      createPool: () => pool as never,
+      openStore: vi.fn(async () => store),
+    })
+    await expect(authStore.has('acc-1')).rejects.toThrow('db read failed')
   })
 
   it('rejects an unsafe auth schema identifier before creating a pool', () => {

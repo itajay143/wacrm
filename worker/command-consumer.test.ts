@@ -144,6 +144,7 @@ describe('SessionCommandConsumer.pollOnce', () => {
     const completions = ctx.db.rpcCalls
       .filter((c) => c.name === 'complete_whatsapp_session_command')
       .map((c) => c.args)
+      .sort((a, b) => String(a.p_id).localeCompare(String(b.p_id)))
     expect(completions).toEqual([
       { p_id: 'cmd-1', p_status: 'done', p_error: null },
       { p_id: 'cmd-2', p_status: 'failed', p_error: 'Unknown command type: bogus' },
@@ -173,6 +174,35 @@ describe('SessionCommandConsumer.pollOnce', () => {
       },
     })
     expect(await ctx.consumer.pollOnce()).toBe(0)
+  })
+})
+
+describe('SessionCommandConsumer concurrency', () => {
+  it('runs claimed commands for different accounts concurrently', async () => {
+    const rows: SessionCommandRow[] = [
+      { id: 'cmd-slow', account_id: 'acc-slow', type: 'logout', status: 'claimed' },
+      { id: 'cmd-fast', account_id: 'acc-fast', type: 'connect', status: 'claimed' },
+    ]
+    const ctx = setup({
+      rpc: (name) => {
+        if (name === 'claim_whatsapp_session_commands') return { data: rows }
+        return { data: null }
+      },
+    })
+    let releaseSlow!: () => void
+    ctx.manager.logout.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseSlow = () =>
+            resolve(makeSnapshot('acc-slow', 'logged_out'))
+        })
+    )
+    const poll = ctx.consumer.pollOnce()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(ctx.manager.connect).toHaveBeenCalledWith('acc-fast')
+    releaseSlow()
+    await expect(poll).resolves.toBe(2)
   })
 })
 

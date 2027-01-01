@@ -5,6 +5,7 @@ import {
   normalizeMessagesUpsert,
   normalizeReactionEvents,
   normalizeStatusEvents,
+  numericReplyCandidate,
   quotedNumericReplyStanzaId,
 } from './event-normalizer'
 
@@ -452,6 +453,35 @@ describe('normalizeStatusEvents', () => {
       status: 'read',
       timestamp: 1_700_000_300,
     })
+  })
+})
+
+describe('numericReplyCandidate', () => {
+  it('recognizes bare numeric conversation and quoted extended-text replies', () => {
+    expect(
+      numericReplyCandidate(
+        message({
+          message: { conversation: ' #2 ' } as WAMessage['message'],
+        })
+      )
+    ).toEqual({ text: '#2', stanzaId: null })
+    expect(
+      numericReplyCandidate(
+        message({
+          message: {
+            extendedTextMessage: {
+              text: '2',
+              contextInfo: { stanzaId: 'FALLBACK-1' },
+            },
+          } as WAMessage['message'],
+        })
+      )
+    ).toEqual({ text: '2', stanzaId: 'FALLBACK-1' })
+    expect(
+      numericReplyCandidate(
+        message({ message: { conversation: 'two' } as WAMessage['message'] })
+      )
+    ).toBeNull()
   })
 })
 

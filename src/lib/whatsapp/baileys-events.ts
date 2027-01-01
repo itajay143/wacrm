@@ -111,6 +111,12 @@ export interface BaileysEventContext {
     string,
     InteractiveMessagePayload
   > | null
+  /** Last outbound interactive/numbered prompt for the sender's chat,
+   *  keyed by the inbound provider message id (unquoted numeric replies). */
+  interactivePayloadByMessageId?: Record<
+    string,
+    InteractiveMessagePayload
+  > | null
   /** Clock override (unix ms) for tests. */
   now?: () => number
   /** Process `append` upserts (offline backlog + own echoes) too. */
@@ -291,8 +297,12 @@ export function normalizeBaileysMessage(
             quote.replyToProviderMessageId
           ]
         : null) ?? ctx.quotedInteractivePayload
-    if (body && quotedPayload) {
-      const parsed = parseNumberedInteractiveReply(body, quotedPayload)
+    // Bare numeric replies use the last outbound interactive/numbered
+    // prompt tracked for this chat (within its active window).
+    const promptPayload =
+      quotedPayload ?? ctx.interactivePayloadByMessageId?.[id] ?? null
+    if (body && promptPayload) {
+      const parsed = parseNumberedInteractiveReply(body, promptPayload)
       if (parsed) {
         return build({
           rawType: 'interactive',

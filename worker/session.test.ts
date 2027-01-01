@@ -41,6 +41,7 @@ class FakeSocket {
     })
   )
   sendPresenceUpdate = vi.fn(async () => {})
+  readMessages = vi.fn(async () => {})
   updateMediaMessage = vi.fn(async (msg: unknown) => msg)
 }
 
@@ -174,6 +175,40 @@ describe('BaileysSession lifecycle', () => {
     expect(ctx.persist).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'connecting' })
     )
+  })
+
+  it('returns from start before sock.connect resolves (pairing waits for QR scan)', async () => {
+    let resolveConnect!: () => void
+    ctx.sock.connect.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveConnect = resolve
+        })
+    )
+    const snapshot = await ctx.session.start()
+    expect(snapshot.status).toBe('connecting')
+    expect(ctx.sock.connect).toHaveBeenCalledTimes(1)
+    expect(ctx.session.getStatus()).toBe('connecting')
+    resolveConnect()
+  })
+
+  it('notifies onTerminal for server-side terminal closes but not manual disconnect', async () => {
+    const onTerminal = vi.fn()
+    const terminalCtx = setup({ onTerminal })
+    await terminalCtx.session.start()
+    terminalCtx.sock.ev.emit('connection.update', {
+      connection: 'close',
+      lastDisconnect: { error: { output: { statusCode: 401 } } },
+    })
+    await flush()
+    expect(onTerminal).toHaveBeenCalledTimes(1)
+
+    onTerminal.mockClear()
+    const manualCtx = setup({ onTerminal })
+    await manualCtx.session.start()
+    await manualCtx.session.disconnect()
+    await flush()
+    expect(onTerminal).not.toHaveBeenCalled()
   })
 
   it('stores the QR in memory only, never in the persisted patch or logs', async () => {
@@ -623,6 +658,22 @@ describe('BaileysSession sending', () => {
       'composing',
       '15551230000@s.whatsapp.net'
     )
+    expect(ctx.sock.readMessages).not.toHaveBeenCalled()
+  })
+
+  it('marks the inbound message read when typing includes its message id', async () => {
+    await ctx.session.sendTyping({ to: '15551230000', messageId: 'IN-1' })
+    expect(ctx.sock.readMessages).toHaveBeenCalledWith([
+      {
+        remoteJid: '15551230000@s.whatsapp.net',
+        id: 'IN-1',
+        fromMe: false,
+      },
+    ])
+    expect(ctx.sock.sendPresenceUpdate).toHaveBeenCalledWith(
+      'composing',
+      '15551230000@s.whatsapp.net'
+    )
   })
 })
 
@@ -855,6 +906,7 @@ describe('BaileysSession inbound Phase 3/4 events', () => {
         update: { status: 0, messageStubParameters: ['463', 'timelock'] },
       },
     ])
+    await flush()
     expect(ctx.publishEvents).toHaveBeenCalledTimes(1)
     const failed = (ctx.publishEvents.mock.calls[0][0] as Array<Record<string, unknown>>)[0]
     expect(failed).toMatchObject({
@@ -872,6 +924,7 @@ describe('BaileysSession inbound Phase 3/4 events', () => {
         receipt: { readTimestamp: 1_700_000_300 },
       },
     ])
+    await flush()
     expect(ctx.publishEvents).toHaveBeenCalledTimes(1)
     const read = (ctx.publishEvents.mock.calls[0][0] as Array<Record<string, unknown>>)[0]
     expect(read).toMatchObject({
@@ -1296,6 +1349,167 @@ describe('BaileysSession outbound Phase 3/4 sends', () => {
     })
     expect(ctx.sock.sendMessage).toHaveBeenCalledWith('998877665544@lid', {
       text: 'hello lid',
+    })
+  })
+})
+
+
+describe('BaileysSession numbered prompt tracking', () => {
+  const BUTTONS = {
+    kind: 'buttons' as const,
+    body: 'Pick one',
+    buttons: [
+      { id: 'home', title: 'Home' },
+      { id: 'work', title: 'Work' },
+    ],
+  }
+
+  async function connectedSession(
+    overrides: Partial<ConstructorParameters<typeof BaileysSession>[0]> = {}
+  ) {
+    const ctx = setup(overrides)
+    await ctx.session.start()
+    ctx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    return ctx
+  }
+
+  function publishBareReply(ctx: Awaited<ReturnType<typeof connectedSession>>, text: string) {
+    ctx.publishEvents.mockClear()
+    ctx.sock.ev.emit('messages.upsert', {
+      type: 'notify',
+      messages: [
+        {
+          key: {
+            remoteJid: '15551230000@s.whatsapp.net',
+            fromMe: false,
+            id: `REPLY-${text}`,
+          },
+          messageTimestamp: 1_700_000_060,
+          message: { conversation: text },
+        },
+      ],
+    })
+  }
+
+  it('resolves an unquoted numeric reply against the last interactive prompt for the chat', async () => {
+    const ctx = await connectedSession()
+    await ctx.session.sendInteractive({ to: '15551230000', payload: BUTTONS })
+    publishBareReply(ctx, '2')
+    await flush()
+    expect(ctx.publishEvents).toHaveBeenCalledTimes(1)
+    const events = ctx.publishEvents.mock.calls[0][0] as Array<Record<string, unknown>>
+    expect(events[0]).toMatchObject({
+      kind: 'message',
+      contentType: 'interactive',
+      rawType: 'interactive',
+      contentText: 'Work',
+      interactiveReplyId: 'work',
+    })
+  })
+
+  it('resolves a numeric reply to a numbered template fallback with stable quick-reply ids', async () => {
+    const ctx = await connectedSession()
+    const template = {
+      id: 'tpl-1',
+      name: 'promo',
+      language: 'en_US',
+      body_text: 'Choose one',
+      buttons: [
+        { type: 'QUICK_REPLY', text: 'Yes' },
+        { type: 'QUICK_REPLY', text: 'No' },
+        { type: 'QUICK_REPLY', text: 'Maybe' },
+        { type: 'QUICK_REPLY', text: 'Later' },
+      ],
+    }
+    await ctx.session.sendTemplate({
+      to: '15551230000',
+      templateName: 'promo',
+      template: template as never,
+    })
+    publishBareReply(ctx, '1')
+    await flush()
+    const events = ctx.publishEvents.mock.calls[0][0] as Array<Record<string, unknown>>
+    expect(events[0]).toMatchObject({
+      contentType: 'interactive',
+      contentText: 'Yes',
+      interactiveReplyId: 'quick_reply_1',
+    })
+  })
+
+  it('resolves a quoted template prompt from the session cache without a DB row', async () => {
+    const ctx = await connectedSession()
+    const template = {
+      id: 'tpl-1',
+      name: 'promo',
+      language: 'en_US',
+      body_text: 'Choose one',
+      buttons: [
+        { type: 'QUICK_REPLY', text: 'Yes' },
+        { type: 'QUICK_REPLY', text: 'No' },
+        { type: 'QUICK_REPLY', text: 'Maybe' },
+        { type: 'QUICK_REPLY', text: 'Later' },
+      ],
+    }
+    await ctx.session.sendTemplate({
+      to: '15551230000',
+      templateName: 'promo',
+      template: template as never,
+    })
+    ctx.publishEvents.mockClear()
+    ctx.sock.ev.emit('messages.upsert', {
+      type: 'notify',
+      messages: [
+        {
+          key: {
+            remoteJid: '15551230000@s.whatsapp.net',
+            fromMe: false,
+            id: 'REPLY-QUOTED',
+          },
+          messageTimestamp: 1_700_000_060,
+          message: {
+            extendedTextMessage: {
+              text: '2',
+              contextInfo: { stanzaId: 'OUT-1' },
+            },
+          },
+        },
+      ],
+    })
+    await flush()
+    const events = ctx.publishEvents.mock.calls[0][0] as Array<Record<string, unknown>>
+    expect(events[0]).toMatchObject({
+      contentType: 'interactive',
+      contentText: 'No',
+      interactiveReplyId: 'quick_reply_2',
+    })
+  })
+
+  it('falls back to the last interactive prompt lookup when no in-memory prompt exists', async () => {
+    const lookup = vi.fn(async () => BUTTONS)
+    const ctx = await connectedSession({ lookupLastInteractivePrompt: lookup })
+    publishBareReply(ctx, '1')
+    await flush()
+    expect(lookup).toHaveBeenCalledWith('acc-1', '15551230000@s.whatsapp.net')
+    const events = ctx.publishEvents.mock.calls[0][0] as Array<Record<string, unknown>>
+    expect(events[0]).toMatchObject({
+      contentType: 'interactive',
+      contentText: 'Home',
+      interactiveReplyId: 'home',
+    })
+  })
+
+  it('keeps bare numeric replies as text once the prompt window expires', async () => {
+    const ctx = await connectedSession({ promptTtlMs: 1000 })
+    await ctx.session.sendInteractive({ to: '15551230000', payload: BUTTONS })
+    ctx.advanceNow(1001)
+    publishBareReply(ctx, '2')
+    await flush()
+    const events = ctx.publishEvents.mock.calls[0][0] as Array<Record<string, unknown>>
+    expect(events[0]).toMatchObject({
+      contentType: 'text',
+      contentText: '2',
+      interactiveReplyId: null,
     })
   })
 })

@@ -11,6 +11,8 @@
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 
 export interface WorkerLogger {
+  /** Threshold level for this logger; adapters mirror it (optional for test doubles). */
+  readonly level?: LogLevel
   debug(message: string, meta?: Record<string, unknown>): void
   info(message: string, meta?: Record<string, unknown>): void
   warn(message: string, meta?: Record<string, unknown>): void
@@ -119,6 +121,7 @@ export function createLogger(
   }
 
   return {
+    level,
     debug: (message, meta) => emit('debug', scope, message, meta),
     info: (message, meta) => emit('info', scope, message, meta),
     warn: (message, meta) => emit('warn', scope, message, meta),
@@ -154,7 +157,7 @@ export function createBaileysLogger(logger: WorkerLogger): {
     return meta
   }
   const adapter = {
-    level: 'warn',
+    level: logger.level ?? 'warn',
     child(obj: Record<string, unknown>) {
       return createBaileysLogger(logger.child(String(obj?.class ?? obj?.name ?? 'baileys')))
     },

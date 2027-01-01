@@ -182,6 +182,7 @@ async function createHarness(options: HarnessOptions = {}) {
     ],
     ...options.tables,
   }
+  let dbRef: ReturnType<typeof createFakeSupabase> | null = null
   const db = createFakeSupabase({
     tables,
     rpc: (name, args) => {
@@ -191,9 +192,34 @@ async function createHarness(options: HarnessOptions = {}) {
       }
       if (name === 'claim_whatsapp_session') return { data: true }
       if (name === 'renew_whatsapp_session_lease') return { data: true }
+      if (
+        name === 'complete_whatsapp_outbound_queue' ||
+        name === 'defer_whatsapp_outbound_queue' ||
+        name === 'renew_whatsapp_outbound_queue_lease'
+      ) {
+        return { data: true }
+      }
+      if (name === 'complete_whatsapp_outbound_queue_broadcast') {
+        const recipient = (dbRef?.tables.broadcast_recipients ?? []).find(
+          (r) =>
+            r.id === args.p_recipient_id && r.broadcast_id === args.p_broadcast_id
+        )
+        if (recipient && args.p_recipient_status === 'sent') {
+          recipient.status = 'sent'
+          recipient.sent_at = '2023-11-14T22:13:20.000Z'
+          const result = args.p_result as { providerMessageId?: string } | null
+          recipient.whatsapp_message_id = result?.providerMessageId ?? null
+          recipient.error_message = null
+        } else if (recipient && args.p_recipient_status === 'failed') {
+          recipient.status = 'failed'
+          recipient.error_message = args.p_error ?? null
+        }
+        return { data: true }
+      }
       return { data: null }
     },
   })
+  dbRef = db
   const sock = new FakeSocket()
   const lines: string[] = []
   const logger = createLogger('integration', {
@@ -765,7 +791,7 @@ describe('end-to-end broadcast queue: claim → render → socket → recipient 
             error_message: null,
           },
         ],
-        broadcasts: [{ id: 'bc-1', status: 'sending' }],
+        broadcasts: [{ id: 'bc-1', account_id: ACCOUNT, status: 'sending' }],
         message_templates: [],
       },
     })
@@ -817,16 +843,24 @@ describe('end-to-end broadcast queue: claim → render → socket → recipient 
     ])
     expect(ctx.db.tables.broadcasts[0].status).toBe('sent')
     const completions = ctx.db.rpcCalls.filter(
-      (call) => call.name === 'complete_whatsapp_outbound_queue'
+      (call) => call.name === 'complete_whatsapp_outbound_queue_broadcast'
     )
     expect(completions).toHaveLength(2)
     expect(completions[0].args).toMatchObject({
       p_id: 'row-1',
+      p_account_id: ACCOUNT,
+      p_broadcast_id: 'bc-1',
+      p_recipient_id: 'rec-1',
+      p_recipient_status: 'sent',
       p_status: 'sent',
       p_result: expect.objectContaining({ providerMessageId: 'OUT-1' }),
     })
     expect(completions[1].args).toMatchObject({
       p_id: 'row-2',
+      p_account_id: ACCOUNT,
+      p_broadcast_id: 'bc-1',
+      p_recipient_id: 'rec-2',
+      p_recipient_status: 'sent',
       p_status: 'sent',
       p_result: expect.objectContaining({ providerMessageId: 'OUT-2' }),
     })

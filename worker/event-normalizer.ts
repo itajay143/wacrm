@@ -61,6 +61,11 @@ export interface NormalizeContext {
     string,
     InteractiveMessagePayload
   > | null
+  /** Last outbound interactive prompt per inbound provider message id. */
+  interactivePayloadByMessageId?: Record<
+    string,
+    InteractiveMessagePayload
+  > | null
   /** Process `append` upserts (offline backlog + own echoes) too. */
   includeAppend?: boolean
 }
@@ -75,6 +80,7 @@ function toEventContext(context: NormalizeContext): BaileysEventContext {
     quotedInteractivePayload: context.quotedInteractivePayload,
     quotedInteractivePayloadByStanzaId:
       context.quotedInteractivePayloadByStanzaId,
+    interactivePayloadByMessageId: context.interactivePayloadByMessageId,
     includeAppend: context.includeAppend,
   }
 }
@@ -146,6 +152,42 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null
 }
 
+export interface NumericReplyCandidate {
+  text: string
+  stanzaId: string | null
+}
+
+/**
+ * Text + optional quoted stanza id when a message is a numeric reply
+ * candidate (a bare "2", "#2", "2." …). The session uses the stanza id
+ * to load a quoted prompt's `interactive_payload`, and the text for an
+ * unquoted numeric reply against the last outbound prompt for the chat.
+ */
+export function numericReplyCandidate(
+  message: WAMessage
+): NumericReplyCandidate | null {
+  const content = unwrapBaileysContent(message?.message)
+  if (!content) return null
+  const contentKey = getBaileysContentKey(content)
+  if (contentKey !== 'conversation' && contentKey !== 'extendedTextMessage') {
+    return null
+  }
+  const payload =
+    contentKey === 'extendedTextMessage'
+      ? asRecord(content.extendedTextMessage)
+      : null
+  const rawText =
+    contentKey === 'conversation'
+      ? content.conversation
+      : payload?.text
+  const text = typeof rawText === 'string' ? rawText.trim() : ''
+  if (!text || !NUMERIC_REPLY_PATTERN.test(text)) return null
+  const contextInfo = payload ? asRecord(payload.contextInfo) : null
+  const stanzaId =
+    typeof contextInfo?.stanzaId === 'string' ? contextInfo.stanzaId.trim() : ''
+  return { text, stanzaId: stanzaId || null }
+}
+
 /**
  * Stanza id of the quoted message when this message is a numeric reply
  * candidate (a bare "2", "#2", "2." …) to a quoted text message. The
@@ -155,16 +197,5 @@ function asRecord(value: unknown): Record<string, unknown> | null {
  * messages without a quote.
  */
 export function quotedNumericReplyStanzaId(message: WAMessage): string | null {
-  const content = unwrapBaileysContent(message?.message)
-  if (!content) return null
-  const contentKey = getBaileysContentKey(content)
-  if (contentKey !== 'extendedTextMessage') return null
-  const payload = asRecord(content.extendedTextMessage)
-  if (!payload) return null
-  const text = typeof payload.text === 'string' ? payload.text.trim() : ''
-  if (!text || !NUMERIC_REPLY_PATTERN.test(text)) return null
-  const contextInfo = asRecord(payload.contextInfo)
-  const stanzaId =
-    typeof contextInfo?.stanzaId === 'string' ? contextInfo.stanzaId.trim() : ''
-  return stanzaId || null
+  return numericReplyCandidate(message)?.stanzaId ?? null
 }

@@ -26,7 +26,7 @@ import {
   isSessionStatus,
   isTerminalSessionStatus,
 } from '../src/lib/whatsapp/worker-protocol'
-import { isLidJid, isPnJid, normalizeJid } from '../src/lib/whatsapp/jid'
+import { isLidJid, isPnJid, normalizeJid, parseJid } from '../src/lib/whatsapp/jid'
 import { storedInteractivePayload } from '../src/lib/whatsapp/message-keys'
 import { normalizePhone, phoneFromJid } from '../src/lib/whatsapp/phone-utils'
 import { resolveTemplateRow } from '../src/lib/whatsapp/template-body'
@@ -85,6 +85,7 @@ export interface SessionManagerDeps {
   loadOutboundMedia?: BaileysSessionDeps['loadOutboundMedia']
   loadTemplate?: BaileysSessionDeps['loadTemplate']
   lookupQuotedInteractivePayload?: BaileysSessionDeps['lookupQuotedInteractivePayload']
+  lookupLastInteractivePrompt?: BaileysSessionDeps['lookupLastInteractivePrompt']
   lookupMessageKey?: BaileysSessionDeps['lookupMessageKey']
 }
 
@@ -149,6 +150,7 @@ export class SessionManager {
   private readonly outboundMediaOverride?: BaileysSessionDeps['loadOutboundMedia']
   private readonly templateLoaderOverride?: BaileysSessionDeps['loadTemplate']
   private readonly quotedPayloadLookupOverride?: BaileysSessionDeps['lookupQuotedInteractivePayload']
+  private readonly lastPromptLookupOverride?: BaileysSessionDeps['lookupLastInteractivePrompt']
   private readonly messageKeyLookupOverride?: BaileysSessionDeps['lookupMessageKey']
 
   private readonly sessions = new Map<string, BaileysSession>()
@@ -180,6 +182,7 @@ export class SessionManager {
     this.outboundMediaOverride = deps.loadOutboundMedia
     this.templateLoaderOverride = deps.loadTemplate
     this.quotedPayloadLookupOverride = deps.lookupQuotedInteractivePayload
+    this.lastPromptLookupOverride = deps.lookupLastInteractivePrompt
     this.messageKeyLookupOverride = deps.lookupMessageKey
   }
 
@@ -269,6 +272,62 @@ export class SessionManager {
     if (byKey.error || !byKey.data) return null
     return storedInteractivePayload(
       byKey.data as { interactive_payload?: unknown }
+    )
+  }
+
+  private async lookupLastInteractivePrompt(
+    accountId: string,
+    chatJid: string
+  ): Promise<InteractiveMessagePayload | null> {
+    const parsed = parseJid(chatJid)
+    if (!parsed || (parsed.kind !== 'pn' && parsed.kind !== 'lid')) return null
+    const normalized = normalizeJid(parsed.raw)
+    const candidates: Array<[string, string]> = []
+    if (parsed.kind === 'pn') {
+      candidates.push(['wa_jid', normalized])
+      const phone = phoneFromJid(normalized)
+      if (phone) candidates.push(['phone', phone])
+    } else {
+      candidates.push(['wa_lid', normalized])
+    }
+    let contactId: string | null = null
+    for (const [column, value] of candidates) {
+      const { data, error } = await this.supabase
+        .from('contacts')
+        .select('id')
+        .eq('account_id', accountId)
+        .eq(column, value)
+        .limit(1)
+        .maybeSingle()
+      if (!error && data && typeof data.id === 'string') {
+        contactId = data.id
+        break
+      }
+    }
+    if (!contactId) return null
+    const { data: conversation, error: convError } = await this.supabase
+      .from('conversations')
+      .select('id')
+      .eq('account_id', accountId)
+      .eq('contact_id', contactId)
+      .limit(1)
+      .maybeSingle()
+    if (convError || !conversation || typeof conversation.id !== 'string') {
+      return null
+    }
+    const cutoff = new Date(this.now() - 24 * 60 * 60 * 1000).toISOString()
+    const { data, error } = await this.supabase
+      .from('messages')
+      .select('interactive_payload')
+      .eq('conversation_id', conversation.id)
+      .not('interactive_payload', 'is', null)
+      .gte('created_at', cutoff)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    if (error || !data) return null
+    return storedInteractivePayload(
+      data as { interactive_payload?: unknown }
     )
   }
 
@@ -527,8 +586,23 @@ export class SessionManager {
     )
   }
 
+  private async handleTerminalSession(
+    accountId: string,
+    session: BaileysSession
+  ): Promise<void> {
+    if (this.sessions.get(accountId) !== session) return
+    this.sessions.delete(accountId)
+    await session.stop().catch(() => undefined)
+    await this.releaseLease(accountId)
+    this.logger.info('terminal session removed and lease released', {
+      accountId,
+      status: session.getStatus(),
+    })
+  }
+
   private createSession(accountId: string, ownerUserId: string): BaileysSession {
-    return this.sessionFactory({
+    let session: BaileysSession | null = null
+    session = this.sessionFactory({
       accountId,
       configOwnerUserId: ownerUserId,
       workerId: this.config.workerId,
@@ -536,6 +610,9 @@ export class SessionManager {
       logger: this.logger.child('session'),
       publishEvents: this.publishEvents,
       persistSession: (patch) => this.persistSession(accountId, { ...patch }),
+      onTerminal: () => {
+        if (session) return this.handleTerminalSession(accountId, session)
+      },
       lookupMessageKey:
         this.messageKeyLookupOverride ??
         ((acct, id) => this.lookupMessageKey(acct, id)),
@@ -548,6 +625,9 @@ export class SessionManager {
       lookupQuotedInteractivePayload:
         this.quotedPayloadLookupOverride ??
         ((acct, stanzaId) => this.lookupQuotedInteractivePayload(acct, stanzaId)),
+      lookupLastInteractivePrompt:
+        this.lastPromptLookupOverride ??
+        ((acct, jid) => this.lookupLastInteractivePrompt(acct, jid)),
       loadOutboundMedia:
         this.outboundMediaOverride ??
         ((args) => this.defaultLoadOutboundMedia(args)),
@@ -557,6 +637,7 @@ export class SessionManager {
       now: this.now,
       random: this.random,
     })
+    return session
   }
 
   async connect(accountId: string): Promise<WorkerSessionSnapshot> {
@@ -760,7 +841,7 @@ export class SessionManager {
     if (request.kind === 'typing') {
       const to = await this.resolveTypingTarget(accountId, request.messageId)
       if (to) {
-        await session.sendTyping({ to })
+        await session.sendTyping({ to, messageId: request.messageId })
       }
       return { providerMessageId: '' }
     }

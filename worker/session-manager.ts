@@ -269,7 +269,8 @@ export class SessionManager {
       this.supabase,
       args.accountId,
       args.name,
-      args.language
+      args.language,
+      'baileys'
     )
     return resolved.row
   }

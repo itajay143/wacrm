@@ -662,6 +662,43 @@ describe('SessionManager.send', () => {
     })
   })
 
+  it('loads only local template rows for the Baileys session', async () => {
+    const ctx = setup({
+      tables: {
+        message_templates: [
+          {
+            id: 'tpl-meta',
+            user_id: 'user-1',
+            account_id: 'acc-1',
+            name: 'promo',
+            language: 'en_US',
+            source: 'meta',
+            body_text: 'Meta copy',
+          },
+          {
+            id: 'tpl-local',
+            user_id: 'user-1',
+            account_id: 'acc-1',
+            name: 'promo',
+            language: 'en_US',
+            source: 'local',
+            body_text: 'Local copy',
+          },
+        ],
+      },
+    })
+    await ctx.manager.connect('acc-1')
+    const deps = ctx.sessionDeps[0]
+    const loadTemplate = deps.loadTemplate as (args: {
+      accountId: string
+      name: string
+      language?: string
+    }) => Promise<Record<string, unknown> | null>
+    await expect(
+      loadTemplate({ accountId: 'acc-1', name: 'promo', language: 'en_US' })
+    ).resolves.toMatchObject({ id: 'tpl-local', source: 'local' })
+  })
+
   it('resolves keys and interactive prompts for later template parts', async () => {
     const ctx = setup({
       tables: {

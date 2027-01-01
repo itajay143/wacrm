@@ -483,6 +483,7 @@ const TEMPLATE_ROW = {
   language: 'en_US',
   body_text: 'Hi {{1}}',
   buttons: [{ type: 'QUICK_REPLY', text: 'Yes' }],
+  source: 'local',
   created_at: '2027-01-01T00:00:00Z',
 }
 
@@ -603,6 +604,29 @@ describe('OutboundQueueConsumer template rows (broadcast queue)', () => {
         template: expect.objectContaining({ id: 'tpl-1', name: 'promo' }),
       })
     )
+  })
+
+  it('does not fall back to a Meta-sourced template row when the snapshot is null', async () => {
+    const tables = broadcastTables()
+    tables.broadcast_recipients = [tables.broadcast_recipients[0]]
+    tables.message_templates = [
+      { ...TEMPLATE_ROW, account_id: 'acc-1', source: 'meta' },
+    ]
+    const row = templateQueueRow()
+    row.payload = {
+      ...(row.payload as Record<string, unknown>),
+      template: null,
+    }
+    const ctx = setup({ rows: [row], tables })
+    const processed = await ctx.consumer.pollOnce()
+    expect(processed).toBe(0)
+    expect(ctx.manager.send).not.toHaveBeenCalled()
+    expect(completionCalls(ctx.db)).toEqual([
+      expect.objectContaining({
+        p_status: 'failed',
+        p_error: 'Template "promo" is not available locally',
+      }),
+    ])
   })
 
   it('fails a template row permanently when the template is unavailable', async () => {

@@ -135,13 +135,19 @@ describe('resolveRecipientJid', () => {
   it('normalizes phone numbers and JIDs', () => {
     expect(resolveRecipientJid('+1 555 123 0000')).toBe('15551230000@s.whatsapp.net')
     expect(resolveRecipientJid('15551230000:12@s.whatsapp.net')).toBe('15551230000@s.whatsapp.net')
+    expect(resolveRecipientJid('15551230000@c.us')).toBe('15551230000@s.whatsapp.net')
+    expect(resolveRecipientJid('15551230000@hosted')).toBe('15551230000@hosted')
     expect(resolveRecipientJid('998877665544@lid')).toBe('998877665544@lid')
+    expect(resolveRecipientJid('998877665544:2@hosted.lid')).toBe('998877665544@hosted.lid')
   })
 
   it('rejects empty, malformed or unsupported targets', () => {
     expect(() => resolveRecipientJid('')).toThrow(/required/)
     expect(() => resolveRecipientJid('abc')).toThrow(/invalid/)
     expect(() => resolveRecipientJid('123@g.us')).toThrow(/Unsupported/)
+    expect(() => resolveRecipientJid('US.13491208655302741918')).toThrow(/invalid/)
+    expect(() => resolveRecipientJid('abc12345678')).toThrow(/invalid/)
+    expect(resolveRecipientJid('+1 (555) 123-0000')).toBe('15551230000@s.whatsapp.net')
   })
 })
 
@@ -439,6 +445,99 @@ describe('BaileysSession lifecycle', () => {
     expect(ctx.session.getStatus()).toBe('connecting')
   })
 
+  it('records an error status when restart cannot reopen the auth state', async () => {
+    await ctx.session.start()
+    ctx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    vi.mocked(ctx.authStore.open).mockRejectedValueOnce(
+      new Error('auth store offline')
+    )
+    ctx.persist.mockClear()
+    await expect(ctx.session.restart()).rejects.toMatchObject({
+      code: 'internal',
+      message: 'auth store offline',
+    })
+    expect(ctx.session.getStatus()).toBe('error')
+    expect(ctx.persist).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'error', last_error: 'auth store offline' })
+    )
+  })
+
+  it('ignores events from a socket replaced by restart', async () => {
+    const first = new FakeSocket()
+    const second = new FakeSocket()
+    const sockets = [first, second]
+    let index = 0
+    const staleCtx = setup({
+      makeSocket: vi.fn(() => sockets[index++] as unknown as WASocket),
+    })
+    await staleCtx.session.start()
+    first.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    expect(staleCtx.session.getStatus()).toBe('connected')
+
+    await staleCtx.session.restart()
+    expect(staleCtx.session.getStatus()).toBe('connecting')
+    staleCtx.persist.mockClear()
+
+    first.ev.emit('connection.update', {
+      connection: 'close',
+      lastDisconnect: { error: { output: { statusCode: 503 }, message: 'old closed' } },
+    })
+    first.ev.emit('messages.upsert', {
+      type: 'notify',
+      messages: [
+        {
+          key: { remoteJid: '15551230000@s.whatsapp.net', fromMe: false, id: 'OLD-1' },
+          message: { conversation: 'old' },
+          messageTimestamp: 1_700_000_100,
+        },
+      ],
+    })
+    await flush()
+    expect(staleCtx.session.getStatus()).toBe('connecting')
+    expect(staleCtx.persist).not.toHaveBeenCalled()
+    expect(staleCtx.publishEvents).not.toHaveBeenCalled()
+  })
+
+  it('caches sent and received messages for Baileys getMessage lookups', async () => {
+    await ctx.session.start()
+    ctx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    const getMessage = ctx.createdConfigs[0].getMessage as (key: {
+      id?: string
+    }) => Promise<unknown>
+    expect(await getMessage({ id: 'missing' })).toBeUndefined()
+
+    ctx.sock.sendMessage.mockResolvedValueOnce({
+      key: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-CACHE', fromMe: true },
+      message: { conversation: 'hi' },
+      messageTimestamp: 1_700_000_200,
+    })
+    await ctx.session.sendText({ to: '15551230000', text: 'hi' })
+    expect(await getMessage({ id: 'OUT-CACHE' })).toEqual({
+      conversation: 'hi',
+    })
+
+    ctx.sock.ev.emit('messages.upsert', {
+      type: 'notify',
+      messages: [
+        {
+          key: { remoteJid: '15551230000@s.whatsapp.net', fromMe: false, id: 'IN-CACHE' },
+          message: { conversation: 'yo' },
+          messageTimestamp: 1_700_000_201,
+        },
+      ],
+    })
+    await flush()
+    expect(await getMessage({ id: 'IN-CACHE' })).toEqual({
+      conversation: 'yo',
+    })
+
+    await ctx.session.logout()
+    expect(await getMessage({ id: 'OUT-CACHE' })).toBeUndefined()
+  })
+
   it('stop closes the socket and auth state without changing persisted status', async () => {
     await ctx.session.start()
     ctx.sock.ev.emit('connection.update', { connection: 'open' })
@@ -602,7 +701,7 @@ describe('BaileysSession inbound Phase 3/4 events', () => {
     })
   })
 
-  it('skips media work for append history batches', async () => {
+  it('processes offline append batches (messages sent while the worker was down)', async () => {
     const uploads: string[] = []
     const mediaCtx = setup({
       inboundMediaStorage: {
@@ -627,11 +726,105 @@ describe('BaileysSession inbound Phase 3/4 events', () => {
           key: { remoteJid: '15559990000@s.whatsapp.net', fromMe: false, id: 'OLD-1' },
           message: { imageMessage: { mimetype: 'image/jpeg' } },
         },
+        {
+          key: { remoteJid: '15559990000@s.whatsapp.net', fromMe: false, id: 'OLD-2' },
+          message: { conversation: 'sent while offline' },
+          messageTimestamp: 1_700_000_100,
+        },
+        {
+          key: { remoteJid: '15559990000@s.whatsapp.net', fromMe: true, id: 'OLD-OWN' },
+          message: { conversation: 'own echo' },
+        },
       ],
     })
     await flush()
-    expect(uploads).toEqual([])
-    expect(mediaCtx.publishEvents).not.toHaveBeenCalled()
+    expect(uploads).toEqual(['account-acc-1/inbound/OLD-1-image-1700000000.jpg'])
+    expect(mediaCtx.publishEvents).toHaveBeenCalledTimes(1)
+    const events = mediaCtx.publishEvents.mock.calls[0][0] as Array<Record<string, unknown>>
+    expect(events).toHaveLength(2)
+    expect(events[0]).toMatchObject({
+      providerMessageId: 'OLD-1',
+      contentType: 'image',
+      mediaUrl: '/api/media/chat-media/account-acc-1/inbound/OLD-1-image-1700000000.jpg',
+    })
+    expect(events[1]).toMatchObject({
+      providerMessageId: 'OLD-2',
+      contentType: 'text',
+      contentText: 'sent while offline',
+    })
+  })
+
+  it('queues reactions behind in-flight message batches', async () => {
+    let releaseDownload!: (value: Buffer) => void
+    const download = vi.fn(
+      () =>
+        new Promise<Buffer>((resolve) => {
+          releaseDownload = resolve
+        })
+    )
+    const orderCtx = setup({
+      inboundMediaStorage: {
+        from() {
+          return {
+            upload: async () => ({ error: null }),
+          }
+        },
+      },
+      downloadInboundMedia: download,
+    })
+    await orderCtx.session.start()
+    orderCtx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    orderCtx.sock.ev.emit('messages.upsert', {
+      type: 'notify',
+      messages: [
+        {
+          key: { remoteJid: '15559990000@s.whatsapp.net', fromMe: false, id: 'IMG-SLOW' },
+          messageTimestamp: 1_700_000_100,
+          message: { imageMessage: { mimetype: 'image/jpeg', fileLength: 3 } },
+        },
+      ],
+    })
+    orderCtx.sock.ev.emit('messages.reaction', [
+      {
+        key: { remoteJid: '15559990000@s.whatsapp.net', id: 'IMG-SLOW', fromMe: false },
+        reaction: {
+          key: { remoteJid: '15559990000@s.whatsapp.net', id: 'REACT-2', fromMe: false },
+          text: '👍',
+        },
+      },
+    ])
+    await flush()
+    expect(orderCtx.publishEvents).not.toHaveBeenCalled()
+    releaseDownload(Buffer.from('img'))
+    for (let i = 0; i < 40; i++) await Promise.resolve()
+    const kinds = orderCtx.publishEvents.mock.calls.map(
+      (call) => (call[0] as Array<Record<string, unknown>>)[0].kind
+    )
+    expect(kinds).toEqual(['message', 'reaction'])
+  })
+
+  it('forwards normalized lid-mapping.update events to the manager hook', async () => {
+    const onLidMapping = vi.fn(async () => {})
+    const mapCtx = setup({ onLidMapping })
+    await mapCtx.session.start()
+    mapCtx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    mapCtx.sock.ev.emit('lid-mapping.update', {
+      lid: '998877665544:3@lid',
+      pn: '15551230000:1@s.whatsapp.net',
+    })
+    await flush()
+    expect(onLidMapping).toHaveBeenCalledWith({
+      lid: '998877665544@lid',
+      pn: '15551230000@s.whatsapp.net',
+    })
+    mapCtx.sock.ev.emit('lid-mapping.update', {
+      lid: '998877665544@lid',
+      pn: '998877665544@lid',
+    })
+    await flush()
+    expect(onLidMapping).toHaveBeenCalledTimes(1)
   })
 
   it('publishes reactions and status updates from their Baileys events', async () => {
@@ -644,6 +837,7 @@ describe('BaileysSession inbound Phase 3/4 events', () => {
         },
       },
     ])
+    await flush()
     expect(ctx.publishEvents).toHaveBeenCalledTimes(1)
     const reaction = (ctx.publishEvents.mock.calls[0][0] as Array<Record<string, unknown>>)[0]
     expect(reaction).toMatchObject({

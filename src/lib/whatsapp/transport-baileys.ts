@@ -16,6 +16,7 @@
  * failure (`baileys-errors.ts`), action and retryability attached.
  */
 
+import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ProviderMessageKey } from './events'
 import type { InteractiveMessagePayload } from './interactive'
 import type {
@@ -30,6 +31,7 @@ import type {
   WhatsAppTransport,
 } from './transport'
 import { WorkerClientError, workerSend } from './worker-client'
+import { isBusinessScopedUserId, resolveBaileysSendTarget } from './wa-identity'
 import type {
   WorkerFailure,
   WorkerSendRequest,
@@ -113,6 +115,37 @@ export interface BaileysTransportOptions {
   accountId: string
   /** Test seam: replaces the worker RPC call. */
   send?: typeof workerSend
+  /**
+   * Map a Meta BSUID to a WhatsApp Web JID for this account. Meta
+   * withholds phone numbers for username-only contacts, so a migrated
+   * contact can carry a BSUID alongside its Baileys LID/PN JID; the
+   * worker only understands phone numbers and JIDs.
+   */
+  resolveRecipient?: (to: string) => Promise<string | null>
+}
+
+/**
+ * Resolve a send recipient for the Baileys worker.
+ *
+ * Phone numbers and JIDs pass through unchanged. A BSUID is looked up
+ * on the account's contacts row and mapped to its stored WhatsApp Web
+ * JID; a BSUID-only contact has no WhatsApp Web address (use Cloud API).
+ */
+export async function resolveBaileysRecipient(
+  db: SupabaseClient,
+  accountId: string,
+  to: string
+): Promise<string | null> {
+  if (!isBusinessScopedUserId(to)) return to
+  const { data, error } = await db
+    .from('contacts')
+    .select('phone, wa_user_id, wa_jid, wa_lid')
+    .eq('account_id', accountId)
+    .eq('wa_user_id', to.trim())
+    .limit(1)
+    .maybeSingle()
+  if (error || !data) return null
+  return resolveBaileysSendTarget(data)?.jid ?? null
 }
 
 function buttonsPayload(input: SendInteractiveButtonsInput): InteractiveMessagePayload {
@@ -142,9 +175,26 @@ export function createBaileysTransport(
   const { accountId } = options
   const send = options.send ?? workerSend
 
+  async function resolveRecipient(to: string): Promise<string> {
+    if (!isBusinessScopedUserId(to)) return to
+    const resolved = options.resolveRecipient ? await options.resolveRecipient(to) : null
+    if (!resolved) {
+      throw new BaileysTransportError(
+        'bad_request',
+        'This contact has no WhatsApp Web address — use the Cloud API provider to message them',
+        400
+      )
+    }
+    return resolved
+  }
+
   async function execute(request: WorkerSendRequest): Promise<ProviderSendResult> {
     try {
-      const result = await send(request)
+      const prepared =
+        'to' in request
+          ? { ...request, to: await resolveRecipient(request.to) }
+          : request
+      const result = await send(prepared)
       const mapped: ProviderSendResult = {
         providerMessageId: result.providerMessageId,
       }

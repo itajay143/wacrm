@@ -264,6 +264,44 @@ describe('inbound pipeline — Baileys JID/LID identity', () => {
     })
   })
 
+  it('never stores a raw LID as the contact name when no profile name is known', async () => {
+    const event = normalizeBaileysMessage(
+      {
+        key: { remoteJid: LID, id: '3EB0LID3', fromMe: false },
+        message: { conversation: 'anonymous' },
+      },
+      ctx
+    ) as NormalizedInboundMessageEvent
+
+    await processInboundEvent(makeDb(), event)
+
+    expect(h.state.contactInserts).toHaveLength(1)
+    expect(h.state.contactInserts[0]).toMatchObject({
+      phone: '',
+      name: '',
+      wa_lid: LID,
+    })
+    expect(JSON.stringify(h.state.contactInserts[0])).not.toContain(`"name":"${LID}"`)
+  })
+
+  it('replaces a legacy raw-LID placeholder name once a push name arrives', async () => {
+    h.state.contacts = [
+      { id: 'contact-lid', account_id: 'acc-1', phone: '', wa_lid: LID, name: LID },
+    ]
+    const event = normalizeBaileysMessage(
+      {
+        key: { remoteJid: LID, id: '3EB0LID4', fromMe: false },
+        message: { conversation: 'hi' },
+        pushName: 'Ada',
+      },
+      ctx
+    ) as NormalizedInboundMessageEvent
+
+    await processInboundEvent(makeDb(), event)
+
+    expect(h.state.contactUpdates[0]).toMatchObject({ name: 'Ada' })
+  })
+
   it('finds an existing LID contact and backfills phone + wa_jid from the PN alt', async () => {
     h.state.contacts = [
       { id: 'contact-lid', account_id: 'acc-1', phone: '', wa_lid: LID, name: 'Lid Person' },

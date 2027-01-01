@@ -139,7 +139,7 @@ describe('persistBaileysInboundMedia — success', () => {
     })
     expect(downloadMediaMessage).toHaveBeenCalledWith(
       expect.objectContaining({ key: expect.objectContaining({ id: '3EB0MEDIA1' }) }),
-      'buffer',
+      'stream',
       {},
       undefined
     )
@@ -200,7 +200,7 @@ describe('persistBaileysInboundMedia — success', () => {
     })
     expect(downloadMediaMessage).toHaveBeenCalledWith(
       expect.anything(),
-      'buffer',
+      'stream',
       {},
       downloadContext
     )
@@ -290,6 +290,84 @@ describe('persistBaileysInboundMedia — placeholders on failure', () => {
     expect(uploads).toHaveLength(0)
     expect(result?.placeholder).toMatchObject({ errorCode: 413, errorTitle: 'Media too large' })
     expect(result?.contentText).toContain('[image — file exceeds the 16 MB limit')
+  })
+
+  it('streams the media download and concatenates chunks under the cap', async () => {
+    const destroy = vi.fn()
+    const stream = {
+      destroy,
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.from('image-')
+        yield Buffer.from('bytes')
+      },
+    }
+    downloadMediaMessage.mockResolvedValue(stream)
+    const { storage, uploads } = fakeStorage()
+    const result = await persistBaileysInboundMedia({
+      message: message(IMAGE),
+      accountId: ACCOUNT,
+      storage,
+    })
+    expect(downloadMediaMessage).toHaveBeenCalledWith(
+      expect.anything(),
+      'stream',
+      {},
+      undefined
+    )
+    expect(uploads).toHaveLength(1)
+    expect(Buffer.from(uploads[0].body).toString()).toBe('image-bytes')
+    expect(result?.placeholder).toBeNull()
+    expect(destroy).not.toHaveBeenCalled()
+  })
+
+  it('aborts a stream that exceeds the cap before buffering the whole file', async () => {
+    const destroy = vi.fn()
+    const stream = {
+      destroy,
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.alloc(8 * 1024 * 1024)
+        yield Buffer.alloc(8 * 1024 * 1024 + 1)
+      },
+    }
+    downloadMediaMessage.mockResolvedValue(stream)
+    const { storage, uploads } = fakeStorage()
+    const result = await persistBaileysInboundMedia({
+      message: message(IMAGE),
+      accountId: ACCOUNT,
+      storage,
+    })
+    expect(uploads).toHaveLength(0)
+    expect(destroy).toHaveBeenCalled()
+    expect(result?.placeholder).toMatchObject({
+      errorCode: 413,
+      errorTitle: 'Media too large',
+    })
+    expect(result?.contentText).toContain('stream exceeded')
+  })
+
+  it('turns a mid-stream failure into a download_failed placeholder', async () => {
+    const destroy = vi.fn()
+    const stream = {
+      destroy,
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.from('partial')
+        throw new Error('stream broke')
+      },
+    }
+    downloadMediaMessage.mockResolvedValue(stream)
+    const { storage, uploads } = fakeStorage()
+    const result = await persistBaileysInboundMedia({
+      message: message(IMAGE),
+      accountId: ACCOUNT,
+      storage,
+    })
+    expect(uploads).toHaveLength(0)
+    expect(destroy).toHaveBeenCalled()
+    expect(result?.placeholder).toMatchObject({
+      errorCode: 502,
+      errorTitle: 'Media download failed',
+    })
+    expect(result?.placeholder?.contentText).toContain('stream broke')
   })
 
   it('rejects MIME types outside the chat-media allow-list before downloading', async () => {
@@ -475,6 +553,7 @@ describe('loadOutboundMedia', () => {
     ])
     expect(result.source).toBe('storage')
     expect(result.mimetype).toBe('application/pdf')
+    expect(result.fileName).toBe('doc.pdf')
     expect(result.buffer.toString('hex')).toBe('01020304')
   })
 

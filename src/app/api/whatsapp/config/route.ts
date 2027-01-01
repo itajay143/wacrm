@@ -634,9 +634,16 @@ export async function PATCH(request: Request) {
 
     if (provider === 'baileys') {
       if (existing) {
+        if (previousProvider === 'baileys') {
+          return NextResponse.json({ success: true, provider: 'baileys' })
+        }
         const { error } = await db
           .from('whatsapp_config')
-          .update({ provider: 'baileys', updated_at: new Date().toISOString() })
+          .update({
+            provider: 'baileys',
+            status: 'disconnected',
+            updated_at: new Date().toISOString(),
+          })
           .eq('account_id', accountId)
         if (error) {
           console.error('Error switching provider to baileys:', error)
@@ -661,6 +668,12 @@ export async function PATCH(request: Request) {
         }
       }
       return NextResponse.json({ success: true, provider: 'baileys' })
+    }
+
+    // Selecting the provider the account already uses is a no-op: leave
+    // the stored status (and the live Meta connection) untouched.
+    if (existing && previousProvider === 'cloud_api') {
+      return NextResponse.json({ success: true, provider: 'cloud_api' })
     }
 
     // Switching back to Cloud API: the stored Meta credentials must exist.
@@ -725,6 +738,14 @@ export async function DELETE() {
   try {
     const { supabase, accountId } = await requireRole('admin')
 
+    const { data: existingConfig } = await supabaseAdmin()
+      .from('whatsapp_config')
+      .select('provider')
+      .eq('account_id', accountId)
+      .maybeSingle()
+    const wasBaileys =
+      normalizeConfigProvider(existingConfig?.provider) === 'baileys'
+
     const { error: deleteError } = await supabase
       .from('whatsapp_config')
       .delete()
@@ -736,6 +757,21 @@ export async function DELETE() {
         { error: t('whatsappConfig.deleteFailed') },
         { status: 500 }
       )
+    }
+
+    if (wasBaileys) {
+      // Stop the worker socket so it does not keep ingesting messages for
+      // an account whose WhatsApp config was removed. Best-effort: when
+      // the worker is unreachable mark the session disconnected so it is
+      // not auto-resumed later.
+      try {
+        await workerSessionCommand('disconnect', accountId)
+      } catch {
+        await supabaseAdmin()
+          .from('whatsapp_sessions')
+          .update({ status: 'disconnected' })
+          .eq('account_id', accountId)
+      }
     }
 
     return NextResponse.json({ success: true })

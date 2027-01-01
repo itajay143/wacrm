@@ -24,6 +24,8 @@ const h = vi.hoisted(() => ({
     automationCompleted: 0,
     /** whatsapp_config.mirror_inbound_media for the matched row (#466). */
     mirrorInboundMedia: true as boolean | undefined,
+    /** whatsapp_config.provider for the matched row. */
+    configProvider: 'cloud_api' as string | undefined,
     /** Objects the inbound-media mirror pushed into chat-media. */
     storageUploads: [] as {
       bucket: string
@@ -73,6 +75,7 @@ vi.mock('@supabase/supabase-js', () => ({
                       account_id: 'acc-1',
                       user_id: 'user-1',
                       access_token: 'enc',
+                      provider: h.state.configProvider,
                       registered_at: h.state.configRegisteredAt,
                       mirror_inbound_media: h.state.mirrorInboundMedia,
                     },
@@ -395,6 +398,7 @@ beforeEach(() => {
   h.state.automationStarted = 0
   h.state.automationCompleted = 0
   h.state.mirrorInboundMedia = true
+  h.state.configProvider = 'cloud_api'
   h.state.storageUploads = []
   h.state.storageUploadError = null
   h.state.contactByWaUserId = null
@@ -1380,5 +1384,30 @@ describe('inbound webhook: first_inbound_message fires once', () => {
     h.state.messageUpsertResult = []
     await runWebhook()
     expect(h.state.firstInboundClaims).toBe(0)
+  })
+})
+
+describe('provider isolation: accounts on the baileys provider', () => {
+  it('ignores inbound Meta messages once the account switched to baileys', async () => {
+    h.state.configProvider = 'baileys'
+    await runWebhook()
+
+    expect(h.state.upsertCalls).toHaveLength(0)
+    expect(h.dispatchInboundToFlows).not.toHaveBeenCalled()
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+    expect(h.dispatchWebhookEvent).not.toHaveBeenCalled()
+  })
+
+  it('ignores Meta status updates once the account switched to baileys', async () => {
+    h.state.configProvider = 'baileys'
+    await runStatusWebhook({
+      id: 'wamid.OUT1',
+      status: 'delivered',
+      timestamp: '1700000100',
+      recipient_id: '15551230000',
+    })
+
+    expect(h.applyMessageStatus).not.toHaveBeenCalled()
+    expect(h.dispatchWebhookEvent).not.toHaveBeenCalled()
   })
 })

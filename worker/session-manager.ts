@@ -12,6 +12,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 
+import { findExistingContact } from '../src/lib/contacts/dedupe'
 import type { NormalizedInboundEvent } from '../src/lib/whatsapp/events'
 import type { InteractiveMessagePayload } from '../src/lib/whatsapp/interactive'
 import type { MessageTemplate } from '../src/types'
@@ -21,8 +22,13 @@ import type {
   WorkerSendResult,
   WorkerSessionSnapshot,
 } from '../src/lib/whatsapp/worker-protocol'
-import { isSessionStatus } from '../src/lib/whatsapp/worker-protocol'
+import {
+  isSessionStatus,
+  isTerminalSessionStatus,
+} from '../src/lib/whatsapp/worker-protocol'
+import { isLidJid, isPnJid, normalizeJid } from '../src/lib/whatsapp/jid'
 import { storedInteractivePayload } from '../src/lib/whatsapp/message-keys'
+import { normalizePhone, phoneFromJid } from '../src/lib/whatsapp/phone-utils'
 import { resolveTemplateRow } from '../src/lib/whatsapp/template-body'
 import { resolveBaileysSendTarget } from '../src/lib/whatsapp/wa-identity'
 import type { WorkerAuthStore } from './auth-store'
@@ -70,6 +76,8 @@ export interface SessionManagerDeps {
   random?: () => number
   leaseSeconds?: number
   heartbeatIntervalMs?: number
+  /** How often to re-check DB sessions that are not held locally. */
+  reconcileIntervalMs?: number
   sessionFactory?: (args: BaileysSessionDeps) => BaileysSession
   /** Test seams for media/template wiring. */
   inboundMediaStorage?: BaileysMediaStorage | null
@@ -112,6 +120,17 @@ const ACTIVE_STATUSES: SessionStatus[] = [
   'reconnecting',
 ]
 
+const RESUMABLE_STATUSES = ['connected', 'reconnecting', 'connecting', 'pairing']
+
+const DEFAULT_RECONCILE_INTERVAL_MS = 15_000
+
+interface ContactJidRow {
+  id: string
+  phone?: string | null
+  wa_jid?: string | null
+  wa_lid?: string | null
+}
+
 export class SessionManager {
   private readonly config: WorkerConfig
   private readonly supabase: SupabaseClient
@@ -123,6 +142,7 @@ export class SessionManager {
   private readonly random?: () => number
   private readonly leaseSeconds: number
   private readonly heartbeatIntervalMs: number
+  private readonly reconcileIntervalMs: number
   private readonly sessionFactory: (args: BaileysSessionDeps) => BaileysSession
   private readonly inboundMediaStorageOverride?: BaileysMediaStorage | null
   private readonly inboundMediaDownloadOverride?: BaileysSessionDeps['downloadInboundMedia']
@@ -133,7 +153,11 @@ export class SessionManager {
 
   private readonly sessions = new Map<string, BaileysSession>()
   private readonly ownedLeases = new Set<string>()
+  private readonly locks = new Map<string, Promise<void>>()
   private heartbeat: ReturnType<typeof setInterval> | null = null
+  private reconcileTimer: ReturnType<typeof setInterval> | null = null
+  private reconciling = false
+  private shuttingDown = false
 
   constructor(deps: SessionManagerDeps) {
     this.config = deps.config
@@ -147,6 +171,8 @@ export class SessionManager {
     this.leaseSeconds = deps.leaseSeconds ?? deps.config.leaseSeconds
     this.heartbeatIntervalMs =
       deps.heartbeatIntervalMs ?? deps.config.heartbeatIntervalMs
+    this.reconcileIntervalMs =
+      deps.reconcileIntervalMs ?? DEFAULT_RECONCILE_INTERVAL_MS
     this.sessionFactory =
       deps.sessionFactory ?? ((args) => new BaileysSession(args))
     this.inboundMediaStorageOverride = deps.inboundMediaStorage
@@ -338,6 +364,138 @@ export class SessionManager {
     }
   }
 
+  /** Updates only the session row (never mirrors onto whatsapp_config). */
+  private async updateSessionRow(
+    accountId: string,
+    patch: Record<string, unknown>
+  ): Promise<void> {
+    const { error } = await this.supabase
+      .from('whatsapp_sessions')
+      .update({ ...patch, updated_at: new Date(this.now()).toISOString() })
+      .eq('account_id', accountId)
+    if (error) {
+      this.logger.warn('updating session row failed', {
+        accountId,
+        error: error.message,
+      })
+    }
+  }
+
+  private async runExclusive<T>(
+    accountId: string,
+    task: () => Promise<T>
+  ): Promise<T> {
+    const previous = this.locks.get(accountId) ?? Promise.resolve()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const tail = previous.catch(() => undefined).then(() => gate)
+    this.locks.set(accountId, tail)
+    await previous.catch(() => undefined)
+    try {
+      return await task()
+    } finally {
+      release()
+      if (this.locks.get(accountId) === tail) this.locks.delete(accountId)
+    }
+  }
+
+  private lidBackfillPatch(
+    contact: ContactJidRow,
+    fields: { lid?: string; pn?: string; phone?: string }
+  ): Record<string, unknown> | null {
+    const patch: Record<string, unknown> = {}
+    if (fields.lid && contact.wa_lid !== fields.lid) patch.wa_lid = fields.lid
+    if (fields.pn && contact.wa_jid !== fields.pn) patch.wa_jid = fields.pn
+    if (fields.phone && !normalizePhone(String(contact.phone ?? ''))) {
+      patch.phone = fields.phone
+    }
+    if (Object.keys(patch).length === 0) return null
+    patch.updated_at = new Date(this.now()).toISOString()
+    return patch
+  }
+
+  /**
+   * Backfill a contact's JID/LID/phone when WhatsApp discloses a new
+   * LID ↔ PN mapping (`lid-mapping.update`). Matches the contact by LID,
+   * then PN JID, then phone; fills only the missing/outdated address
+   * fields so an operator-edited name or number is never overwritten.
+   */
+  async applyLidMapping(
+    accountId: string,
+    mapping: { lid: string; pn: string }
+  ): Promise<void> {
+    const lid = normalizeJid(mapping.lid)
+    const pn = normalizeJid(mapping.pn)
+    if (!isLidJid(lid) || !isPnJid(pn)) return
+    const phone = phoneFromJid(pn)
+    const applyPatch = async (contactId: string, patch: Record<string, unknown> | null) => {
+      if (!patch) return
+      const { error } = await this.supabase
+        .from('contacts')
+        .update(patch)
+        .eq('id', contactId)
+        .eq('account_id', accountId)
+      if (error) {
+        this.logger.warn('backfilling contact from lid mapping failed', {
+          accountId,
+          error: error.message,
+        })
+      }
+    }
+
+    const { data: byLid, error: lidError } = await this.supabase
+      .from('contacts')
+      .select('id, phone, wa_jid, wa_lid')
+      .eq('account_id', accountId)
+      .eq('wa_lid', lid)
+      .maybeSingle()
+    if (lidError) {
+      this.logger.warn('looking up contact by lid failed', {
+        accountId,
+        error: lidError.message,
+      })
+      return
+    }
+    if (byLid) {
+      await applyPatch(
+        (byLid as ContactJidRow).id,
+        this.lidBackfillPatch(byLid as ContactJidRow, { pn, phone })
+      )
+      return
+    }
+
+    const { data: byJid, error: jidError } = await this.supabase
+      .from('contacts')
+      .select('id, phone, wa_jid, wa_lid')
+      .eq('account_id', accountId)
+      .eq('wa_jid', pn)
+      .maybeSingle()
+    if (jidError) {
+      this.logger.warn('looking up contact by jid failed', {
+        accountId,
+        error: jidError.message,
+      })
+      return
+    }
+    if (byJid) {
+      await applyPatch(
+        (byJid as ContactJidRow).id,
+        this.lidBackfillPatch(byJid as ContactJidRow, { lid })
+      )
+      return
+    }
+
+    if (!phone) return
+    const byPhone = await findExistingContact(this.supabase, accountId, phone)
+    if (!byPhone) return
+    await applyPatch(
+      byPhone.id,
+      this.lidBackfillPatch(byPhone as unknown as ContactJidRow, { lid, pn })
+    )
+  }
+
   private async lookupMessageKey(
     accountId: string,
     providerMessageId: string
@@ -381,6 +539,7 @@ export class SessionManager {
       lookupMessageKey:
         this.messageKeyLookupOverride ??
         ((acct, id) => this.lookupMessageKey(acct, id)),
+      onLidMapping: (mapping) => this.applyLidMapping(accountId, mapping),
       inboundMediaStorage:
         this.inboundMediaStorageOverride !== undefined
           ? this.inboundMediaStorageOverride
@@ -401,6 +560,15 @@ export class SessionManager {
   }
 
   async connect(accountId: string): Promise<WorkerSessionSnapshot> {
+    return this.runExclusive(accountId, () => this.connectInternal(accountId))
+  }
+
+  private async connectInternal(
+    accountId: string
+  ): Promise<WorkerSessionSnapshot> {
+    if (this.shuttingDown) {
+      throw new WorkerError('worker_unavailable', 'Worker is shutting down')
+    }
     const account = await this.loadAccountConfig(accountId)
     if (account.provider !== 'baileys') {
       throw new WorkerError(
@@ -414,11 +582,19 @@ export class SessionManager {
       return existing.snapshot()
     }
     if (existing) {
-      await existing.stop().catch(() => undefined)
       this.sessions.delete(accountId)
+      await existing.stop().catch(() => undefined)
     }
 
-    const claimed = await this.claimLease(accountId)
+    let claimed: boolean
+    try {
+      claimed = await this.claimLease(accountId)
+    } catch (err) {
+      if (this.ownedLeases.has(accountId)) {
+        await this.releaseLease(accountId)
+      }
+      throw err
+    }
     if (!claimed) {
       throw new WorkerError(
         'locked',
@@ -443,6 +619,12 @@ export class SessionManager {
   }
 
   async disconnect(accountId: string): Promise<WorkerSessionSnapshot> {
+    return this.runExclusive(accountId, () => this.disconnectInternal(accountId))
+  }
+
+  private async disconnectInternal(
+    accountId: string
+  ): Promise<WorkerSessionSnapshot> {
     const session = this.sessions.get(accountId)
     if (session) {
       try {
@@ -470,6 +652,12 @@ export class SessionManager {
   }
 
   async logout(accountId: string): Promise<WorkerSessionSnapshot> {
+    return this.runExclusive(accountId, () => this.logoutInternal(accountId))
+  }
+
+  private async logoutInternal(
+    accountId: string
+  ): Promise<WorkerSessionSnapshot> {
     const session = this.sessions.get(accountId)
     if (session) {
       try {
@@ -512,11 +700,23 @@ export class SessionManager {
   }
 
   async restart(accountId: string): Promise<WorkerSessionSnapshot> {
+    return this.runExclusive(accountId, () => this.restartInternal(accountId))
+  }
+
+  private async restartInternal(
+    accountId: string
+  ): Promise<WorkerSessionSnapshot> {
+    if (this.shuttingDown) {
+      throw new WorkerError('worker_unavailable', 'Worker is shutting down')
+    }
     const session = this.sessions.get(accountId)
     if (session) {
       try {
         return await session.restart()
       } catch (err) {
+        this.sessions.delete(accountId)
+        await session.stop().catch(() => undefined)
+        await this.releaseLease(accountId)
         throw err instanceof WorkerError
           ? err
           : new WorkerError(
@@ -525,7 +725,7 @@ export class SessionManager {
             )
       }
     }
-    return this.connect(accountId)
+    return this.connectInternal(accountId)
   }
 
   async send(
@@ -668,23 +868,28 @@ export class SessionManager {
     }
   }
 
-  /** Resume accounts that were connected/reconnecting before a restart. */
+  /**
+   * Resume accounts that were connected/reconnecting/connecting before
+   * a restart, plus sessions that were mid-pairing (their QR lives only
+   * in memory, so a fresh one is generated).
+   */
   async resumeAll(): Promise<number> {
     const { data, error } = await this.supabase
       .from('whatsapp_sessions')
       .select('account_id, status')
-      .in('status', ['connected', 'reconnecting', 'connecting'])
+      .in('status', RESUMABLE_STATUSES)
     if (error) {
       this.logger.error('loading resumable sessions failed', { error: error.message })
       return 0
     }
     let resumed = 0
-    for (const row of (data ?? []) as Array<{ account_id: string }>) {
+    for (const row of (data ?? []) as Array<{ account_id: string; status?: string }>) {
       const accountId = row.account_id
       try {
         const account = await this.loadAccountConfig(accountId)
         if (account.provider !== 'baileys') continue
-        const hasAuth = await this.authStore.has(accountId)
+        const isPairing = row.status === 'pairing'
+        const hasAuth = isPairing ? true : await this.authStore.has(accountId)
         if (!hasAuth) {
           this.logger.warn('session auth state missing; marking logged_out', {
             accountId,
@@ -711,19 +916,146 @@ export class SessionManager {
     return resumed
   }
 
+  /**
+   * Reconcile the DB session state with the sessions held locally.
+   *
+   * - stops a local session whose account left the baileys provider
+   * - resumes a resumable DB session that is not held locally — in
+   *   particular a session skipped at boot because another worker still
+   *   held an unexpired lease after a crash; once that lease expires the
+   *   next tick claims it and resumes without manual intervention
+   * - marks sessions whose auth state vanished as logged_out
+   */
+  async reconcile(): Promise<number> {
+    if (this.reconciling || this.shuttingDown) return 0
+    this.reconciling = true
+    let resumed = 0
+    try {
+      for (const [accountId, session] of [...this.sessions.entries()]) {
+        if (isTerminalSessionStatus(session.getStatus())) continue
+        let account: { provider: 'cloud_api' | 'baileys'; ownerUserId: string } | null
+        try {
+          account = await this.loadAccountConfig(accountId)
+        } catch (err) {
+          if (err instanceof WorkerError && err.code === 'not_configured') {
+            account = null
+          } else {
+            this.logger.warn('session reconcile: loading config failed', {
+              accountId,
+              error: err instanceof Error ? err.message : String(err),
+            })
+            continue
+          }
+        }
+        if (!account || account.provider !== 'baileys') {
+          this.logger.warn(
+            'account is no longer on the baileys provider; stopping local session',
+            { accountId }
+          )
+          this.sessions.delete(accountId)
+          await session.stop().catch(() => undefined)
+          await this.releaseLease(accountId)
+          await this.updateSessionRow(accountId, {
+            status: 'disconnected',
+            last_error: null,
+            reconnect_attempts: 0,
+          })
+        }
+      }
+
+      const { data, error } = await this.supabase
+        .from('whatsapp_sessions')
+        .select('account_id, status')
+        .in('status', RESUMABLE_STATUSES)
+      if (error) {
+        this.logger.warn('session reconcile query failed', { error: error.message })
+        return resumed
+      }
+      for (const row of (data ?? []) as Array<{ account_id: string; status?: string }>) {
+        if (this.shuttingDown) break
+        const accountId = row.account_id
+        if (this.sessions.has(accountId)) continue
+        try {
+          const account = await this.loadAccountConfig(accountId)
+          if (account.provider !== 'baileys') {
+            await this.updateSessionRow(accountId, {
+              status: 'disconnected',
+              last_error: null,
+              reconnect_attempts: 0,
+            })
+            continue
+          }
+          if (row.status !== 'pairing') {
+            const hasAuth = await this.authStore.has(accountId)
+            if (!hasAuth) {
+              this.logger.warn('session auth state missing; marking logged_out', {
+                accountId,
+              })
+              await this.persistSession(accountId, {
+                status: 'logged_out',
+                last_error: 'Auth state is missing — pair this number again',
+              })
+              continue
+            }
+          }
+          const snapshot = await this.connect(accountId)
+          this.logger.info('session reconciled', {
+            accountId,
+            status: snapshot.status,
+          })
+          resumed += 1
+        } catch (err) {
+          if (err instanceof WorkerError && err.code === 'locked') {
+            this.logger.debug('session reconcile waiting for lease', { accountId })
+          } else {
+            this.logger.warn('session reconcile skipped', {
+              accountId,
+              error: err instanceof Error ? err.message : String(err),
+            })
+          }
+        }
+      }
+    } finally {
+      this.reconciling = false
+    }
+    return resumed
+  }
+
   startHeartbeat(): void {
     if (this.heartbeat) return
+    this.shuttingDown = false
     this.heartbeat = setInterval(() => {
       void this.renewLeases()
     }, this.heartbeatIntervalMs)
     if (typeof this.heartbeat === 'object' && 'unref' in this.heartbeat) {
       this.heartbeat.unref()
     }
+    this.reconcileTimer = setInterval(() => {
+      void this.reconcile()
+    }, this.reconcileIntervalMs)
+    if (
+      typeof this.reconcileTimer === 'object' &&
+      this.reconcileTimer &&
+      'unref' in this.reconcileTimer
+    ) {
+      this.reconcileTimer.unref()
+    }
   }
 
   private async renewLeases(): Promise<void> {
     for (const accountId of [...this.ownedLeases]) {
       try {
+        const session = this.sessions.get(accountId)
+        if (session && isTerminalSessionStatus(session.getStatus())) {
+          this.logger.info('releasing lease for terminal session', {
+            accountId,
+            status: session.getStatus(),
+          })
+          this.sessions.delete(accountId)
+          await session.stop().catch(() => undefined)
+          await this.releaseLease(accountId)
+          continue
+        }
         const { data, error } = await this.supabase.rpc(
           'renew_whatsapp_session_lease',
           {
@@ -744,10 +1076,10 @@ export class SessionManager {
             accountId,
           })
           this.ownedLeases.delete(accountId)
-          const session = this.sessions.get(accountId)
-          if (session) {
+          const lostSession = this.sessions.get(accountId)
+          if (lostSession) {
             this.sessions.delete(accountId)
-            await session.stop().catch(() => undefined)
+            await lostSession.stop().catch(() => undefined)
           }
         }
       } catch (err) {
@@ -757,16 +1089,28 @@ export class SessionManager {
   }
 
   async stopAll(): Promise<void> {
+    this.shuttingDown = true
     if (this.heartbeat) {
       clearInterval(this.heartbeat)
       this.heartbeat = null
     }
+    if (this.reconcileTimer) {
+      clearInterval(this.reconcileTimer)
+      this.reconcileTimer = null
+    }
+    await Promise.allSettled([...this.locks.values()])
     const entries = [...this.sessions.entries()]
     this.sessions.clear()
     for (const [accountId, session] of entries) {
       await session.stop().catch((err) =>
         this.logger.warn('stopping session failed', { accountId, error: err })
       )
+    }
+    const leased = new Set<string>([
+      ...this.ownedLeases,
+      ...entries.map(([accountId]) => accountId),
+    ])
+    for (const accountId of leased) {
       await this.releaseLease(accountId)
     }
   }

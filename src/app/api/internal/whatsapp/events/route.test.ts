@@ -183,6 +183,41 @@ describe('POST /api/internal/whatsapp/events body validation', () => {
       statusEvent({ accountId: 42 }),
       'status event accountId must be a string or null',
     ],
+    [
+      'status missing timestamp',
+      statusEvent({ timestamp: undefined }),
+      'status event needs a numeric timestamp',
+    ],
+    [
+      'status non-numeric timestamp',
+      statusEvent({ timestamp: 'yesterday' }),
+      'status event needs a numeric timestamp',
+    ],
+    [
+      'identity phone wrong type',
+      messageEvent({ identity: { phone: 15551230000 } }),
+      'message event identity.phone must be a string',
+    ],
+    [
+      'identity lid wrong type',
+      messageEvent({ identity: { lid: { value: 'x' } } }),
+      'message event identity.lid must be a string or null',
+    ],
+    [
+      'reaction identity name wrong type',
+      reactionEvent({ identity: { name: 5 } }),
+      'reaction event identity.name must be a string',
+    ],
+    [
+      'contentText wrong type',
+      messageEvent({ contentText: { text: 'hello' } }),
+      'message event contentText must be a string or null',
+    ],
+    [
+      'unsupported contentType',
+      messageEvent({ contentType: 'sticker' }),
+      'message event contentType is not supported',
+    ],
   ])('rejects invalid event: %s', async (_label, event, message) => {
     const res = await POST(request({ events: [event] }))
     expect(res.status).toBe(400)

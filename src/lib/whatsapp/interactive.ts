@@ -84,15 +84,21 @@ function fail(error: string): InteractiveValidation {
 }
 
 function validateHeaderFooter(
-  header: string | undefined,
-  footer: string | undefined,
+  header: unknown,
+  footer: unknown,
 ): InteractiveValidation {
-  if (header && header.length > INTERACTIVE_LIMITS.headerTextMaxLength) {
+  if (header !== undefined && typeof header !== 'string') {
+    return fail('Header must be a string.')
+  }
+  if (footer !== undefined && typeof footer !== 'string') {
+    return fail('Footer must be a string.')
+  }
+  if (typeof header === 'string' && header.length > INTERACTIVE_LIMITS.headerTextMaxLength) {
     return fail(
       `Header exceeds the ${INTERACTIVE_LIMITS.headerTextMaxLength}-character limit.`,
     )
   }
-  if (footer && footer.length > INTERACTIVE_LIMITS.footerMaxLength) {
+  if (typeof footer === 'string' && footer.length > INTERACTIVE_LIMITS.footerMaxLength) {
     return fail(
       `Footer exceeds the ${INTERACTIVE_LIMITS.footerMaxLength}-character limit.`,
     )
@@ -186,6 +192,9 @@ export function validateInteractivePayload(
       if (!section || !Array.isArray(section.rows)) {
         return fail('Every list section needs rows.')
       }
+      if (section.title !== undefined && typeof section.title !== 'string') {
+        return fail('List section title must be a string.')
+      }
       for (const row of section.rows) {
         total++
         if (!row || typeof row.id !== 'string' || row.id.trim() === '') {
@@ -203,8 +212,11 @@ export function validateInteractivePayload(
             `List row title "${row.title}" exceeds the ${INTERACTIVE_LIMITS.listRowTitleMaxLength}-character limit.`,
           )
         }
+        if (row.description !== undefined && typeof row.description !== 'string') {
+          return fail('List row description must be a string.')
+        }
         if (
-          row.description &&
+          typeof row.description === 'string' &&
           row.description.length >
             INTERACTIVE_LIMITS.listRowDescriptionMaxLength
         ) {

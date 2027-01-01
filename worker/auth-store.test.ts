@@ -227,6 +227,20 @@ describe('createPostgresAuthStore', () => {
     expect(pool.end).toHaveBeenCalledTimes(1)
   })
 
+  it('rejects an unsafe auth schema identifier before creating a pool', () => {
+    const createPool = vi.fn()
+    const { logger } = testLogger()
+    expect(() =>
+      createPostgresAuthStore({
+        dbUrl: 'postgresql://u:p@h/db',
+        schema: 'whatsapp_auth;drop schema public',
+        logger,
+        createPool: createPool as never,
+      })
+    ).toThrow(/schema/)
+    expect(createPool).not.toHaveBeenCalled()
+  })
+
   it('ends the pool and retries when opening the store fails', async () => {
     const pool = fakePool()
     const createPool = vi.fn(() => pool as never)

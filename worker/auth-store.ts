@@ -66,10 +66,17 @@ export interface PostgresAuthStoreOptions {
   createPool?: (dbUrl: string, schema: string) => Pool
 }
 
+const AUTH_SCHEMA_PATTERN = /^[a-z_][a-z0-9_]*$/
+
 export function createPostgresAuthStore(
   options: PostgresAuthStoreOptions
 ): WorkerAuthStore {
   const { dbUrl, schema, logger } = options
+  if (!AUTH_SCHEMA_PATTERN.test(schema)) {
+    throw new Error(
+      'auth schema must be a plain lowercase identifier (letters, digits, underscores)'
+    )
+  }
   const openStore = options.openStore ?? openPostgresAuthStore
   const createPool =
     options.createPool ??

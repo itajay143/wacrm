@@ -361,7 +361,9 @@ export class OutboundQueueConsumer {
         const code = err instanceof WorkerError ? err.code : 'internal'
         const message = formatQueueError(err)
         const terminal =
-          TERMINAL_ERROR_CODES.has(code) || row.attempts >= row.max_attempts
+          TERMINAL_ERROR_CODES.has(code) ||
+          (err instanceof WorkerError && err.retryable === false) ||
+          row.attempts >= row.max_attempts
         if (terminal) {
           await this.complete(row, 'failed', { error: message })
           await this.updateRecipient(row, { status: 'failed', error: message })

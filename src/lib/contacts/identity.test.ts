@@ -78,7 +78,6 @@ function makeDb(options: FakeOptions = {}) {
     const filters: Array<[string, unknown]> = [];
     let mode: 'select' | 'upsert' = 'select';
     let upsertRows: Row[] = [];
-    let upsertOptions: unknown = null;
     let ilikeValue: [string, string] | null = null;
     let limitCount: number | null = null;
 

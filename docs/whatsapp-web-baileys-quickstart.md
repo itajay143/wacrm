@@ -28,12 +28,12 @@ for architecture and disconnect codes see the
 
 Apply all pending migrations before restarting on the new build
 (`supabase db push` or your migration pipeline). The WhatsApp Web
-migrations are `075`–`089`, `090`, and `092`–`093` (provider columns, sessions,
+migrations are `075`–`089` and `092`–`094` (provider columns, sessions,
 auth state, commands/queue, local templates, messages key, contact
 identity, broadcast cancellation, durable inbound events, message cache,
 pending reactions, all-part template keys, queue links/kinds, dashboard
-KPI/setup fixes, resolved template text header, and `090` flips the
-provider defaults to `baileys`; the schema-drop branch adds `091` to drop
+KPI/setup fixes, resolved template text header, and `094` flips the
+provider defaults to `baileys`; the schema-drop branch adds `095` to drop
 the Meta-only columns and set `source` default `local`) and any later
 file in `supabase/migrations/` — see the
 [runbook §3.1](whatsapp-web-baileys-rollout.md#31-migrations) for the
@@ -172,7 +172,7 @@ inbox, and run the soak checklist in the
 on the test number before switching any customer account.
 
 Everything executable without a Docker daemon or a real phone — image
-recipe simulation, 87-migration replay + DB drills,
+recipe simulation, 90-migration replay + DB drills,
 worker/auth-store/protocol checks, embedded fallback, harness runs and
 the per-item S1–S45 status — is recorded in
 [whatsapp-web-baileys-verification.md](whatsapp-web-baileys-verification.md#local-verification-status-phase-19).

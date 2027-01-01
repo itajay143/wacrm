@@ -150,12 +150,6 @@ export const MIGRATION_EXPECTATIONS = [
     description: 'all-part template keys and ids',
   },
   {
-    version: '090',
-    file: '090_whatsapp_provider_default.sql',
-    requirement: 'required',
-    description: 'provider defaults flipped to baileys',
-  },
-  {
     version: '092',
     file: '092_dashboard_overview_cancelled_and_setup.sql',
     requirement: 'required',
@@ -166,6 +160,12 @@ export const MIGRATION_EXPECTATIONS = [
     file: '093_message_template_header_text.sql',
     requirement: 'required',
     description: 'resolved template text header on messages',
+  },
+  {
+    version: '094',
+    file: '094_whatsapp_provider_default.sql',
+    requirement: 'required',
+    description: 'provider defaults flipped to baileys',
   },
 ];
 

@@ -1,16 +1,27 @@
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { getSessionUser, resolveProfileAccountId } from '@/lib/auth/session-user'
-import { getMediaUrl, openMediaStream } from '@/lib/whatsapp/meta-api'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { getT } from '@/lib/i18n/translate'
 import { mediaProxyHeaders } from '@/lib/media/proxy-response-headers'
-import { isMetaMediaId } from '@/lib/whatsapp/meta-media-url'
-import { normalizeProvider } from '@/lib/whatsapp/transport'
+import {
+  getLegacyMetaMediaUrl,
+  isMetaMediaId,
+  openLegacyMetaMediaStream,
+} from '@/lib/whatsapp/legacy-meta-media'
 
 const t = getT('Api')
 
+/**
+ * Legacy Cloud API media proxy — COMPAT WINDOW ONLY.
+ *
+ * Serves historical `messages.media_url = /api/whatsapp/media/<id>` rows
+ * while the account still holds a Meta access token. Accounts without a
+ * token (all WhatsApp Web accounts) get 404; the data migration
+ * backfills these rows into `chat-media`. Delete with
+ * `legacy-meta-media.ts` in the schema-drop wave.
+ */
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ mediaId: string }> }
@@ -41,10 +52,10 @@ export async function GET(
       )
     }
 
-    // Fetch and decrypt WhatsApp config
+    // Fetch the legacy Meta credentials (if any).
     const { data: config, error: configError } = await supabaseAdmin()
       .from('whatsapp_config')
-      .select('*')
+      .select('access_token')
       .eq('account_id', accountId)
       .single()
 
@@ -55,38 +66,18 @@ export async function GET(
       )
     }
 
-    // Legacy Meta media proxy: only Cloud API accounts have a Meta
-    // token and Meta-hosted media ids. WhatsApp Web (Baileys) inbound
-    // media lives in chat-media and is served through /api/media, so
-    // this route refuses non-Cloud-API accounts instead of attempting a
-    // Graph download with a missing or retained rollback token.
-    if (normalizeProvider(config.provider) !== 'cloud_api') {
-      return NextResponse.json(
-        { error: t('media.legacyUnavailable'), code: 'legacy_media_unsupported' },
-        { status: 410 },
-      )
-    }
+    // WhatsApp Web (Baileys) accounts have no Meta access token and no
+    // Meta-hosted media ids — their inbound media lives in chat-media and
+    // is served through /api/media. Old Meta pointers cannot be fetched.
     if (!config.access_token) {
-      return NextResponse.json(
-        { error: t('common.whatsappNotConfigured') },
-        { status: 400 },
-      )
+      return NextResponse.json({ error: t('media.notFound') }, { status: 404 })
     }
 
-    let accessToken: string
-    try {
-      accessToken = decrypt(config.access_token)
-    } catch {
-      return NextResponse.json(
-        { error: t('media.legacyUnavailable'), code: 'legacy_media_unsupported' },
-        { status: 410 },
-      )
-    }
+    const accessToken = decrypt(config.access_token)
 
-    // Get the download URL from Meta
-    const mediaInfo = await getMediaUrl({ mediaId, accessToken })
+    const mediaInfo = await getLegacyMetaMediaUrl({ mediaId, accessToken })
 
-    const { stream, contentType, contentLength } = await openMediaStream({
+    const { stream, contentType, contentLength } = await openLegacyMetaMediaStream({
       downloadUrl: mediaInfo.url,
       accessToken,
     })

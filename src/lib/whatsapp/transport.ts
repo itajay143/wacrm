@@ -3,22 +3,17 @@
  *
  * Every shared send path — the inbox composer, API v1, reactions,
  * broadcasts, automations, flows and AI auto-reply — goes through a
- * `WhatsAppTransport` resolved from the account's
- * `whatsapp_config.provider` (migration 075). `cloud_api` is the default
- * and wraps the existing Meta Cloud API helpers (`transport-meta.ts`);
- * the WhatsApp Web (Baileys) adapter will implement the same contract in
- * a later phase. Keeping the factory and interface here means callers
- * never branch on provider themselves.
+ * `WhatsAppTransport` resolved from the account's WhatsApp config.
+ * WhatsApp Web (Baileys) is the only transport since the Cloud API was
+ * removed: the adapter talks to the worker over its authenticated
+ * internal RPC.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { MessageTemplate } from '@/types'
-import { decrypt } from './encryption'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
-import { createMetaTransport } from './transport-meta'
 import { createBaileysTransport, resolveBaileysRecipient } from './transport-baileys'
 import { normalizeProvider } from './provider'
-import type { MetaTransportCredentials } from './transport-meta'
 import type { ProviderMessageKey, WhatsAppProvider } from './events'
 import type { ProviderSendPartResult } from './send-result'
 import type { InteractiveButton, InteractiveListSection } from './interactive'
@@ -26,7 +21,6 @@ import type { SendTimeParams } from './send-time-params'
 
 export type { ProviderMessageKey, WhatsAppProvider } from './events'
 export { normalizeProvider } from './provider'
-export type { MetaTransportCredentials } from './transport-meta'
 export type { ProviderSendPartResult } from './send-result'
 
 export type TransportMediaKind = 'image' | 'video' | 'document' | 'audio'
@@ -132,19 +126,13 @@ export class WhatsAppNotConfiguredError extends Error {
 /** The subset of a `whatsapp_config` row the transport needs. */
 export interface WhatsAppConfigLike {
   provider?: string | null
-  phone_number_id?: string | null
-  access_token?: string | null
 }
 
 export interface GetTransportOptions {
   /** The account's `whatsapp_config` row, if the caller already loaded
    *  it (avoids a second query). */
   config?: WhatsAppConfigLike | null
-  /** Already-decrypted credentials, for callers that decrypt the access
-   *  token themselves. */
-  credentials?: (MetaTransportCredentials & { provider?: string | null }) | null
-  /** Service-role client used to load the config when neither `config`
-   *  nor `credentials` is supplied. */
+  /** Service-role client used to load the config when no config is supplied. */
   db?: SupabaseClient
 }
 
@@ -164,49 +152,32 @@ async function loadWhatsAppConfig(
   return data as WhatsAppConfigLike
 }
 
-function resolveMetaCredentials(
-  config: WhatsAppConfigLike | null
-): MetaTransportCredentials {
-  if (!config?.phone_number_id || !config.access_token) {
-    throw new WhatsAppNotConfiguredError()
-  }
-  return {
-    phoneNumberId: config.phone_number_id,
-    accessToken: decrypt(config.access_token),
-  }
-}
-
 /**
  * Resolve the account's outbound transport.
  *
- * Provider comes from `whatsapp_config.provider` (default `cloud_api`).
- * Callers that already hold the config row or decrypted credentials can
- * pass them in; otherwise the row is loaded from `whatsapp_config`.
+ * Provider comes from `whatsapp_config.provider` (default `baileys`).
+ * Callers that already hold the config row can pass it in; otherwise
+ * the row is loaded from `whatsapp_config`.
  */
 export async function getTransport(
   accountId: string,
   options: GetTransportOptions = {}
 ): Promise<WhatsAppTransport> {
-  const config =
-    options.config ??
-    (options.credentials ? null : await loadWhatsAppConfig(accountId, options.db))
-  const provider = normalizeProvider(
-    options.config?.provider ?? options.credentials?.provider ?? config?.provider
-  )
+  const config = options.config ?? (await loadWhatsAppConfig(accountId, options.db))
+  const provider = normalizeProvider(config?.provider)
 
-  if (provider === 'baileys') {
-    // WhatsApp Web (Baileys): no Meta credentials required. The adapter
-    // talks to the worker over its authenticated internal RPC.
-    return createBaileysTransport({
-      accountId,
-      resolveRecipient: (to) =>
-        resolveBaileysRecipient(options.db ?? supabaseAdmin(), accountId, to),
-    })
+  if (provider !== 'baileys') {
+    // A row still marked `cloud_api` is an unmigrated account: Cloud API
+    // was removed, so fail closed with an actionable message instead of
+    // silently routing through WhatsApp Web.
+    throw new WhatsAppNotConfiguredError(
+      'WhatsApp Cloud API is no longer supported. Connect your WhatsApp number via WhatsApp Web in Settings → WhatsApp.'
+    )
   }
 
-  const credentials = options.credentials ?? resolveMetaCredentials(config)
-  return createMetaTransport({
-    phoneNumberId: credentials.phoneNumberId,
-    accessToken: credentials.accessToken,
+  return createBaileysTransport({
+    accountId,
+    resolveRecipient: (to) =>
+      resolveBaileysRecipient(options.db ?? supabaseAdmin(), accountId, to),
   })
 }

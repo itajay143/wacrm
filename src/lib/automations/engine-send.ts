@@ -2,16 +2,12 @@ import type { InteractiveMessagePayload } from '@/lib/whatsapp/interactive'
 import {
   engineSendInteractiveButtons,
   engineSendInteractiveList,
-} from '@/lib/flows/meta-send'
-import {
-  getTransport,
-  normalizeProvider,
-  type ProviderSendResult,
-} from '@/lib/whatsapp/transport'
+} from '@/lib/flows/engine-send'
+import { getTransport, type ProviderSendResult } from '@/lib/whatsapp/transport'
 import {
   persistBotMessage,
   resolveEngineRecipient,
-  sendWithPhoneVariants,
+  sendToRecipient,
 } from '@/lib/whatsapp/engine-send'
 import {
   resolveTemplateRow,
@@ -36,14 +32,13 @@ import {
 const t = getT('LibErrors')
 
 // ------------------------------------------------------------
-// Automation-side Meta sender.
+// Automation-side sender.
 //
 // Mirrors the logic in src/app/api/whatsapp/send/route.ts but uses
 // the service-role client (engine has no cookies) and accepts the
 // user / conversation / contact identifiers the engine already has
-// on hand. Kept here (rather than refactoring the user-facing send
-// route) to avoid risk to the working manual-send path — they can
-// converge in a later refactor.
+// on hand. Sends go through the account's WhatsApp Web (Baileys)
+// transport; templates render locally from `message_templates`.
 // ------------------------------------------------------------
 
 interface SendTextArgs {
@@ -73,13 +68,13 @@ interface SendTemplateArgs {
 }
 
 export async function engineSendText(args: SendTextArgs): Promise<{ whatsapp_message_id: string }> {
-  return sendViaMeta({ ...args, kind: 'text' })
+  return sendViaTransport({ ...args, kind: 'text' })
 }
 
 export async function engineSendTemplate(
   args: SendTemplateArgs,
 ): Promise<{ whatsapp_message_id: string }> {
-  return sendViaMeta({ ...args, kind: 'template' })
+  return sendViaTransport({ ...args, kind: 'template' })
 }
 
 interface SendInteractiveArgs {
@@ -96,7 +91,7 @@ interface SendInteractiveArgs {
  *
  * Delegates to the Flows interactive senders
  * (`engineSendInteractiveButtons` / `engineSendInteractiveList`), which
- * already own the account-scoped lookup, phone-variant retry, and the
+ * already own the account-scoped lookup, transport dispatch and the
  * `messages` insert with `interactive_payload` + `sender_type='bot'`.
  * Both engines want identical behaviour here, so there's one
  * implementation rather than a second hand-rolled copy that could drift.
@@ -129,21 +124,20 @@ type SendInput =
   | (SendTextArgs & { kind: 'text' })
   | (SendTemplateArgs & { kind: 'template' })
 
-async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: string }> {
+async function sendViaTransport(input: SendInput): Promise<{ whatsapp_message_id: string }> {
   const db = supabaseAdmin()
 
   const recipient = await resolveEngineRecipient(db, input)
 
   const { data: config, error: configErr } = await db
     .from('whatsapp_config')
-    .select('*')
+    .select('provider, enforce_24h_window')
     .eq('account_id', input.accountId)
     .single()
   if (configErr || !config) {
     throw new Error(t('send.notConfigured'))
   }
 
-  const provider = normalizeProvider(config.provider);
   const transport = await getTransport(input.accountId, { config })
 
   // Server-side 24-hour guardrail for free-form automation sends; templates
@@ -156,21 +150,20 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
       .eq('account_id', input.accountId)
       .maybeSingle()
     const guardrail = checkFreeFormSendGuardrail({
-      provider,
+      provider: transport.provider,
       enforce24hWindow: config.enforce_24h_window,
       messageType: input.kind,
       lastInboundAt: conversation?.last_inbound_at ?? null,
     })
     if (!guardrail.allowed) {
-      throw new Error(windowExpiredMessage(provider))
+      throw new Error(windowExpiredMessage(transport.provider))
     }
   }
 
-  // Local template row. For Cloud API a missing row is fine: Meta still
-  // sends by template name and we just can't reconstruct the text the
-  // customer saw. Baileys renders templates locally (`template-render.ts`)
-  // so the row is required — fail with an actionable message instead of
-  // an opaque render error inside the transport.
+  // Local template row. WhatsApp Web renders templates locally
+  // (`template-render.ts`) so the row is required — fail with an
+  // actionable message instead of an opaque render error inside the
+  // transport.
   const resolvedTemplate =
     input.kind === 'template'
       ? await resolveTemplateRow(
@@ -178,25 +171,20 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
           input.accountId,
           input.templateName,
           input.language,
-          provider,
         )
       : null;
-  if (provider === 'baileys' && resolvedTemplate?.malformed) {
+  if (resolvedTemplate?.malformed) {
     throw new Error(t('send.templateMalformedLocal'));
   }
-  if (
-    provider === 'baileys' &&
-    input.kind === 'template' &&
-    !resolvedTemplate?.row
-  ) {
+  if (input.kind === 'template' && !resolvedTemplate?.row) {
     throw new Error(t('send.templateNotFoundLocal'));
   }
   const templateRow = resolvedTemplate?.row ?? null;
 
-  // WhatsApp Web renders templates locally (no Meta-side validation), so
+  // WhatsApp Web renders templates locally (no server-side validation), so
   // reject missing body / header / button values here instead of shipping
-  // literal {{1}} placeholders. Cloud API keeps Meta's own validation.
-  if (provider === 'baileys' && input.kind === 'template' && templateRow) {
+  // literal {{1}} placeholders.
+  if (input.kind === 'template' && templateRow) {
     const missing: string[] = []
     const bodyKeys = extractTemplateVariables(templateRow.body_text ?? '')
     bodyKeys.forEach((key, index) => {
@@ -224,10 +212,10 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
     }
   }
 
-  const attempt = async (phone: string): Promise<ProviderSendResult> => {
+  const attempt = async (target: string): Promise<ProviderSendResult> => {
     if (input.kind === 'template') {
       return transport.sendTemplate({
-        to: phone,
+        to: target,
         accountId: input.accountId,
         templateName: input.templateName,
         language: input.language,
@@ -237,12 +225,12 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
       })
     }
     return transport.sendText({
-      to: phone,
+      to: target,
       text: input.text,
     })
   }
 
-  const outcome = await sendWithPhoneVariants(db, recipient, attempt)
+  const outcome = await sendToRecipient(recipient, attempt)
   const waMessageId = outcome.whatsappMessageId
   const messageParts = storedMessageParts(outcome.parts)
 
@@ -266,7 +254,7 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
   // Template quick replies are rendered locally on WhatsApp Web; keep the
   // interactive payload so quoted numeric replies map back to the button.
   const interactivePayload =
-    transport.provider === 'baileys' && input.kind === 'template' && templateRow
+    input.kind === 'template' && templateRow
       ? templateInteractivePayloadForSend({
           template: templateRow,
           params: input.params ?? [],

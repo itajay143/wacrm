@@ -544,13 +544,6 @@ export async function enqueuePendingBroadcastRecipients(
       400,
     );
   }
-  if (normalizeProvider((config as { provider?: string | null }).provider) !== 'baileys') {
-    throw new BroadcastQueueError(
-      'not_baileys',
-      'Queued broadcast sending is only used for WhatsApp Web (Baileys) accounts',
-      400,
-    );
-  }
 
   const resolved = await resolveTemplateRow(
     db,

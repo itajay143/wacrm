@@ -16,10 +16,9 @@ function payload(overrides: Partial<TemplatePayload> = {}): TemplatePayload {
 }
 
 describe('validateLocalTemplatePayload (Baileys)', () => {
-  it('does not require Meta review sample values', () => {
+  it('does not require review sample values', () => {
     expect(() => validateLocalTemplatePayload(payload())).not.toThrow();
-    // Cloud API keeps requiring them.
-    expect(() => validateTemplatePayload(payload())).toThrow(/sample/i);
+    expect(() => validateTemplatePayload(payload())).not.toThrow();
   });
 
   it('does not require a URL-button example for {{1}} URLs', () => {
@@ -28,7 +27,7 @@ describe('validateLocalTemplatePayload (Baileys)', () => {
       buttons: [{ type: 'URL', text: 'Open', url: 'https://acme.test/{{1}}' }],
     });
     expect(() => validateLocalTemplatePayload(p)).not.toThrow();
-    expect(() => validateTemplatePayload(p)).toThrow(/example/i);
+    expect(() => validateTemplatePayload(p)).not.toThrow();
   });
 
   it('requires a media URL (not a Meta upload handle) for media headers', () => {

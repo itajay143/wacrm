@@ -7,31 +7,26 @@
 //   createBroadcast()  — validate, resolve contacts, insert the
 //                        `broadcasts` row + `broadcast_recipients`
 //                        rows (status 'pending'), return a plan.
-//   deliverBroadcast() — send each recipient's template via Meta
-//                        (phone-variant retry), stamp each recipient
-//                        row + the aggregate counts, finalize status.
+//   deliverBroadcast() — enqueue each recipient's template into the
+//                        worker's paced WhatsApp Web outbound queue.
 //
-// Recipient rows carry `whatsapp_message_id`, so the inbound webhook's
-// status handler (which matches on that column) updates delivered/read
-// for API broadcasts exactly as it does for dashboard ones.
+// Recipient rows carry `whatsapp_message_id`, so inbound status events
+// (which match on that column) update delivered/read for API
+// broadcasts exactly as it does for dashboard ones.
 // ============================================================
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import {
-  getTransport,
   normalizeProvider,
   type WhatsAppProvider,
 } from '@/lib/whatsapp/transport';
-import { decrypt } from '@/lib/whatsapp/encryption';
 import {
   normalizePhone,
   parseInternationalPhone,
   phoneVariants,
 } from '@/lib/whatsapp/phone-utils';
-import { isRecipientNotAllowedError } from '@/lib/whatsapp/meta-phone-retry';
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body';
-import { storedMessagePartIds } from '@/lib/whatsapp/message-keys';
 import {
   enqueueBroadcastRecipients,
   type EnqueueResult,
@@ -82,8 +77,6 @@ export interface BroadcastPlan {
   provider: WhatsAppProvider;
   templateName: string;
   templateLanguage: string;
-  phoneNumberId: string;
-  accessToken: string;
   templateRow: MessageTemplate | null;
   planned: PlannedRecipient[];
   /** Phones rejected up front (invalid E.164) — counted as failed. */
@@ -264,7 +257,7 @@ export async function createBroadcast(
   }
 
   // Config (fail fast + provides the audit trail owner already resolved
-  // by the caller). Meta send needs phone_number_id + decrypted token.
+  // by the caller).
   const { data: config, error: configError } = await db
     .from('whatsapp_config')
     .select('*')
@@ -278,58 +271,33 @@ export async function createBroadcast(
     );
   }
   const provider = normalizeProvider(config.provider);
-  // Validate Cloud API credentials up front: without a phone number id
-  // and a decryptable token every recipient would fail later with an
-  // opaque Meta error after the caller already got a 202.
-  let accessToken = '';
-  if (provider === 'cloud_api') {
-    if (!config.phone_number_id) {
-      throw new BroadcastError(
-        'whatsapp_not_configured',
-        'Cloud API phone number id is missing — finish WhatsApp setup before broadcasting.',
-        400
-      );
-    }
-    if (!config.access_token) {
-      throw new BroadcastError(
-        'whatsapp_not_configured',
-        'Cloud API access token is missing — finish WhatsApp setup before broadcasting.',
-        400
-      );
-    }
-    try {
-      accessToken = decrypt(config.access_token);
-    } catch {
-      throw new BroadcastError(
-        'whatsapp_not_configured',
-        'Cloud API access token cannot be decrypted — re-enter it in Settings → WhatsApp.',
-        400
-      );
-    }
+  if (provider !== 'baileys') {
+    throw new BroadcastError(
+      'whatsapp_not_configured',
+      'WhatsApp Cloud API is no longer supported. Connect your WhatsApp number via WhatsApp Web in Settings → WhatsApp.',
+      400
+    );
   }
 
-  // Template row (once) for header/button components; guard a
-  // malformed local row rather than N identical opaque failures.
+  // Template row (once) for local rendering; guard a malformed local
+  // row rather than N identical opaque failures.
   const resolvedTemplate = await resolveTemplateRow(
     db,
     accountId,
     templateName,
-    params.templateLanguage,
-    provider
+    params.templateLanguage
   );
   if (resolvedTemplate.malformed) {
     throw new BroadcastError(
       'template_malformed',
-      provider === 'baileys'
-        ? 'Template row is malformed locally — edit it in Settings → Templates and try again.'
-        : 'Template row is malformed locally — run "Sync from Meta" in Settings to repair it before broadcasting.',
+      'Template row is malformed locally — edit it in Settings → Templates and try again.',
       500
     );
   }
   const templateRow = resolvedTemplate.row;
-  // Baileys renders templates locally, so the row must exist before we
-  // persist a broadcast and enqueue its recipients.
-  if (provider === 'baileys' && !templateRow) {
+  // Templates render locally, so the row must exist before we persist a
+  // broadcast and enqueue its recipients.
+  if (!templateRow) {
     throw new BroadcastError(
       'template_not_found',
       'Template not found locally — create it in Settings → Templates before broadcasting.',
@@ -443,8 +411,6 @@ export async function createBroadcast(
     provider,
     templateName,
     templateLanguage: resolvedTemplate.language,
-    phoneNumberId: config.phone_number_id,
-    accessToken,
     templateRow,
     planned,
     rejected,
@@ -481,123 +447,27 @@ export async function enqueueBroadcastPlan(
 }
 
 /**
- * Fan out a {@link BroadcastPlan}: send each recipient's template
- * (phone-variant retry) and stamp its `broadcast_recipients` row.
- * Best-effort per recipient — one failure never aborts the rest.
- * Designed to run inside `after()`.
- *
- * For `provider = 'baileys'` accounts the fan-out is handed to the
- * worker queue instead (paced sends, stop on disconnect); the browser
- * and public API only poll status.
+ * Fan out a {@link BroadcastPlan}: enqueue each recipient's template into
+ * the worker's paced WhatsApp Web outbound queue. Designed to run inside
+ * `after()`.
  *
  * The per-status count columns on `broadcasts` are owned by the DB
  * aggregate trigger (migrations 003/005): each recipient-row update
- * below advances them automatically, and later Meta delivery/read
- * webhooks keep advancing them. We therefore never write those columns
- * here — only the terminal `status` — otherwise a manual value would
- * race and clobber the trigger-maintained counts.
+ * advances them automatically, and later delivery/read status events
+ * keep advancing them. We therefore never write those columns here —
+ * only the terminal `status` (via {@link finalizeBroadcastStatus}).
  */
-async function isBroadcastCancelled(
-  db: SupabaseClient,
-  accountId: string,
-  broadcastId: string
-): Promise<boolean> {
-  const { data, error } = await db
-    .from('broadcasts')
-    .select('status')
-    .eq('id', broadcastId)
-    .eq('account_id', accountId)
-    .maybeSingle();
-  if (error) return false;
-  return (data as { status?: string } | null)?.status === 'cancelled';
-}
-
 export async function deliverBroadcast(
   db: SupabaseClient,
   plan: BroadcastPlan
 ): Promise<void> {
-  if (plan.provider === 'baileys') {
-    const result = await enqueueBroadcastPlan(db, plan);
-    // Nothing queued and nothing already in flight — settle now so the
-    // campaign does not sit in `sending` waiting for a worker row that
-    // will never exist.
-    if (
-      result.enqueued + result.requeued === 0 &&
-      result.skipped === 0
-    ) {
-      await finalizeBroadcastStatus(db, plan.accountId, plan.broadcastId);
-    }
-    return;
+  const result = await enqueueBroadcastPlan(db, plan);
+  // Nothing queued and nothing already in flight — settle now so the
+  // campaign does not sit in `sending` waiting for a worker row that
+  // will never exist.
+  if (result.enqueued + result.requeued === 0 && result.skipped === 0) {
+    await finalizeBroadcastStatus(db, plan.accountId, plan.broadcastId);
   }
-
-  const transport = await getTransport(plan.accountId, {
-    credentials: {
-      provider: plan.provider,
-      phoneNumberId: plan.phoneNumberId,
-      accessToken: plan.accessToken,
-    },
-  });
-
-  for (const recipient of plan.planned) {
-    // Stop sending as soon as the broadcast is cancelled — pending
-    // recipients were already marked cancelled atomically by the cancel
-    // RPC, and messages sent before this point stay in history.
-    if (await isBroadcastCancelled(db, plan.accountId, plan.broadcastId)) {
-      break;
-    }
-    const variants = phoneVariants(recipient.phone);
-    let sentMessageId: string | null = null;
-    let sentMessageIds: string[] | null = null;
-    let lastError: string | null = null;
-
-    for (const variant of variants) {
-      try {
-        const result = await transport.sendTemplate({
-          to: variant,
-          accountId: plan.accountId,
-          templateName: plan.templateName,
-          language: plan.templateLanguage,
-          template: plan.templateRow ?? undefined,
-          params: recipient.params,
-        });
-        sentMessageId = result.providerMessageId;
-        sentMessageIds = storedMessagePartIds(result.parts);
-        lastError = null;
-        break;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Unknown error';
-        lastError = message;
-        // Only a "recipient not allowed" error is worth another variant.
-        if (!isRecipientNotAllowedError(message)) break;
-      }
-    }
-
-    if (sentMessageId) {
-      await db
-        .from('broadcast_recipients')
-        .update({
-          status: 'sent',
-          sent_at: new Date().toISOString(),
-          whatsapp_message_id: sentMessageId,
-          ...(sentMessageIds ? { whatsapp_message_ids: sentMessageIds } : {}),
-          error_message: null,
-        })
-        .eq('id', recipient.recipientRowId);
-    } else {
-      // A failure after cancellation must not downgrade the recipient
-      // from `cancelled` to `failed`.
-      await db
-        .from('broadcast_recipients')
-        .update({
-          status: 'failed',
-          error_message: lastError || 'Unknown error',
-        })
-        .eq('id', recipient.recipientRowId)
-        .neq('status', 'cancelled');
-    }
-  }
-
-  await finalizeBroadcastStatus(db, plan.accountId, plan.broadcastId);
 }
 
 export { finalizeBroadcastStatus };

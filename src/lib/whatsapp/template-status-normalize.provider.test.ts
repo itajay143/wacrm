@@ -4,24 +4,14 @@ import {
   isLocalTemplateRow,
   normalizeStatusForProvider,
 } from './template-status-normalize';
-import { normalizeStatus } from './template-status-meta';
 
-describe('provider-aware template status helpers', () => {
-  it('treats local templates as active (APPROVED)', () => {
+describe('template status helpers', () => {
+  it('treats templates as active (APPROVED) for the only remaining provider', () => {
     expect(LOCAL_TEMPLATE_STATUS).toBe('APPROVED');
     expect(normalizeStatusForProvider('baileys', 'REJECTED')).toBe('APPROVED');
     expect(normalizeStatusForProvider('baileys', 'PENDING')).toBe('APPROVED');
     expect(normalizeStatusForProvider('baileys', '')).toBe('APPROVED');
-  });
-
-  it('keeps Meta status normalization identical for cloud_api', () => {
-    expect(normalizeStatusForProvider('cloud_api', 'PENDING_REVIEW')).toBe(
-      normalizeStatus('PENDING_REVIEW'),
-    );
-    expect(normalizeStatusForProvider('cloud_api', 'APPROVED')).toBe(
-      'APPROVED',
-    );
-    expect(normalizeStatusForProvider('cloud_api', 'PAUSED')).toBe('PAUSED');
+    expect(normalizeStatusForProvider('cloud_api', 'PAUSED')).toBe('APPROVED');
   });
 
   it('detects local template rows by source', () => {

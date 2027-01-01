@@ -115,7 +115,6 @@ import {
   engineSendInteractiveButtons,
   engineSendInteractiveList,
   engineSendText,
-  loadAccountSendCredentials,
 } from '@/lib/flows/engine-send';
 import { renderTemplate } from './template-render';
 
@@ -337,19 +336,11 @@ describe('Baileys parity — flows interactive buttons/list steps', () => {
 });
 
 describe('Baileys parity — AI auto-reply typing', () => {
-  it('loads Baileys provider credentials without a Meta token and sends typing via the transport', async () => {
-    const creds = await loadAccountSendCredentials(makeDb(), 'acct-1');
-    expect(creds).toEqual({
-      phoneNumberId: '',
-      accessToken: '',
-      provider: 'baileys',
-      enforce24hWindow: null,
-    });
-
-    // Mirrors auto-reply.ts showTypingIndicator: credentials → transport → sendTyping.
-    const transport = await h.getTransport('acct-1', { credentials: creds });
+  it('shows typing through the transport without requiring Meta credentials', async () => {
+    // Mirrors auto-reply.ts showTypingIndicator: transport → sendTyping.
+    const transport = await h.getTransport('acct-1', { db: makeDb() });
     await transport.sendTyping({ messageId: 'wamid.inbound-1' });
-    expect(h.getTransport).toHaveBeenCalledWith('acct-1', { credentials: creds });
+    expect(h.getTransport).toHaveBeenCalledWith('acct-1', { db: expect.anything() });
     expect(h.transport.sendTyping).toHaveBeenCalledWith({
       messageId: 'wamid.inbound-1',
     });

@@ -1,17 +1,16 @@
 /**
- * Provider-aware WhatsApp health for the dashboard health chip.
+ * WhatsApp health for the dashboard health chip.
  *
- * Cloud API accounts report Meta's phone-number quality/limit via
- * `getPhoneNumberHealth`. WhatsApp Web (Baileys) accounts have no Meta
- * phone number at all — their health is the worker session state stored
- * in `whatsapp_sessions` (migration 076): connection status, last
+ * WhatsApp Web (Baileys) accounts have no Meta phone number, quality
+ * rating or daily limit — their health is the worker session state
+ * stored in `whatsapp_sessions` (migration 076): connection status, last
  * disconnect, reconnect attempts and last error. This module maps that
- * row onto the same `PhoneHealth` shape the chip already consumes, with
- * the session details attached.
+ * row onto the shape the chip consumes.
  */
 
-import type { PhoneHealth } from '@/lib/whatsapp/phone-health';
 import { phoneFromJid } from '@/lib/whatsapp/phone-utils';
+
+export type QualityRating = 'GREEN' | 'YELLOW' | 'RED' | 'UNKNOWN';
 
 export const BAILEYS_SESSION_STATUSES = [
   'disconnected',
@@ -37,11 +36,12 @@ export interface WhatsAppSessionHealth {
   reconnectAttempts: number;
 }
 
-export interface WhatsAppHealth extends PhoneHealth {
-  /** Absent on Cloud API responses (legacy shape). */
-  provider?: 'cloud_api' | 'baileys';
-  /** Present for WhatsApp Web accounts only. */
-  session?: WhatsAppSessionHealth | null;
+export interface WhatsAppHealth {
+  state: 'connected' | 'disconnected';
+  displayPhoneNumber: string | null;
+  quality: QualityRating;
+  provider: 'baileys';
+  session: WhatsAppSessionHealth;
 }
 
 export interface SessionHealthRow {
@@ -95,7 +95,6 @@ export function baileysHealthFromRow(
       state: 'connected',
       displayPhoneNumber: displayPhone(row),
       quality: 'GREEN',
-      limit: null,
       provider: 'baileys',
       session,
     };
@@ -105,7 +104,6 @@ export function baileysHealthFromRow(
     state: 'disconnected',
     displayPhoneNumber: null,
     quality: status === 'banned' ? 'RED' : 'UNKNOWN',
-    limit: null,
     provider: 'baileys',
     session,
   };

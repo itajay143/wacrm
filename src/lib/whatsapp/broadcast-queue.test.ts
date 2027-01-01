@@ -627,18 +627,6 @@ describe('enqueuePendingBroadcastRecipients', () => {
     expect(state.tables[OUTBOUND_QUEUE_TABLE]).toHaveLength(2);
   });
 
-  it('rejects non-Baileys accounts', async () => {
-    const { db } = fixture({
-      whatsapp_config: [{ account_id: 'acct-1', provider: 'cloud_api' }],
-    });
-    await expect(
-      enqueuePendingBroadcastRecipients(db, {
-        accountId: 'acct-1',
-        broadcastId: 'bc-1',
-      }),
-    ).rejects.toMatchObject({ code: 'not_baileys', status: 400 });
-  });
-
   it('rejects a broadcast that does not belong to the account', async () => {
     const { db } = fixture({ broadcasts: [] });
     await expect(
@@ -806,7 +794,7 @@ describe('getBroadcastQueueStatus', () => {
     });
     const status = await getBroadcastQueueStatus(db, 'acct-1', 'bc-1');
     expect(status.done).toBe(true);
-    expect(status.provider).toBe('cloud_api');
+    expect(status.provider).toBe('baileys');
   });
 
   it('throws not_found for another account', async () => {

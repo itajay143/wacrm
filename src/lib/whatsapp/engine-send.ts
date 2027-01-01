@@ -1,6 +1,4 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { phoneVariants } from '@/lib/whatsapp/phone-utils';
-import { isRecipientNotAllowedError } from '@/lib/whatsapp/meta-phone-retry';
 import {
   resolveContactSendTarget,
   type WaSendTarget,
@@ -64,48 +62,22 @@ export async function resolveEngineRecipient(
 
 export interface EngineSendOutcome {
   whatsappMessageId: string;
-  /** Baileys message key when the provider returned one; null for Cloud API. */
+  /** Baileys message key when the provider returned one. */
   key: ProviderMessageKey | null;
   /** Every part's result for a multi-part template send, in send order. */
   parts: ProviderSendPartResult[];
 }
 
 /**
- * Try each phone variant until one lands; saves the variant that worked.
+ * Send to the resolved recipient through the account's transport.
+ * Returns the provider message id plus the Baileys message key (used
+ * for quotes, reactions and receipts).
  */
-export async function sendWithPhoneVariants(
-  db: SupabaseClient,
-  { contact, sendTarget }: EngineRecipient,
-  attempt: (phone: string) => Promise<ProviderSendResult>
+export async function sendToRecipient(
+  { sendTarget }: EngineRecipient,
+  attempt: (target: string) => Promise<ProviderSendResult>
 ): Promise<EngineSendOutcome> {
-  const sanitized = sendTarget.target;
-
-  // Sandbox and trunk-0 numbers need variant retries; a BSUID has one form.
-  const variants = sendTarget.isPhone ? phoneVariants(sanitized) : [sanitized];
-  let workingPhone = sanitized;
-  let result: ProviderSendResult | null = null;
-  let lastError: unknown = null;
-  for (const v of variants) {
-    try {
-      result = await attempt(v);
-      workingPhone = v;
-      lastError = null;
-      break;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!isRecipientNotAllowedError(msg)) throw err;
-      lastError = err;
-    }
-  }
-  if (lastError) throw lastError;
-
-  if (sendTarget.isPhone && workingPhone !== sanitized) {
-    await db
-      .from('contacts')
-      .update({ phone: workingPhone })
-      .eq('id', contact.id);
-  }
-
+  const result = await attempt(sendTarget.target);
   return {
     whatsappMessageId: result?.providerMessageId ?? '',
     key: result?.key ?? null,
@@ -131,7 +103,7 @@ export async function persistBotMessage(
     ...args.row,
   });
   if (msgErr) {
-    // Provider already has the message; the engine logs this error.
+    // The message was already delivered; the engine logs this error.
     throw new Error(t('send.dbInsertFailed', { message: msgErr.message }));
   }
 

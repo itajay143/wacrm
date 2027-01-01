@@ -20,41 +20,15 @@ import {
 
 const t = getT('Api');
 
-const EMOJI_SIGNAL = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Emoji_Presentation}/u;
-
-/**
- * True for a single emoji grapheme (including ZWJ sequences, skin-tone
- * modifiers and flags). Empty string is handled separately as removal.
- */
-export function isValidReactionEmoji(value: string): boolean {
-  if (value === '') return true;
-  if (!value || /\s/.test(value)) return false;
-  if (!EMOJI_SIGNAL.test(value)) return false;
-  const Segmenter = (
-    Intl as unknown as {
-      Segmenter?: new (
-        locale?: string,
-        options?: { granularity: 'grapheme' },
-      ) => { segment: (input: string) => Iterable<{ segment: string }> };
-    }
-  ).Segmenter;
-  if (Segmenter) {
-    const parts = [
-      ...new Segmenter(undefined, { granularity: 'grapheme' }).segment(value),
-    ];
-    return parts.length === 1;
-  }
-  return [...value].length <= 8;
-}
-
 /**
  * POST /api/whatsapp/react
  *
  * Body: { message_id: <internal UUID>, emoji: <single emoji or "" to remove> }
  *
- * Sends the reaction to Meta and mirrors it into `message_reactions`
- * (delete on empty emoji). Customer-side reactions are handled by the
- * webhook — this route only writes `actor_type = 'agent'` rows.
+ * Sends the reaction through the account's WhatsApp Web transport and
+ * mirrors it into `message_reactions` (delete on empty emoji).
+ * Customer-side reactions arrive through the internal events route —
+ * this route only writes `actor_type = 'agent'` rows.
  */
 export async function POST(request: Request) {
   try {
@@ -78,13 +52,6 @@ export async function POST(request: Request) {
     if (!message_id || typeof emoji !== 'string') {
       return NextResponse.json(
         { error: t('react.idEmojiRequired') },
-        { status: 400 },
-      );
-    }
-
-    if (!isValidReactionEmoji(emoji)) {
-      return NextResponse.json(
-        { error: t('react.invalidEmoji') },
         { status: 400 },
       );
     }
@@ -126,8 +93,7 @@ export async function POST(request: Request) {
     const contact = Array.isArray(conversation.contact)
       ? conversation.contact[0]
       : conversation.contact;
-    // Phone number, or the business-scoped user ID for a contact Meta
-    // never gave us a number for (issue #519).
+    // Phone number or WhatsApp Web JID/LID.
     const sendTarget = resolveContactSendTarget(contact);
     if (!sendTarget) {
       return NextResponse.json(
@@ -136,10 +102,10 @@ export async function POST(request: Request) {
       );
     }
 
-    // WhatsApp config + access token. Account-scoped post-multi-user.
+    // WhatsApp config. Account-scoped post-multi-user.
     const { data: config, error: configError } = await supabaseAdmin()
       .from('whatsapp_config')
-      .select('provider, phone_number_id, access_token')
+      .select('provider')
       .eq('account_id', accountId)
       .single();
 
@@ -152,8 +118,7 @@ export async function POST(request: Request) {
 
     const transport = await getTransport(accountId, { config });
 
-    // WhatsApp Web reactions address the target by its Baileys message
-    // key; Cloud API ignores the extra field and uses the wamid.
+    // WhatsApp Web reactions address the target by its Baileys message key.
     const targetKey = reactionTargetKey(
       targetMessage,
       reactionChatJid(targetMessage, contact),
@@ -184,11 +149,10 @@ export async function POST(request: Request) {
           { status },
         );
       }
-      const message =
-        err instanceof Error ? err.message : t('react.unknownMetaError');
-      console.error('[whatsapp/react] WhatsApp API send failed:', message);
+      const message = err instanceof Error ? err.message : t('react.unknownError');
+      console.error('[whatsapp/react] WhatsApp Web reaction failed:', message);
       return NextResponse.json(
-        { error: t('react.metaError', { message }) },
+        { error: t('react.sendFailed', { message }) },
         { status: 502 },
       );
     }

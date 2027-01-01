@@ -291,7 +291,7 @@ function planDb(fx: PlanFixture, writes: PlanWrites = {}): SupabaseClient {
             });
           }
           if (table === 'message_templates') {
-            return resolve({ data: fx.templates ?? [], error: null });
+            return resolve({ data: fx.templates ?? [DEFAULT_TEMPLATE], error: null });
           }
           return resolve({ data: [], error: null });
         },
@@ -309,6 +309,18 @@ const BROADCAST = {
 };
 
 const CONFIG = { phone_number_id: 'pn-1', access_token: 'tok' };
+
+const DEFAULT_TEMPLATE = {
+  id: 'tpl-1',
+  user_id: 'u-1',
+  name: 'order_update',
+  category: 'Utility',
+  language: 'en_US',
+  body_text: 'Hi {{1}}',
+  source: 'local',
+  status: 'APPROVED',
+  created_at: '2026-01-01T00:00:00Z',
+};
 
 function recipient(
   id: string,
@@ -376,7 +388,6 @@ describe('planBroadcastResume', () => {
         params: ['B456', 'Monday'],
       },
     ]);
-    expect(plan.accessToken).toBe('decrypted:tok');
     expect(remaining).toBe(0);
     expect(unsendable).toBe(0);
   });

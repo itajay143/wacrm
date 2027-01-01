@@ -50,7 +50,7 @@ export async function GET() {
 
     const db = supabaseAdmin()
     const account = await loadAccountProvider(db, accountId)
-    const provider = account?.provider ?? 'cloud_api'
+    const provider = account?.provider ?? 'baileys'
     const configured = isWorkerConfigured()
 
     if (provider !== 'baileys') {

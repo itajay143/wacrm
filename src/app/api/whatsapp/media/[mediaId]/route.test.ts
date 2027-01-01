@@ -67,21 +67,25 @@ vi.mock('@/lib/rate-limit', () => ({
   rateLimitResponse: () => new Response(null, { status: 429 }),
 }))
 
-vi.mock('@/lib/whatsapp/meta-api', () => ({
-  getMediaUrl: async () => ({
-    url: 'https://lookaside.example/media',
-    mimeType: h.metaMimeType,
-    fileSize: 3,
-  }),
-  openMediaStream: async () => {
-    if (h.openError) throw h.openError
-    return {
-      stream: new Response('abc').body,
-      contentType: h.downloadContentType,
-      contentLength: h.contentLength,
-    }
-  },
-}))
+vi.mock('@/lib/whatsapp/legacy-meta-media', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/whatsapp/legacy-meta-media')>()
+  return {
+    ...actual,
+    getLegacyMetaMediaUrl: async () => ({
+      url: 'https://lookaside.example/media',
+      mimeType: h.metaMimeType,
+      fileSize: 3,
+    }),
+    openLegacyMetaMediaStream: async () => {
+      if (h.openError) throw h.openError
+      return {
+        stream: new Response('abc').body,
+        contentType: h.downloadContentType,
+        contentLength: h.contentLength,
+      }
+    },
+  }
+})
 
 import { GET } from './route'
 

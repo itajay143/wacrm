@@ -10,7 +10,6 @@ import {
   normalizeProvider,
   type WhatsAppProvider,
 } from '@/lib/whatsapp/transport'
-import { isLocalTemplateProvider } from '@/lib/whatsapp/template-route-helpers'
 import { resolveWindowGuardrail } from '@/lib/whatsapp/session-window'
 import {
   checkRateLimit,
@@ -23,7 +22,7 @@ const t = getT('Api')
 
 export interface AccountProviderView {
   provider: WhatsAppProvider
-  /** True when templates are local (Baileys) — no Meta approval lifecycle. */
+  /** True: templates are local (no approval lifecycle). */
   local_templates: boolean
   /** Effective 24-hour window guardrail for this account. */
   enforce_24h_window: boolean
@@ -49,7 +48,7 @@ async function loadProviderView(accountId: string): Promise<AccountProviderView>
   })
   return {
     provider,
-    local_templates: isLocalTemplateProvider(provider),
+    local_templates: provider === 'baileys',
     enforce_24h_window: guardrail.enforced,
   }
 }
@@ -85,8 +84,8 @@ export async function GET() {
  *
  * Admin-only toggle for the 24-hour window product guardrail
  * (`whatsapp_config.enforce_24h_window`). The guardrail stays enforced
- * by default for both providers; Baileys accounts can switch the UI
- * gate off because WhatsApp Web does not enforce the window itself.
+ * by default; accounts can switch the UI gate off because WhatsApp Web
+ * does not enforce the window itself.
  */
 export async function PATCH(request: Request) {
   try {

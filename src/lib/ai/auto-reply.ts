@@ -7,10 +7,7 @@ import { buildSystemPrompt } from './defaults'
 import { buildHandoffSummary } from './handoff'
 import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
-import {
-  engineSendText,
-  loadAccountSendCredentials,
-} from '@/lib/flows/engine-send'
+import { engineSendText } from '@/lib/flows/engine-send'
 import { getTransport } from '@/lib/whatsapp/transport'
 import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
@@ -23,10 +20,9 @@ interface DispatchArgs {
   /** The account's WhatsApp config owner, used for the outbound send's
    *  audit columns (mirrors how the flow runner passes it through). */
   configOwnerUserId: string
-  /** Provider id of the customer message we're replying to (Meta wamid
-   *  or Baileys key id). When set, a typing indicator (which also marks
-   *  it read on Cloud API) is shown while the reply is generated.
-   *  Optional so older callers keep working. */
+  /** Provider id of the customer message we're replying to (Baileys key
+   *  id). When set, a typing indicator is shown while the reply is
+   *  generated. Optional so older callers keep working. */
   inboundMessageId?: string
 }
 
@@ -264,10 +260,9 @@ async function hasNewerInbound(
 
 /**
  * Best-effort "typing…" for the inbound we're about to answer, through
- * the account's transport (Meta typing indicator or Baileys composing
- * presence). Swallows every failure (no WhatsApp config, bad token,
- * provider 4xx) with a warning — the indicator is cosmetic, the reply
- * is not.
+ * the account's transport (Baileys composing presence). Swallows every
+ * failure (no WhatsApp config, disconnected session, worker error) with
+ * a warning — the indicator is cosmetic, the reply is not.
  */
 async function showTypingIndicator(
   db: ReturnType<typeof supabaseAdmin>,
@@ -275,8 +270,7 @@ async function showTypingIndicator(
   inboundMessageId: string,
 ): Promise<void> {
   try {
-    const credentials = await loadAccountSendCredentials(db, accountId)
-    const transport = await getTransport(accountId, { credentials })
+    const transport = await getTransport(accountId, { db })
     await transport.sendTyping({ messageId: inboundMessageId })
   } catch (err) {
     console.warn('[ai auto-reply] typing indicator failed (continuing):', err)

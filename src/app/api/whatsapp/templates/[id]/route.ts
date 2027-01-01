@@ -1,30 +1,16 @@
 import { NextResponse } from 'next/server'
-import { supabaseAdmin } from '@/lib/flows/admin-client'
 import {
   ForbiddenError,
   UnauthorizedError,
   toErrorResponse,
 } from '@/lib/auth/account'
-import { decrypt } from '@/lib/whatsapp/encryption'
-import {
-  deleteMessageTemplate,
-  editMessageTemplate,
-} from '@/lib/whatsapp/meta-api'
 import {
   validateLocalTemplatePayload,
-  validateTemplatePayload,
 } from '@/lib/whatsapp/template-validators'
-import { buildMetaTemplatePayload } from '@/lib/whatsapp/template-components'
-import { ensureMediaHeaderHandle } from '@/lib/whatsapp/template-header-handle'
-import { canEditTemplateCategory } from '@/lib/whatsapp/template-category-edit'
 import {
   LOCAL_TEMPLATE_STATUS,
-  isLocalTemplateRow,
 } from '@/lib/whatsapp/template-status-normalize'
 import {
-  isLocalTemplateProvider,
-  isTemplatesDryRun as isDryRun,
-  loadAccountProvider,
   readTemplatePayload,
   requireTemplateAdmin,
   templatePayloadColumns,
@@ -34,29 +20,16 @@ import { getT } from '@/lib/i18n/translate'
 const t = getT('Api')
 
 /**
- * Per-template lifecycle endpoint.
+ * Per-template endpoint for local templates (WhatsApp Web / Baileys).
  *
- * PATCH  — edit an existing Meta-side template (and re-submit). Used
- *          by the "Edit" action on APPROVED rows and the "Resubmit"
- *          action on REJECTED / PAUSED rows. Meta replaces components
- *          wholesale on edit and bumps status back to PENDING.
+ * PATCH  — validate against the product limits and save immediately;
+ *          the template stays active (`APPROVED`, source `local`).
  *
- * DELETE — remove the template on Meta (when meta_template_id is set,
- *          scoped to a single language variant via hsm_id) AND drop
- *          the local row. Local-only rows skip the Meta call.
+ * DELETE — drop the local row.
  *
- * Initial submission (DRAFT → PENDING) lives at the sibling
- * /submit endpoint — keep this route narrowly about lifecycle of
- * already-submitted templates.
- *
- * Both handlers require 'admin' (GHSA-m4fx-g6pr-hrw8): message
- * templates are settings-class data, and the Meta call happens before
- * the local mutation, so the admin-only message_templates_update /
- * _delete RLS policies were no backstop at all — a viewer or agent got
- * the remote edit or delete through and only the local write bounced.
+ * Both handlers require 'admin' (GHSA-m4fx-g6pr-hrw8): message templates
+ * are settings-class data.
  */
-
-const EDITABLE_STATUSES = new Set(['APPROVED', 'REJECTED', 'PAUSED'])
 
 // uuid v4 plus the looser shape Postgres gen_random_uuid emits.
 // We don't need exhaustive RFC parsing — just enough to reject
@@ -87,7 +60,6 @@ export async function PATCH(request: Request, context: TemplateIdContext) {
     const parsedId = await readTemplateId(context)
     if (!parsedId.ok) return parsedId.response
     const { id } = parsedId
-    // Edits reach Meta before the local write, so check the role first.
     const auth = await requireTemplateAdmin()
     if (!auth.ok) return auth.response
     const { supabase, accountId } = auth.ctx
@@ -96,10 +68,9 @@ export async function PATCH(request: Request, context: TemplateIdContext) {
     if (!body.ok) return body.response
     const payload = body.payload
 
-    // Need meta_template_id and status from the existing row.
     const { data: existing, error: lookupErr } = await supabase
       .from('message_templates')
-      .select('id, name, status, category, meta_template_id, language, source')
+      .select('id')
       .eq('id', id)
       .eq('account_id', accountId)
       .maybeSingle()
@@ -107,81 +78,8 @@ export async function PATCH(request: Request, context: TemplateIdContext) {
       return NextResponse.json({ error: t('templates.notFound') }, { status: 404 })
     }
 
-    // Local templates (Baileys) have no Meta lifecycle: validate against
-    // the product limits, save immediately, stay active.
-    const provider = await loadAccountProvider(accountId)
-    if (isLocalTemplateProvider(provider) || isLocalTemplateRow(existing)) {
-      try {
-        validateLocalTemplatePayload(payload)
-      } catch (e) {
-        return NextResponse.json(
-          { error: e instanceof Error ? e.message : t('templates.validationFailed') },
-          { status: 400 },
-        )
-      }
-
-      const { data: row, error: updErr } = await supabase
-        .from('message_templates')
-        .update({
-          category: payload.category,
-          ...templatePayloadColumns(payload),
-          status: LOCAL_TEMPLATE_STATUS,
-          source: 'local',
-          meta_template_id: null,
-          submission_error: null,
-          rejection_reason: null,
-        })
-        .eq('id', id)
-        .eq('account_id', accountId)
-        .select()
-        .single()
-
-      if (updErr) {
-        return NextResponse.json(
-          { error: t('templates.editFailed') },
-          { status: 500 },
-        )
-      }
-
-      return NextResponse.json({
-        success: true,
-        template: row,
-        dry_run: false,
-        local: true,
-      })
-    }
-
-    if (!existing.meta_template_id) {
-      return NextResponse.json(
-        {
-          error:
-            t('templates.neverSubmitted'),
-        },
-        { status: 400 },
-      )
-    }
-
-    if (!EDITABLE_STATUSES.has(existing.status)) {
-      return NextResponse.json(
-        {
-          error: t('templates.statusNotEditable', { status: String(existing.status) }),
-        },
-        { status: 400 },
-      )
-    }
-
-    if (payload.category === 'Authentication') {
-      return NextResponse.json(
-        {
-          error:
-            t('templates.authNotEditable'),
-        },
-        { status: 400 },
-      )
-    }
-
     try {
-      validateTemplatePayload(payload)
+      validateLocalTemplatePayload(payload)
     } catch (e) {
       return NextResponse.json(
         { error: e instanceof Error ? e.message : t('templates.validationFailed') },
@@ -189,72 +87,16 @@ export async function PATCH(request: Request, context: TemplateIdContext) {
       )
     }
 
-    const categoryChanged = payload.category !== existing.category
-    if (categoryChanged && !canEditTemplateCategory(existing.status)) {
-      return NextResponse.json(
-        { error: t('templates.categoryLockedApproved') },
-        { status: 400 },
-      )
-    }
-
-    if (!isDryRun()) {
-      const { data: config, error: configError } = await supabaseAdmin()
-        .from('whatsapp_config')
-        .select('*')
-        .eq('account_id', accountId)
-        .single()
-      if (configError || !config) {
-        return NextResponse.json(
-          { error: t('common.whatsappNotConfiguredDot') },
-          { status: 400 },
-        )
-      }
-      const accessToken = decrypt(config.access_token)
-
-      // Media headers (image/video/document) need a fresh Resumable-Upload
-      // handle on every edit (Meta replaces components wholesale). Derive
-      // from header_media_url.
-      try {
-        await ensureMediaHeaderHandle(payload, accessToken, accountId)
-      } catch (e) {
-        return NextResponse.json(
-          { error: e instanceof Error ? e.message : t('templates.headerUploadFailed') },
-          { status: 400 },
-        )
-      }
-
-      const metaPayload = buildMetaTemplatePayload(payload)
-      try {
-        await editMessageTemplate({
-          metaTemplateId: existing.meta_template_id,
-          accessToken,
-          components: metaPayload.components,
-          category: categoryChanged ? metaPayload.category : undefined,
-        })
-      } catch (e) {
-        const message = e instanceof Error ? e.message : t('templates.metaEditFailed')
-        await supabase
-          .from('message_templates')
-          .update({
-            submission_error: message,
-            last_submitted_at: new Date().toISOString(),
-          })
-          .eq('id', id)
-          .eq('account_id', accountId)
-        return NextResponse.json({ error: message }, { status: 502 })
-      }
-    }
-
-    // Meta accepted the edit — status flips back to PENDING for review.
     const { data: row, error: updErr } = await supabase
       .from('message_templates')
       .update({
         category: payload.category,
         ...templatePayloadColumns(payload),
-        status: 'PENDING',
+        status: LOCAL_TEMPLATE_STATUS,
+        source: 'local',
+        meta_template_id: null,
         submission_error: null,
         rejection_reason: null,
-        last_submitted_at: new Date().toISOString(),
       })
       .eq('id', id)
       .eq('account_id', accountId)
@@ -263,9 +105,7 @@ export async function PATCH(request: Request, context: TemplateIdContext) {
 
     if (updErr) {
       return NextResponse.json(
-        {
-          error: t('templates.editedSaveFailed', { message: updErr.message }),
-        },
+        { error: t('templates.editFailed') },
         { status: 500 },
       )
     }
@@ -273,7 +113,8 @@ export async function PATCH(request: Request, context: TemplateIdContext) {
     return NextResponse.json({
       success: true,
       template: row,
-      dry_run: isDryRun(),
+      dry_run: false,
+      local: true,
     })
   } catch (error) {
     if (error instanceof UnauthorizedError || error instanceof ForbiddenError) {
@@ -295,49 +136,18 @@ export async function DELETE(_request: Request, context: TemplateIdContext) {
     const parsedId = await readTemplateId(context)
     if (!parsedId.ok) return parsedId.response
     const { id } = parsedId
-    // Deletes on Meta first, so check the role first (as in PATCH).
     const auth = await requireTemplateAdmin()
     if (!auth.ok) return auth.response
     const { supabase, accountId } = auth.ctx
 
     const { data: existing, error: lookupErr } = await supabase
       .from('message_templates')
-      .select('id, name, meta_template_id, source')
+      .select('id')
       .eq('id', id)
       .eq('account_id', accountId)
       .maybeSingle()
     if (lookupErr || !existing) {
       return NextResponse.json({ error: t('templates.notFound') }, { status: 404 })
-    }
-
-    const provider = await loadAccountProvider(accountId)
-    const local =
-      isLocalTemplateProvider(provider) || isLocalTemplateRow(existing)
-
-    if (!local && existing.meta_template_id && !isDryRun()) {
-      const { data: config, error: configError } = await supabaseAdmin()
-        .from('whatsapp_config')
-        .select('*')
-        .eq('account_id', accountId)
-        .single()
-      if (configError || !config || !config.waba_id) {
-        return NextResponse.json(
-          { error: t('templates.notConfiguredDelete') },
-          { status: 400 },
-        )
-      }
-      const accessToken = decrypt(config.access_token)
-      try {
-        await deleteMessageTemplate({
-          wabaId: config.waba_id,
-          accessToken,
-          name: existing.name,
-          metaTemplateId: existing.meta_template_id,
-        })
-      } catch (e) {
-        const message = e instanceof Error ? e.message : t('templates.metaDeleteFailed')
-        return NextResponse.json({ error: message }, { status: 502 })
-      }
     }
 
     const { error: delErr } = await supabase
@@ -356,8 +166,8 @@ export async function DELETE(_request: Request, context: TemplateIdContext) {
 
     return NextResponse.json({
       success: true,
-      dry_run: isDryRun(),
-      ...(local ? { local: true } : {}),
+      dry_run: false,
+      local: true,
     })
   } catch (error) {
     if (error instanceof UnauthorizedError || error instanceof ForbiddenError) {

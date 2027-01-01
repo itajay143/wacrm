@@ -49,10 +49,9 @@ export function SettingsOverview({
 
   const [counts, setCounts] = useState<OverviewCounts | null>(null);
   const [countsLoading, setCountsLoading] = useState(true);
-  // WhatsApp status is tracked separately: its health check decrypts the
-  // token and pings Meta, which is far slower than the cheap count
-  // queries. Gating it independently keeps a slow/flaky Meta round-trip
-  // from blanking the rest of the landing.
+  // WhatsApp status is tracked separately: the session lookup is slower
+  // than the cheap count queries. Gating it independently keeps a slow
+  // round-trip from blanking the rest of the landing.
   const [whatsapp, setWhatsapp] = useState<WhatsAppStatus | null>(null);
   const [whatsappLoading, setWhatsappLoading] = useState(true);
 
@@ -120,16 +119,16 @@ export function SettingsOverview({
       setCountsLoading(false);
     })();
 
-    // WhatsApp connection status — slower, independent. Provider-aware:
-    // WhatsApp Web (Baileys) accounts have no Meta phone_number_id, so
-    // "configured" means the config row exists and the state comes from
-    // the worker session reported by /api/whatsapp/config.
+    // WhatsApp connection status — slower, independent. WhatsApp Web
+    // (Baileys) accounts are configured once a config row exists and
+    // their state comes from the worker session reported by
+    // /api/whatsapp/config.
     (async () => {
       setWhatsappLoading(true);
       const [row, health] = await Promise.allSettled([
         supabase
           .from('whatsapp_config')
-          .select('provider, phone_number_id')
+          .select('account_id')
           .eq('account_id', acctId)
           .maybeSingle(),
         fetch('/api/whatsapp/config', { cache: 'no-store' }).then((r) => r.json()),
@@ -140,8 +139,6 @@ export function SettingsOverview({
       setWhatsapp({
         state: resolveWhatsAppTileState({
           configRowExists: !!rowData,
-          provider: rowData?.provider ?? config?.provider ?? null,
-          phoneNumberId: rowData?.phone_number_id ?? null,
           configConnected: !!config?.connected,
           sessionStatus: config?.session?.status ?? null,
         }),

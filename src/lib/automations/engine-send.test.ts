@@ -1,12 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
+  config: { provider: 'baileys' } as Record<string, unknown> | null,
   templateRows: [] as unknown[],
   insertedMessage: null as Record<string, unknown> | null,
-}))
-
-vi.mock('@/lib/whatsapp/encryption', () => ({
-  decrypt: (v: string) => v,
+  sendTemplate: vi.fn(),
+  sendText: vi.fn(),
 }))
 
 vi.mock('./admin-client', () => ({
@@ -22,14 +21,25 @@ vi.mock('./admin-client', () => ({
         },
         maybeSingle: async () => {
           if (table === 'contacts') {
-            return { data: { id: 'ct-1', phone: '15551234567', wa_user_id: null }, error: null }
+            return {
+              data: {
+                id: 'ct-1',
+                phone: '15551234567',
+                wa_user_id: null,
+                wa_jid: null,
+                wa_lid: null,
+              },
+              error: null,
+            }
           }
           if (table === 'conversations') return { data: { id: 'cv-1' }, error: null }
           return { data: null, error: null }
         },
         single: async () => {
           if (table === 'whatsapp_config') {
-            return { data: { phone_number_id: 'pn-1', access_token: 'token' }, error: null }
+            return state.config
+              ? { data: state.config, error: null }
+              : { data: null, error: { message: 'no rows' } }
           }
           return { data: null, error: null }
         },
@@ -44,22 +54,26 @@ vi.mock('./admin-client', () => ({
   }),
 }))
 
-import { engineSendTemplate } from './engine-send'
+vi.mock('@/lib/whatsapp/transport', () => {
+  class WhatsAppNotConfiguredError extends Error {}
+  return {
+    WhatsAppNotConfiguredError,
+    getTransport: vi.fn(async (_accountId: string, opts?: { config?: { provider?: string } }) => {
+      if (opts?.config?.provider === 'cloud_api') {
+        throw new WhatsAppNotConfiguredError(
+          'WhatsApp Cloud API is no longer supported. Connect your WhatsApp number via WhatsApp Web in Settings → WhatsApp.',
+        )
+      }
+      return {
+        provider: 'baileys',
+        sendTemplate: state.sendTemplate,
+        sendText: state.sendText,
+      }
+    }),
+  }
+})
 
-type FetchResult = { ok: boolean; json: () => Promise<unknown> }
-
-const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<FetchResult>>(
-  async () => ({
-    ok: true,
-    json: async () => ({ messages: [{ id: 'wamid.auto' }] }),
-  }),
-)
-
-function sentTemplate(): Record<string, unknown> {
-  expect(fetchMock).toHaveBeenCalledTimes(1)
-  const init = fetchMock.mock.calls[0][1]
-  return JSON.parse(String(init?.body)).template
-}
+import { engineSendTemplate, engineSendText } from './engine-send'
 
 const BASE_ROW = {
   id: 'tpl-1',
@@ -81,57 +95,46 @@ const SEND_ARGS = {
   params: ['A123', 'Friday'],
 }
 
-const BODY_COMPONENT = {
-  type: 'body',
-  parameters: [
-    { type: 'text', text: 'A123' },
-    { type: 'text', text: 'Friday' },
-  ],
-}
-
 beforeEach(() => {
+  state.config = { provider: 'baileys' }
   state.templateRows = []
   state.insertedMessage = null
-  vi.stubGlobal('fetch', fetchMock)
+  state.sendTemplate.mockReset()
+  state.sendTemplate.mockResolvedValue({ providerMessageId: 'wamid.auto' })
+  state.sendText.mockReset()
+  state.sendText.mockResolvedValue({ providerMessageId: 'wamid.text' })
 })
 
-afterEach(() => {
-  vi.unstubAllGlobals()
-})
-
-describe('engineSendTemplate — header component', () => {
+describe('engineSendTemplate — Baileys transport dispatch', () => {
   it.each(['image', 'video', 'document'] as const)(
-    'sends the stored %s header as a header parameter',
+    'sends the template with its stored %s header row through the transport',
     async (headerType) => {
-      state.templateRows = [
-        {
-          ...BASE_ROW,
-          header_type: headerType,
-          header_media_url: `https://cdn.example.com/header.${headerType}`,
-        },
-      ]
+      const row = {
+        ...BASE_ROW,
+        header_type: headerType,
+        header_media_url: `https://cdn.example.com/header.${headerType}`,
+      }
+      state.templateRows = [row]
 
-      await engineSendTemplate(SEND_ARGS)
+      const result = await engineSendTemplate(SEND_ARGS)
 
-      expect(sentTemplate()).toEqual({
-        name: 'order_update',
-        language: { code: 'en_US' },
-        components: [
-          {
-            type: 'header',
-            parameters: [
-              {
-                type: headerType,
-                [headerType]: { link: `https://cdn.example.com/header.${headerType}` },
-              },
-            ],
-          },
-          BODY_COMPONENT,
-        ],
+      expect(result).toEqual({ whatsapp_message_id: 'wamid.auto' })
+      expect(state.sendTemplate).toHaveBeenCalledTimes(1)
+      expect(state.sendTemplate).toHaveBeenCalledWith({
+        to: '15551234567',
+        accountId: 'acct-1',
+        templateName: 'order_update',
+        language: 'en_US',
+        template: row,
+        params: ['A123', 'Friday'],
       })
-      expect(state.insertedMessage?.media_url).toBe(
-        `https://cdn.example.com/header.${headerType}`,
-      )
+      expect(state.insertedMessage).toMatchObject({
+        content_type: 'template',
+        template_name: 'order_update',
+        message_id: 'wamid.auto',
+        provider: 'baileys',
+        media_url: `https://cdn.example.com/header.${headerType}`,
+      })
     },
   )
 
@@ -149,46 +152,34 @@ describe('engineSendTemplate — header component', () => {
       messageParams: { headerMediaUrl: 'https://cdn.example.com/override.png' },
     })
 
-    expect(sentTemplate()).toEqual({
-      name: 'order_update',
-      language: { code: 'en_US' },
-      components: [
-        {
-          type: 'header',
-          parameters: [
-            {
-              type: 'image',
-              image: { link: 'https://cdn.example.com/override.png' },
-            },
-          ],
-        },
-        BODY_COMPONENT,
-      ],
-    })
+    expect(state.sendTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messageParams: { headerMediaUrl: 'https://cdn.example.com/override.png' },
+      }),
+    )
     expect(state.insertedMessage?.media_url).toBe(
       'https://cdn.example.com/override.png',
     )
   })
 
-  it('fails before calling Meta when a text header variable has no value', async () => {
+  it('fails before calling transport when a text header variable has no value', async () => {
     state.templateRows = [
       { ...BASE_ROW, header_type: 'text', header_content: 'Hi {{1}}' },
     ]
 
     await expect(engineSendTemplate(SEND_ARGS)).rejects.toThrow(
-      /Header text variable \{\{1\}\} requires a value/,
+      /Template requires values for: \{\{1\}\}/,
     )
-    expect(fetchMock).not.toHaveBeenCalled()
+    expect(state.sendTemplate).not.toHaveBeenCalled()
   })
 
-  it('sends no header component for a static text header', async () => {
+  it('persists the static text header on the stored message', async () => {
     state.templateRows = [
       { ...BASE_ROW, header_type: 'text', header_content: 'Order update' },
     ]
 
     await engineSendTemplate(SEND_ARGS)
 
-    expect(sentTemplate().components).toEqual([BODY_COMPONENT])
     expect(state.insertedMessage?.template_header_text).toBe('Order update')
   })
 
@@ -202,45 +193,62 @@ describe('engineSendTemplate — header component', () => {
       messageParams: { body: ['A123', 'Friday'], headerText: 'A123' },
     })
 
-    expect(sentTemplate().components).toEqual([
-      { type: 'header', parameters: [{ type: 'text', text: 'A123' }] },
-      BODY_COMPONENT,
-    ])
     expect(state.insertedMessage?.template_header_text).toBe('Order A123 update')
   })
-})
 
-describe('engineSendTemplate — templates without a header keep their payload', () => {
-  it('sends only the body component for a header-less template', async () => {
+  it('persists the substituted body for the inbox preview', async () => {
     state.templateRows = [BASE_ROW]
 
     await engineSendTemplate(SEND_ARGS)
 
-    expect(sentTemplate()).toEqual({
-      name: 'order_update',
-      language: { code: 'en_US' },
-      components: [BODY_COMPONENT],
+    expect(state.insertedMessage).toMatchObject({
+      content_type: 'template',
+      content_text: 'Your order A123 ships on Friday',
+      sender_type: 'bot',
     })
   })
 
-  it('sends no components for a fully static template', async () => {
-    state.templateRows = [{ ...BASE_ROW, body_text: 'Thanks for your order' }]
-
-    await engineSendTemplate({ ...SEND_ARGS, params: [] })
-
-    expect(sentTemplate()).toEqual({
-      name: 'order_update',
-      language: { code: 'en_US' },
-    })
+  it('fails with an actionable error before sending when the template row is missing', async () => {
+    await expect(engineSendTemplate(SEND_ARGS)).rejects.toThrow(
+      /Template not found locally/,
+    )
+    expect(state.sendTemplate).not.toHaveBeenCalled()
   })
 
-  it('falls back to the body-only payload when the account has no local row', async () => {
-    await engineSendTemplate(SEND_ARGS)
+  it('fails before sending when the local template row is malformed', async () => {
+    state.templateRows = [{ id: 'broken-row', language: 'en_US' }]
 
-    expect(sentTemplate()).toEqual({
-      name: 'order_update',
-      language: { code: 'en_US' },
-      components: [BODY_COMPONENT],
+    await expect(engineSendTemplate(SEND_ARGS)).rejects.toThrow(/Settings → Templates/)
+    expect(state.sendTemplate).not.toHaveBeenCalled()
+  })
+
+  it('rejects legacy Cloud API accounts with the removal error', async () => {
+    state.config = { provider: 'cloud_api' }
+
+    await expect(engineSendTemplate(SEND_ARGS)).rejects.toThrow(
+      /Cloud API is no longer supported/,
+    )
+    expect(state.sendTemplate).not.toHaveBeenCalled()
+  })
+})
+
+describe('engineSendText — Baileys transport dispatch', () => {
+  it('sends text through the transport and persists the row', async () => {
+    const result = await engineSendText({
+      accountId: 'acct-1',
+      userId: 'u-1',
+      conversationId: 'cv-1',
+      contactId: 'ct-1',
+      text: 'Hello there',
+    })
+
+    expect(result).toEqual({ whatsapp_message_id: 'wamid.text' })
+    expect(state.sendText).toHaveBeenCalledWith({ to: '15551234567', text: 'Hello there' })
+    expect(state.insertedMessage).toMatchObject({
+      content_type: 'text',
+      content_text: 'Hello there',
+      message_id: 'wamid.text',
+      provider: 'baileys',
     })
   })
 })

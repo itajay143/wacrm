@@ -289,18 +289,12 @@ describe('POST /api/whatsapp/broadcast — Baileys queue path', () => {
   });
 });
 
-describe('POST /api/whatsapp/broadcast — Cloud API path unchanged', () => {
-  it('sends inline through the transport for provider=cloud_api', async () => {
+describe('POST /api/whatsapp/broadcast — legacy Cloud API accounts', () => {
+  it('rejects provider=cloud_api with the removal error before touching the queue', async () => {
     configRow = {
       account_id: 'acct-1',
       provider: 'cloud_api',
-      phone_number_id: 'pn-1',
-      access_token: 'enc',
     };
-    h.getTransport.mockResolvedValue({
-      provider: 'cloud_api',
-      sendTemplate: h.sendTemplate,
-    });
     const res = await post({
       template_name: 'promo',
       template_language: 'en_US',
@@ -308,10 +302,10 @@ describe('POST /api/whatsapp/broadcast — Cloud API path unchanged', () => {
     });
     const body = await res.json();
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(400);
+    expect(body.error).toContain('Cloud API is no longer supported');
     expect(h.enqueueBroadcastRecipients).not.toHaveBeenCalled();
-    expect(h.getTransport).toHaveBeenCalledWith('acct-1', { config: configRow });
-    expect(h.sendTemplate).toHaveBeenCalledTimes(1);
-    expect(body).toMatchObject({ success: true, sent: 1, failed: 0 });
+    expect(h.getTransport).not.toHaveBeenCalled();
+    expect(h.sendTemplate).not.toHaveBeenCalled();
   });
 });

@@ -295,13 +295,11 @@ export function MessageThread({
     };
   }, [profilesVersion]);
 
-  // Provider + 24-hour guardrail mode for this account. Defaults keep
-  // the existing Cloud API behavior (guardrail enforced) until the view
-  // resolves; a failed fetch also leaves the guardrail on.
+  // 24-hour guardrail mode for this account. Defaults keep the guardrail
+  // enforced until the view resolves; a failed fetch also leaves it on.
   const [providerView, setProviderView] = useState<{
-    provider: "cloud_api" | "baileys";
     enforce_24h_window: boolean;
-  }>({ provider: "cloud_api", enforce_24h_window: true });
+  }>({ enforce_24h_window: true });
 
   useEffect(() => {
     let cancelled = false;
@@ -310,12 +308,11 @@ export function MessageThread({
       .then((data) => {
         if (cancelled || !data) return;
         setProviderView({
-          provider: data.provider === "baileys" ? "baileys" : "cloud_api",
           enforce_24h_window: data.enforce_24h_window !== false,
         });
       })
       .catch(() => {
-        // Keep the default (enforced, Cloud API wording).
+        // Keep the default (enforced).
       });
     return () => {
       cancelled = true;
@@ -324,7 +321,6 @@ export function MessageThread({
 
   // 24-hour session timer (product guardrail; see session-window.ts).
   const guardrailEnforced = providerView.enforce_24h_window;
-  const provider = providerView.provider;
   const sessionInfo = useMemo(() => {
     // The conversation row tracks the latest inbound even when the
     // thread only has the newest page of messages loaded; fall back to
@@ -687,7 +683,7 @@ export function MessageThread({
       if (!conversation) return;
 
       // Documents show their filename in our own bubble (and to the
-      // recipient as the Meta caption when no caption was typed); other
+      // recipient as the caption when no caption was typed); other
       // kinds use the caption as-is. Audio carries no caption.
       const contentText =
         payload.kind === "document"
@@ -1374,7 +1370,6 @@ export function MessageThread({
       <MessageComposer
         conversationId={conversation.id}
         sessionExpired={sessionInfo.expired}
-        provider={provider}
         onSend={handleSend}
         onSendMedia={handleSendMedia}
         onSendInteractive={handleSendInteractive}

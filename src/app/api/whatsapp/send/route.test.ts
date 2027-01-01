@@ -56,8 +56,7 @@ function makeSupabaseMock() {
             data: {
               id: 'cfg-1',
               account_id: 'acct-1',
-              phone_number_id: 'PNID-1',
-              access_token: 'enc-token',
+              provider: 'baileys',
             },
             error: null,
           }
@@ -154,13 +153,22 @@ vi.mock('@/lib/whatsapp/encryption', () => ({
 }))
 
 const { sendTemplateMessage } = vi.hoisted(() => ({
-  sendTemplateMessage: vi.fn(async () => ({ messageId: 'wamid-1' })),
+  sendTemplateMessage: vi.fn(async () => ({ providerMessageId: 'wamid-1' })),
 }))
-vi.mock('@/lib/whatsapp/meta-api', () => ({
-  sendTemplateMessage,
-  sendTextMessage: vi.fn(),
-  sendMediaMessage: vi.fn(),
-}))
+vi.mock('@/lib/whatsapp/transport', () => {
+  class WhatsAppNotConfiguredError extends Error {}
+  return {
+    WhatsAppNotConfiguredError,
+    getTransport: vi.fn(async () => ({
+      provider: 'baileys',
+      sendTemplate: sendTemplateMessage,
+      sendText: vi.fn(),
+      sendMedia: vi.fn(),
+      sendInteractiveButtons: vi.fn(),
+      sendInteractiveList: vi.fn(),
+    })),
+  }
+})
 
 import { POST } from './route'
 
@@ -215,13 +223,14 @@ describe('POST /api/whatsapp/send — contact_id template path', () => {
       contact_id: 'contact-1',
     })
 
-    // The template was sent to the contact's number.
+    // The template was sent to the contact's number through the account's
+    // WhatsApp Web transport.
     expect(sendTemplateMessage).toHaveBeenCalledTimes(1)
     const args = (sendTemplateMessage.mock.calls[0] as unknown[])[0] as Record<
       string,
       unknown
     >
-    // Meta wants the bare E.164 digits — sanitizePhoneForMeta strips the '+'.
+    // Baileys addresses contacts by bare E.164 digits (no '+').
     expect(args.to).toBe('15551234567')
     expect(args.templateName).toBe('order_update')
 

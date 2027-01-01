@@ -49,6 +49,30 @@ export async function handleSessionCommand(
       )
     }
 
+    // Fresh accounts have no whatsapp_config row until they connect;
+    // provision it so the worker can load the account config when the
+    // session command runs.
+    if (!account.ownerUserId) {
+      const { error: provisionError } = await db
+        .from('whatsapp_config')
+        .upsert(
+          {
+            account_id: accountId,
+            user_id: userId,
+            provider: 'baileys',
+            status: 'disconnected',
+          },
+          { onConflict: 'account_id', ignoreDuplicates: true }
+        )
+      if (provisionError) {
+        console.error('Error provisioning whatsapp_config row:', provisionError)
+        return NextResponse.json(
+          { error: t('whatsappConfig.saveFailed') },
+          { status: 500 }
+        )
+      }
+    }
+
     const result = await enqueueAndDispatchSessionCommand(db, {
       accountId,
       type,

@@ -6,7 +6,7 @@
 // Given a conversation and message params, this:
 //   1. validates the params for the message type,
 //   2. loads the conversation + contact + WhatsApp config,
-//   3. sends to Meta (with phone-variant retry + contact auto-fix),
+//   3. sends through the account's transport (WhatsApp Web / Baileys),
 //   4. persists the message + updates the conversation,
 //   5. pauses any active Flow run for the contact (agent stepped in).
 //
@@ -14,9 +14,7 @@
 // `accountId` and throws `SendMessageError` on failure. The callers
 // own auth, rate-limiting, body parsing, and mapping the error to
 // their respective response shapes (internal `{ error }` vs the v1
-// envelope). Behaviour is identical to the original inline route —
-// this is a straight extraction so the public endpoint can reuse it
-// without duplicating ~250 lines of Meta plumbing.
+// envelope).
 // ============================================================
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -36,10 +34,7 @@ import {
   interactivePayloadPreviewText,
   type InteractiveMessagePayload,
 } from '@/lib/whatsapp/interactive';
-import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
-import { phoneVariants } from '@/lib/whatsapp/phone-utils';
-import { isRecipientNotAllowedError } from '@/lib/whatsapp/meta-phone-retry';
 import { resolveBaileysSendTarget, resolveContactSendTarget } from '@/lib/whatsapp/wa-identity';
 import {
   buildQuotedProviderKey,
@@ -60,7 +55,7 @@ import {
   checkFreeFormSendGuardrail,
   windowExpiredMessage,
 } from '@/lib/whatsapp/session-window';
-import type { SendTimeParams } from '@/lib/whatsapp/template-send-builder';
+import type { SendTimeParams } from '@/lib/whatsapp/send-time-params';
 
 export const MEDIA_KINDS = ['image', 'video', 'document', 'audio'] as const;
 export const VALID_MESSAGE_TYPES = [
@@ -107,7 +102,7 @@ export interface SendMessageParams {
 export interface SendMessageResult {
   /** Our `messages.id` (the persisted row). */
   messageId: string;
-  /** Meta's `wamid` for the delivered message. */
+  /** Provider message id for the delivered message. */
   whatsappMessageId: string;
 }
 
@@ -166,8 +161,8 @@ export function validateSendMessageParams(params: {
     );
   }
 
-  // Interactive: validate the full structured payload against Meta's
-  // limits up front so a bad payload 400s before we touch Meta.
+  // Interactive: validate the full structured payload against the
+  // WhatsApp limits up front so a bad payload 400s before we send.
   if (messageType === 'interactive') {
     const result = validateInteractivePayload(interactivePayload);
     if (!result.ok) {
@@ -183,7 +178,7 @@ export function validateSendMessageParams(params: {
     );
   }
 
-  // Meta caps media captions at 1024 chars (audio carries none).
+  // WhatsApp caps media captions at 1024 chars (audio carries none).
   if (
     isMediaKind &&
     messageType !== 'audio' &&
@@ -250,25 +245,20 @@ export async function sendMessageToConversation(
 
   const contact = conversation.contact;
 
-  // A contact is addressable by phone number OR by business-scoped user
-  // ID. Meta withholds the phone number for a customer who has adopted
-  // a WhatsApp username, so those contacts carry only a BSUID and are
-  // reached through Meta's `recipient` field instead of `to` (issue
-  // #519). Phone stays preferred when we have one: only it supports the
-  // trunk-prefix variant retry below.
+  // A contact is addressable by phone number or by WhatsApp Web JID/LID
+  // (migration 081). Contacts that only ever carried a Meta BSUID and no
+  // phone/JID have no WhatsApp Web address and fail with a clear error.
   const resolvedTarget = resolveContactSendTarget(contact);
   if (!resolvedTarget) {
     throw new SendMessageError(
       'bad_request',
       contact?.phone
         ? 'Invalid phone number format'
-        : 'Contact has no phone number or WhatsApp user ID',
+        : 'Contact has no phone number or WhatsApp address',
       400
     );
   }
   const sendTarget = resolvedTarget.target;
-  const hasValidPhone = resolvedTarget.isPhone;
-  const sanitizedPhone = hasValidPhone ? sendTarget : '';
 
   // WhatsApp config, account-scoped.
   const { data: config, error: configError } = await supabaseAdmin()
@@ -285,9 +275,8 @@ export async function sendMessageToConversation(
     );
   }
 
-  // Resolve the account's provider transport. `cloud_api` wraps the
-  // existing Meta helpers; `baileys` talks to the worker over its
-  // authenticated internal RPC (text/reactions/typing in this phase).
+  // Resolve the account's transport (WhatsApp Web / Baileys talks to
+  // the worker over its authenticated internal RPC).
   let transport: WhatsAppTransport;
   try {
     transport = await getTransport(accountId, { config });
@@ -299,8 +288,8 @@ export async function sendMessageToConversation(
   }
 
   // Server-side 24-hour guardrail: free-form sends outside the window
-  // are rejected for both providers unless the account/env switch turns
-  // the product guardrail off. Templates reopen the window and are exempt.
+  // are rejected unless the account/env switch turns the product
+  // guardrail off. Templates reopen the window and are exempt.
   const guardrail = checkFreeFormSendGuardrail({
     provider: transport.provider,
     enforce24hWindow: config.enforce_24h_window,
@@ -315,38 +304,7 @@ export async function sendMessageToConversation(
     );
   }
 
-  // Self-heal legacy CBC ciphertexts for Cloud API accounts. Never
-  // decrypt a retained Meta token on a Baileys send: provider switching
-  // keeps the token for rollback, and a missing/mismatched keyring must
-  // not break WhatsApp Web sends. Fire-and-forget; idempotent.
-  if (
-    transport.provider !== 'baileys' &&
-    config.access_token &&
-    isLegacyFormat(config.access_token)
-  ) {
-    try {
-      const accessToken = decrypt(config.access_token);
-      void supabaseAdmin()
-        .from('whatsapp_config')
-        .update({ access_token: encrypt(accessToken) })
-        .eq('id', config.id)
-        .then(({ error }: { error: { message: string } | null }) => {
-          if (error) {
-            console.warn(
-              '[send-message] access_token GCM upgrade failed:',
-              error.message
-            );
-          }
-        });
-    } catch (err) {
-      console.warn(
-        '[send-message] legacy access_token self-heal skipped:',
-        err instanceof Error ? err.message : String(err)
-      );
-    }
-  }
-
-  // Resolve the reply target to its Meta message_id. The parent must
+  // Resolve the reply target to its provider message_id. The parent must
   // belong to this same conversation — otherwise a caller could quote
   // messages they can't see by guessing UUIDs.
   let contextMessageId: string | undefined;
@@ -368,12 +326,11 @@ export async function sendMessageToConversation(
     }
     if (!parent.message_id) {
       console.warn(
-        '[send-message] reply target has no Meta message_id; sending without context'
+        '[send-message] reply target has no provider message_id; sending without context'
       );
     } else {
       contextMessageId = parent.message_id;
-      // WhatsApp Web quotes address the parent by its Baileys message
-      // key; Cloud API ignores this field and uses contextMessageId.
+      // WhatsApp Web quotes address the parent by its Baileys message key.
       contextKey =
         buildQuotedProviderKey(
           parent,
@@ -382,10 +339,9 @@ export async function sendMessageToConversation(
     }
   }
 
-  // Template row — needed for the send-builder's header + button
-  // components AND for the body we persist. The lookup tolerates the
-  // en / en_US split so a caller that omits the language still resolves
-  // a row (see resolveTemplateRow).
+  // Template row — needed to render the template locally AND for the
+  // body we persist. The lookup tolerates the en / en_US split so a
+  // caller that omits the language still resolves a row.
   let templateRow: MessageTemplate | null = null;
   let sendLanguage = templateLanguage || 'en_US';
   if (messageType === 'template' && templateName) {
@@ -393,23 +349,17 @@ export async function sendMessageToConversation(
       db,
       accountId,
       templateName,
-      templateLanguage,
-      transport.provider
+      templateLanguage
     );
     if (resolved.malformed) {
       throw new SendMessageError(
         'template_malformed',
-        transport.provider === 'baileys'
-          ? 'Template row is malformed locally — edit it in Settings → Templates.'
-          : 'Template row is malformed locally — run "Sync from Meta" in Settings to repair it.',
+        'Template row is malformed locally — edit it in Settings → Templates and try again.',
         500
       );
     }
     templateRow = resolved.row;
     sendLanguage = resolved.language;
-    // WhatsApp Web renders templates locally (no Meta template engine),
-    // so the account's own row is required. Fail with an actionable
-    // message instead of the worker's opaque "not available locally".
     if (transport.provider === 'baileys' && !templateRow) {
       throw new SendMessageError(
         'template_not_found',
@@ -477,42 +427,15 @@ export async function sendMessageToConversation(
     });
   };
 
-  // Send via the account's transport — retry across phone-number
-  // variants if Meta rejects with "recipient not in allowed list";
-  // persist a working variant back to the contact so the next send goes
-  // straight through.
+  // Send via the account's transport (WhatsApp Web / Baileys).
   let waMessageId = '';
   let messageKey: ProviderMessageKey | null = null;
   let messageParts: ProviderSendPartResult[] | null = null;
-  let workingPhone = sendTarget;
   try {
-    // Variants only make sense for a phone number — a BSUID is opaque
-    // and has exactly one correct form, so it gets a single attempt.
-    const variants = hasValidPhone ? phoneVariants(sanitizedPhone) : [sendTarget];
-    let lastError: unknown = null;
-
-    for (const variant of variants) {
-      try {
-        const result = await attempt(variant);
-        waMessageId = result.providerMessageId;
-        messageKey = result.key ?? null;
-        messageParts = storedMessageParts(result.parts);
-        workingPhone = variant;
-        lastError = null;
-        break;
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        if (!isRecipientNotAllowedError(message)) {
-          throw err;
-        }
-        lastError = err;
-        console.warn(
-          `[send-message] variant "${variant}" rejected by Meta, trying next…`
-        );
-      }
-    }
-
-    if (lastError) throw lastError;
+    const result = await attempt(sendTarget);
+    waMessageId = result.providerMessageId;
+    messageKey = result.key ?? null;
+    messageParts = storedMessageParts(result.parts);
   } catch (err) {
     if (err instanceof BaileysTransportError) {
       console.error('[send-message] WhatsApp Web send failed:', err.code, err.message);
@@ -531,21 +454,9 @@ export async function sendMessageToConversation(
       }
       throw new SendMessageError('baileys_error', localized, err.httpStatus || 502);
     }
-    const message =
-      err instanceof Error ? err.message : 'Unknown Meta API error';
-    console.error('[send-message] Meta send failed for all variants:', message);
-    throw new SendMessageError('meta_error', `Meta API error: ${message}`, 502);
-  }
-
-  if (hasValidPhone && workingPhone !== sanitizedPhone) {
-    console.log(
-      `[send-message] Auto-corrected contact phone: ${sanitizedPhone} → ${workingPhone}`
-    );
-    await db
-      .from('contacts')
-      .update({ phone: workingPhone })
-      .eq('id', contact.id)
-      .eq('account_id', accountId);
+    const message = err instanceof Error ? err.message : 'Unknown WhatsApp error';
+    console.error('[send-message] WhatsApp Web send failed:', message);
+    throw new SendMessageError('baileys_error', message, 502);
   }
 
   // Persist the sent message. Field names MUST match the messages
@@ -575,9 +486,7 @@ export async function sendMessageToConversation(
   const persistedInteractivePayload =
     messageType === 'interactive'
       ? interactivePayload
-      : messageType === 'template' &&
-          transport.provider === 'baileys' &&
-          templateRow
+      : messageType === 'template' && templateRow
         ? templateInteractivePayloadForSend({
             template: templateRow,
             params: templateParams ?? [],

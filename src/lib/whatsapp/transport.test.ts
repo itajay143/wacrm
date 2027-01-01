@@ -2,13 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 const h = vi.hoisted(() => ({
-  sendTextMessage: vi.fn(async () => ({ messageId: 'wamid.text' })),
-  sendMediaMessage: vi.fn(async () => ({ messageId: 'wamid.media' })),
-  sendTemplateMessage: vi.fn(async () => ({ messageId: 'wamid.tpl' })),
-  sendInteractiveButtons: vi.fn(async () => ({ messageId: 'wamid.btn' })),
-  sendInteractiveList: vi.fn(async () => ({ messageId: 'wamid.list' })),
-  sendReactionMessage: vi.fn(async () => ({ messageId: 'wamid.react' })),
-  sendTypingIndicator: vi.fn(async () => undefined),
   decrypt: vi.fn((value: string) => `decrypted:${value}`),
   state: {
     config: null as Record<string, unknown> | null,
@@ -16,15 +9,6 @@ const h = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('./meta-api', () => ({
-  sendTextMessage: h.sendTextMessage,
-  sendMediaMessage: h.sendMediaMessage,
-  sendTemplateMessage: h.sendTemplateMessage,
-  sendInteractiveButtons: h.sendInteractiveButtons,
-  sendInteractiveList: h.sendInteractiveList,
-  sendReactionMessage: h.sendReactionMessage,
-  sendTypingIndicator: h.sendTypingIndicator,
-}))
 vi.mock('./encryption', () => ({
   decrypt: h.decrypt,
 }))
@@ -51,78 +35,45 @@ import {
   normalizeProvider,
   WhatsAppNotConfiguredError,
 } from './transport'
-import { createMetaTransport } from './transport-meta'
 
-const CONFIG = {
-  provider: 'cloud_api',
-  phone_number_id: 'pn-1',
-  access_token: 'enc-token',
-}
+const BAILEYS_CONFIG = { provider: 'baileys' }
 
 beforeEach(() => {
   vi.clearAllMocks()
-  h.state.config = CONFIG
+  h.state.config = BAILEYS_CONFIG
   h.state.adminQueries = []
 })
 
 describe('normalizeProvider', () => {
-  it('keeps cloud_api as the default for missing or unknown values', () => {
-    expect(normalizeProvider(undefined)).toBe('cloud_api')
-    expect(normalizeProvider(null)).toBe('cloud_api')
-    expect(normalizeProvider('cloud_api')).toBe('cloud_api')
-    expect(normalizeProvider('something-else')).toBe('cloud_api')
+  it('defaults missing or unknown values to baileys', () => {
+    expect(normalizeProvider(undefined)).toBe('baileys')
+    expect(normalizeProvider(null)).toBe('baileys')
+    expect(normalizeProvider('something-else')).toBe('baileys')
+    expect(normalizeProvider('baileys')).toBe('baileys')
   })
 
-  it('recognises baileys', () => {
-    expect(normalizeProvider('baileys')).toBe('baileys')
+  it('keeps an explicit legacy cloud_api value labelled as such', () => {
+    expect(normalizeProvider('cloud_api')).toBe('cloud_api')
   })
 })
 
 describe('getTransport', () => {
-  it('loads the account config and defaults a legacy row to cloud_api', async () => {
-    h.state.config = { phone_number_id: 'pn-1', access_token: 'enc-token' }
+  it('loads the account config and defaults a legacy row to baileys', async () => {
+    h.state.config = {}
 
     const transport = await getTransport('acc-1')
 
     expect(h.state.adminQueries).toEqual(['whatsapp_config'])
-    expect(transport.provider).toBe('cloud_api')
-    const result = await transport.sendText({ to: '15551230000', text: 'hi' })
-    expect(result).toEqual({ providerMessageId: 'wamid.text' })
-    expect(h.decrypt).toHaveBeenCalledWith('enc-token')
-    expect(h.sendTextMessage).toHaveBeenCalledWith({
-      phoneNumberId: 'pn-1',
-      accessToken: 'decrypted:enc-token',
-      to: '15551230000',
-      text: 'hi',
-      contextMessageId: undefined,
-    })
+    expect(transport.provider).toBe('baileys')
+    expect(h.decrypt).not.toHaveBeenCalled()
   })
 
   it('uses a passed config row without querying the database again', async () => {
-    const transport = await getTransport('acc-1', { config: CONFIG })
+    const transport = await getTransport('acc-1', { config: BAILEYS_CONFIG })
 
     expect(h.state.adminQueries).toEqual([])
-    expect(transport.provider).toBe('cloud_api')
-    expect(h.decrypt).toHaveBeenCalledWith('enc-token')
-  })
-
-  it('uses passed credentials as-is, without querying or decrypting', async () => {
-    const transport = await getTransport('acc-1', {
-      credentials: {
-        provider: 'cloud_api',
-        phoneNumberId: 'pn-2',
-        accessToken: 'plain-token',
-      },
-    })
-
-    expect(h.state.adminQueries).toEqual([])
+    expect(transport.provider).toBe('baileys')
     expect(h.decrypt).not.toHaveBeenCalled()
-    await transport.sendTyping({ messageId: 'wamid.in' })
-    expect(h.sendTypingIndicator).toHaveBeenCalledWith({
-      phoneNumberId: 'pn-2',
-      accessToken: 'plain-token',
-      messageId: 'wamid.in',
-    })
   })
 
   it('loads the config through a caller-supplied db client', async () => {
@@ -131,7 +82,7 @@ describe('getTransport', () => {
       return {
         select: () => ({
           eq: () => ({
-            single: async () => ({ data: CONFIG, error: null }),
+            single: async () => ({ data: BAILEYS_CONFIG, error: null }),
           }),
         }),
       }
@@ -142,26 +93,7 @@ describe('getTransport', () => {
 
     expect(from).toHaveBeenCalledTimes(1)
     expect(h.state.adminQueries).toEqual([])
-    expect(transport.provider).toBe('cloud_api')
-  })
-
-  it('returns a baileys transport without requiring Meta credentials', async () => {
-    const transport = await getTransport('acc-1', {
-      config: { provider: 'baileys', phone_number_id: null, access_token: null },
-    })
     expect(transport.provider).toBe('baileys')
-    expect(h.decrypt).not.toHaveBeenCalled()
-    expect(h.sendTextMessage).not.toHaveBeenCalled()
-
-    const fromCredentials = await getTransport('acc-1', {
-      credentials: {
-        provider: 'baileys',
-        phoneNumberId: '',
-        accessToken: '',
-      },
-    })
-    expect(fromCredentials.provider).toBe('baileys')
-    expect(h.decrypt).not.toHaveBeenCalled()
   })
 
   it('throws WhatsAppNotConfiguredError when the account has no config row', async () => {
@@ -171,184 +103,9 @@ describe('getTransport', () => {
     )
   })
 
-  it('throws WhatsAppNotConfiguredError when a cloud_api row lacks Meta credentials', async () => {
+  it('fails closed with an actionable message for a lingering cloud_api row', async () => {
     await expect(
-      getTransport('acc-1', {
-        config: { provider: 'cloud_api', phone_number_id: null, access_token: null },
-      })
-    ).rejects.toBeInstanceOf(WhatsAppNotConfiguredError)
-    await expect(
-      getTransport('acc-1', {
-        config: { provider: 'cloud_api', phone_number_id: 'pn-1', access_token: null },
-      })
-    ).rejects.toBeInstanceOf(WhatsAppNotConfiguredError)
-  })
-})
-
-describe('createMetaTransport (transport-meta)', () => {
-  const transport = createMetaTransport({
-    phoneNumberId: 'pn-1',
-    accessToken: 'token-1',
-  })
-
-  it('exposes the cloud_api provider', () => {
-    expect(transport.provider).toBe('cloud_api')
-  })
-
-  it('sendText maps to sendTextMessage and returns providerMessageId', async () => {
-    const result = await transport.sendText({
-      to: '15551230000',
-      text: 'hello',
-      contextMessageId: 'wamid.parent',
-    })
-    expect(h.sendTextMessage).toHaveBeenCalledWith({
-      phoneNumberId: 'pn-1',
-      accessToken: 'token-1',
-      to: '15551230000',
-      text: 'hello',
-      contextMessageId: 'wamid.parent',
-    })
-    expect(result).toEqual({ providerMessageId: 'wamid.text' })
-  })
-
-  it('sendMedia maps to sendMediaMessage', async () => {
-    const result = await transport.sendMedia({
-      to: '15551230000',
-      accountId: 'acc-1',
-      kind: 'image',
-      link: 'https://cdn.example.com/a.png',
-      caption: 'look',
-      filename: 'a.png',
-      contextMessageId: 'wamid.parent',
-    })
-    expect(h.sendMediaMessage).toHaveBeenCalledWith({
-      phoneNumberId: 'pn-1',
-      accessToken: 'token-1',
-      to: '15551230000',
-      accountId: 'acc-1',
-      kind: 'image',
-      link: 'https://cdn.example.com/a.png',
-      caption: 'look',
-      filename: 'a.png',
-      contextMessageId: 'wamid.parent',
-    })
-    expect(result).toEqual({ providerMessageId: 'wamid.media' })
-  })
-
-  it('sendTemplate maps to sendTemplateMessage', async () => {
-    const template = {
-      id: 'tpl-1',
-      user_id: 'u-1',
-      name: 'order_update',
-      category: 'Utility' as const,
-      body_text: 'Hi {{1}}',
-      created_at: '2026-01-01T00:00:00Z',
-    }
-    const result = await transport.sendTemplate({
-      to: '15551230000',
-      accountId: 'acc-1',
-      templateName: 'order_update',
-      language: 'en_US',
-      template,
-      messageParams: { body: ['Ada'] },
-      params: ['Ada'],
-      contextMessageId: 'wamid.parent',
-    })
-    expect(h.sendTemplateMessage).toHaveBeenCalledWith({
-      phoneNumberId: 'pn-1',
-      accessToken: 'token-1',
-      to: '15551230000',
-      accountId: 'acc-1',
-      templateName: 'order_update',
-      language: 'en_US',
-      template,
-      messageParams: { body: ['Ada'] },
-      params: ['Ada'],
-      contextMessageId: 'wamid.parent',
-    })
-    expect(result).toEqual({ providerMessageId: 'wamid.tpl' })
-  })
-
-  it('sendInteractiveButtons maps to sendInteractiveButtons', async () => {
-    const result = await transport.sendInteractiveButtons({
-      to: '15551230000',
-      bodyText: 'Pick one',
-      headerText: 'Header',
-      footerText: 'Footer',
-      buttons: [{ id: 'a', title: 'A' }],
-      contextMessageId: 'wamid.parent',
-    })
-    expect(h.sendInteractiveButtons).toHaveBeenCalledWith({
-      phoneNumberId: 'pn-1',
-      accessToken: 'token-1',
-      to: '15551230000',
-      bodyText: 'Pick one',
-      headerText: 'Header',
-      footerText: 'Footer',
-      buttons: [{ id: 'a', title: 'A' }],
-      contextMessageId: 'wamid.parent',
-    })
-    expect(result).toEqual({ providerMessageId: 'wamid.btn' })
-  })
-
-  it('sendInteractiveList maps to sendInteractiveList', async () => {
-    const sections = [
-      { title: 'Section', rows: [{ id: 'r1', title: 'Row 1' }] },
-    ]
-    const result = await transport.sendInteractiveList({
-      to: '15551230000',
-      bodyText: 'Choose',
-      buttonLabel: 'Open',
-      headerText: 'Header',
-      footerText: 'Footer',
-      sections,
-      contextMessageId: 'wamid.parent',
-    })
-    expect(h.sendInteractiveList).toHaveBeenCalledWith({
-      phoneNumberId: 'pn-1',
-      accessToken: 'token-1',
-      to: '15551230000',
-      bodyText: 'Choose',
-      buttonLabel: 'Open',
-      headerText: 'Header',
-      footerText: 'Footer',
-      sections,
-      contextMessageId: 'wamid.parent',
-    })
-    expect(result).toEqual({ providerMessageId: 'wamid.list' })
-  })
-
-  it('sendReaction maps to sendReactionMessage', async () => {
-    const result = await transport.sendReaction({
-      to: '15551230000',
-      targetMessageId: 'wamid.target',
-      emoji: '👍',
-    })
-    expect(h.sendReactionMessage).toHaveBeenCalledWith({
-      phoneNumberId: 'pn-1',
-      accessToken: 'token-1',
-      to: '15551230000',
-      targetMessageId: 'wamid.target',
-      emoji: '👍',
-    })
-    expect(result).toEqual({ providerMessageId: 'wamid.react' })
-  })
-
-  it('sendTyping maps to sendTypingIndicator with the exact args shape', async () => {
-    const result = await transport.sendTyping({ messageId: 'wamid.in' })
-    expect(h.sendTypingIndicator).toHaveBeenCalledWith({
-      phoneNumberId: 'pn-1',
-      accessToken: 'token-1',
-      messageId: 'wamid.in',
-    })
-    expect(result).toBeUndefined()
-  })
-
-  it('propagates provider errors unchanged', async () => {
-    const failure = new Error('Meta API error: 400')
-    h.sendTextMessage.mockRejectedValueOnce(failure)
-    await expect(
-      transport.sendText({ to: '15551230000', text: 'hello' })
-    ).rejects.toBe(failure)
+      getTransport('acc-1', { config: { provider: 'cloud_api' } })
+    ).rejects.toThrow(/Cloud API is no longer supported/)
   })
 })

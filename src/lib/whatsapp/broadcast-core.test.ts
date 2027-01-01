@@ -66,7 +66,7 @@ function makeDb(rpcResult: { data: unknown; error: unknown }) {
             eq: () => ({
               single: () =>
                 Promise.resolve({
-                  data: { phone_number_id: 'pn-1', access_token: 'enc' },
+                  data: { provider: 'baileys' },
                   error: null,
                 }),
             }),
@@ -78,6 +78,21 @@ function makeDb(rpcResult: { data: unknown; error: unknown }) {
           select: () => chain,
           eq: () => chain,
           maybeSingle: () => Promise.resolve({ data: null, error: null }),
+          then: (resolve: (r: { data: unknown; error: null }) => unknown) =>
+            resolve({
+              data: [
+                {
+                  id: 'tpl-promo',
+                  user_id: 'user',
+                  name: 'promo',
+                  language: 'en_US',
+                  body_text: 'Hi {{1}}',
+                  status: 'APPROVED',
+                  source: 'local',
+                },
+              ],
+              error: null,
+            }),
         };
         return chain;
       }

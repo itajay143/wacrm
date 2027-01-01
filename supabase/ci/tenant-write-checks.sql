@@ -48,6 +48,7 @@ DO $$
 DECLARE
   v_count INTEGER;
   v_pipeline JSONB;
+  v_table TEXT;
 BEGIN
   INSERT INTO messages (conversation_id, sender_type, sender_id, content_text)
   VALUES ('d0000000-0000-4000-8000-00000000000a', 'agent', 'a0000000-0000-4000-8000-000000000001', 'own reply');
@@ -102,6 +103,44 @@ BEGIN
     RAISE EXCEPTION 'an admin inserted a whatsapp_config row directly';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
+
+  -- The five worker-only WhatsApp tables must stay unreachable from an
+  -- authenticated session (service_role only).
+  FOREACH v_table IN ARRAY ARRAY[
+    'whatsapp_sessions',
+    'whatsapp_session_commands',
+    'whatsapp_outbound_queue',
+    'whatsapp_auth_creds',
+    'whatsapp_auth_keys'
+  ]
+  LOOP
+    BEGIN
+      EXECUTE format('SELECT 1 FROM public.%I LIMIT 1', v_table);
+      RAISE EXCEPTION 'an authenticated user could read public.%', v_table;
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+
+    BEGIN
+      EXECUTE format('INSERT INTO public.%I (account_id) VALUES ($1)', v_table)
+        USING current_setting('ci.account_a')::uuid;
+      RAISE EXCEPTION 'an authenticated user could insert into public.%', v_table;
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+
+    BEGIN
+      EXECUTE format('UPDATE public.%I SET account_id = account_id WHERE account_id = $1', v_table)
+        USING current_setting('ci.account_a')::uuid;
+      RAISE EXCEPTION 'an authenticated user could update public.%', v_table;
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+
+    BEGIN
+      EXECUTE format('DELETE FROM public.%I WHERE account_id = $1', v_table)
+        USING current_setting('ci.account_a')::uuid;
+      RAISE EXCEPTION 'an authenticated user could delete from public.%', v_table;
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
 
   v_pipeline := public.dashboard_overview(30, 'UTC') -> 'pipeline';
   IF (SELECT (s ->> 'dealCount')::int FROM jsonb_array_elements(v_pipeline -> 'stages') s

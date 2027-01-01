@@ -647,6 +647,60 @@ BEGIN
       'whatsapp_outbound_queue_attempts_check is missing — migration 078 did not apply';
   END IF;
 
+  -- Migration 085 narrowed queue kinds to the three the worker dispatches.
+  IF coalesce(pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'whatsapp_outbound_queue_kind_check'
+          AND conrelid = 'public.whatsapp_outbound_queue'::regclass)
+     ), '') NOT LIKE '%text%'
+     OR coalesce(pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'whatsapp_outbound_queue_kind_check'
+          AND conrelid = 'public.whatsapp_outbound_queue'::regclass)
+     ), '') LIKE '%media%'
+     OR coalesce(pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'whatsapp_outbound_queue_kind_check'
+          AND conrelid = 'public.whatsapp_outbound_queue'::regclass)
+     ), '') LIKE '%interactive%' THEN
+    RAISE EXCEPTION
+      'whatsapp_outbound_queue_kind_check must allow only text/template/reaction — migration 085 did not apply';
+  END IF;
+
+  -- Migration 085 scopes queue broadcast/recipient links to the account.
+  IF to_regclass('public.idx_broadcasts_id_account') IS NULL THEN
+    RAISE EXCEPTION
+      'idx_broadcasts_id_account is missing — migration 085 did not apply';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    WHERE c.conname = 'whatsapp_outbound_queue_broadcast_id_fkey'
+      AND c.conrelid = 'public.whatsapp_outbound_queue'::regclass
+      AND c.contype = 'f'
+      AND c.confrelid = 'public.broadcasts'::regclass
+      AND pg_get_constraintdef(c.oid) LIKE
+        '%(broadcast_id, account_id)%REFERENCES broadcasts(id, account_id)%'
+  ) THEN
+    RAISE EXCEPTION
+      'whatsapp_outbound_queue broadcast link must be account-scoped — migration 085 did not apply';
+  END IF;
+
+  IF to_regprocedure('public.enforce_whatsapp_outbound_queue_links()') IS NULL THEN
+    RAISE EXCEPTION
+      'enforce_whatsapp_outbound_queue_links() is missing — migration 085 did not apply';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger t
+    WHERE t.tgname = 'whatsapp_outbound_queue_links_same_account'
+      AND t.tgrelid = 'public.whatsapp_outbound_queue'::regclass
+      AND NOT t.tgisinternal
+  ) THEN
+    RAISE EXCEPTION
+      'whatsapp_outbound_queue_links_same_account trigger is missing — migration 085 did not apply';
+  END IF;
+
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'wacrm_worker') THEN
     RAISE EXCEPTION
       'wacrm_worker role is missing — migration 077 did not create it';

@@ -161,6 +161,12 @@ replica only** (with a startup warning and a DB lease).
     and `broadcast_recipients.whatsapp_message_ids` (GIN-indexed) plus
     an updated `complete_whatsapp_outbound_queue_broadcast` that stores
     every rendered template part while preserving cancellation.
+  - `092_dashboard_overview_cancelled_and_setup.sql` — `dashboard_overview`
+    includes `cancelled` broadcasts in the delivered/read KPIs and derives
+    `setup.whatsappConnected` from the Baileys session or Cloud API config
+    status per provider.
+  - `093_message_template_header_text.sql` — `messages.template_header_text`
+    stores the resolved text-header content of an outbound template send.
   All are covered by `supabase/ci/verify-schema.sql`,
   `secret-columns-checks.sql` and `new-project-grants-after.sql`.
 - **Shared inbound pipeline** — `src/lib/whatsapp/inbound-pipeline.ts`
@@ -303,8 +309,10 @@ Apply, in order, before restarting on this version:
 `085_broadcast_cancellation.sql`,
 `086_contact_identity_map.sql`,
 `087_whatsapp_outbound_queue_links_kinds.sql`,
-`088_whatsapp_inbound_reliability.sql` and
-`089_whatsapp_message_parts.sql` (plus every later
+`088_whatsapp_inbound_reliability.sql`,
+`089_whatsapp_message_parts.sql`,
+`092_dashboard_overview_cancelled_and_setup.sql` and
+`093_message_template_header_text.sql` (plus every later
 migration in `supabase/migrations/` — see the rollout runbook §3.1 for
 the full list). All are additive and idempotent. The new code reads/writes the
 new tables and columns, so they must exist first. The migrations are
@@ -739,7 +747,7 @@ applied and a real WhatsApp number; they are not covered by CI.
   by the Migrations workflow.
 - **Live verification harness:** `npm run verify:whatsapp-web` checks
   app/worker health, endpoint guards, schema facts for migrations
-  `075`–`089`, recovery state, per-account session status and an
+  `075`–`093`, recovery state, per-account session status and an
   optional guarded API v1 smoke send. See
   [docs/whatsapp-web-baileys-verification.md](./whatsapp-web-baileys-verification.md)
   for the audit §8.1 coverage matrix and the harness options.

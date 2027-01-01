@@ -93,23 +93,18 @@ afterEach(() => {
 });
 
 describe('GET /api/whatsapp/provider', () => {
-  it('returns the Cloud API view by default', async () => {
+  it('returns the WhatsApp Web view by default', async () => {
     const res = await GET();
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      provider: 'cloud_api',
-      local_templates: false,
+      provider: 'baileys',
+      local_templates: true,
       enforce_24h_window: true,
     });
   });
 
-  it('returns the local-template view for a Baileys account', async () => {
+  it('returns the WhatsApp Web view for a legacy cloud_api row', async () => {
     callerRole = 'viewer';
-    configRow = {
-      account_id: 'acct-1',
-      provider: 'baileys',
-      enforce_24h_window: true,
-    };
     const res = await GET();
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
@@ -175,13 +170,10 @@ describe('PATCH /api/whatsapp/provider', () => {
     expect(configUpdates).toEqual([{ enforce_24h_window: false }]);
   });
 
-  it('refuses to disable the 24h guardrail for a Cloud API account', async () => {
+  it('allows disabling the guardrail for a legacy cloud_api config row', async () => {
     const res = await patch({ enforce_24h_window: false });
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({
-      error: expect.stringContaining('Cloud API'),
-    });
-    expect(configUpdates).toHaveLength(0);
+    expect(res.status).toBe(200);
+    expect(configUpdates).toEqual([{ enforce_24h_window: false }]);
   });
 
   it('rejects non-admin callers', async () => {

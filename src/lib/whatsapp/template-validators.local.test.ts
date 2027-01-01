@@ -30,11 +30,9 @@ describe('validateLocalTemplatePayload (Baileys)', () => {
     expect(() => validateTemplatePayload(p)).not.toThrow();
   });
 
-  it('requires a media URL (not a Meta upload handle) for media headers', () => {
+  it('requires a media URL for media headers', () => {
     expect(() =>
-      validateLocalTemplatePayload(
-        payload({ header_type: 'image', header_handle: '4::handle' }),
-      ),
+      validateLocalTemplatePayload(payload({ header_type: 'image' })),
     ).toThrow(/media URL/);
 
     expect(() =>

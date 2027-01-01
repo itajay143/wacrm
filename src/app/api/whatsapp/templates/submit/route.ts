@@ -30,9 +30,6 @@ function buildTemplateRow(accountId: string, payload: TemplatePayload) {
     language: payload.language,
     ...templatePayloadColumns(payload),
     status: LOCAL_TEMPLATE_STATUS,
-    meta_template_id: null,
-    submission_error: null,
-    rejection_reason: null,
   }
 }
 
@@ -82,7 +79,6 @@ async function createLocalTemplate(
     .insert({
       ...buildTemplateRow(accountId, payload),
       source: 'local',
-      last_submitted_at: null,
       user_id: userId,
     })
     .select()

@@ -94,9 +94,6 @@ export async function PATCH(request: Request, context: TemplateIdContext) {
         ...templatePayloadColumns(payload),
         status: LOCAL_TEMPLATE_STATUS,
         source: 'local',
-        meta_template_id: null,
-        submission_error: null,
-        rejection_reason: null,
       })
       .eq('id', id)
       .eq('account_id', accountId)

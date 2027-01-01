@@ -16,7 +16,6 @@
 import type {
   MessageTemplate,
   TemplateButton,
-  TemplateSampleValues,
 } from '@/types';
 import { getT } from '@/lib/i18n/translate';
 import { parseMediaUrl } from '@/lib/storage/media-ref';
@@ -38,11 +37,9 @@ export interface TemplatePayload {
   header_type?: MessageTemplate['header_type'];
   header_content?: string;
   header_media_url?: string;
-  header_handle?: string;
   body_text: string;
   footer_text?: string;
   buttons?: TemplateButton[];
-  sample_values?: TemplateSampleValues;
 }
 
 export function validateTemplateName(name: string): void {
@@ -101,7 +98,7 @@ export interface HeaderValidationResult {
 export function validateHeader(
   payload: Pick<
     TemplatePayload,
-    'header_type' | 'header_content' | 'header_media_url' | 'header_handle'
+    'header_type' | 'header_content' | 'header_media_url'
   >,
 ): HeaderValidationResult {
   const { header_type, header_content, header_media_url } = payload;

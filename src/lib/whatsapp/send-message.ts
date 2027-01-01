@@ -360,7 +360,7 @@ export async function sendMessageToConversation(
     }
     templateRow = resolved.row;
     sendLanguage = resolved.language;
-    if (transport.provider === 'baileys' && !templateRow) {
+    if (!templateRow) {
       throw new SendMessageError(
         'template_not_found',
         'Template not found locally — create it in Settings → Templates before sending.',

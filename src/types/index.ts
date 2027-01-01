@@ -301,35 +301,16 @@ export interface MessageReaction {
 export interface WhatsAppConfig {
   id: string;
   user_id: string;
-  /** 'cloud_api' (Meta official API, default) or 'baileys' (WhatsApp Web). */
+  /** 'baileys' (WhatsApp Web); 'cloud_api' is historical only. */
   provider?: 'cloud_api' | 'baileys';
-  phone_number_id: string;
-  waba_id?: string;
   status: 'connected' | 'disconnected';
-  connected_at?: string;
-  /**
-   * Set when POST /{phone_number_id}/register last succeeded. NULL
-   * means the number was saved but never actually subscribed for
-   * webhooks on Meta's side — inbound events will be silently lost.
-   */
-  registered_at?: string;
-  /** Set when POST /{waba_id}/subscribed_apps last succeeded. */
-  subscribed_apps_at?: string;
-  /** Last error from /register; cleared on success. */
-  last_registration_error?: string;
-  /**
-   * When true (the default), the inbound webhook copies received media
-   * into the `chat-media` bucket so attachments outlive Meta's ~30-day
-   * retention. Turning it off keeps storage flat and accepts that
-   * inbound attachments expire. Migration 039.
-   */
-  mirror_inbound_media?: boolean;
+  /** Product guardrail for the 24-hour customer-service window. */
+  enforce_24h_window?: boolean;
 }
 
-// Raw Meta status enum. We persist this verbatim from Meta (sync + webhook)
-// rather than collapsing to a local TitleCase set — distinctions like
-// PAUSED vs DISABLED vs IN_APPEAL drive the edit/resubmit/delete flows.
-// DRAFT is the local-only state before the row is submitted to Meta.
+// Persisted template status enum. Local templates are saved APPROVED;
+// archived legacy rows are DISABLED. The remaining values are historical
+// (migration 079 / pre-removal rows) until the schema drop relaxes the check.
 export type MessageTemplateStatus =
   | 'DRAFT'
   | 'PENDING'
@@ -346,11 +327,6 @@ export type TemplateButton =
   | { type: 'PHONE_NUMBER'; text: string; phone_number: string }
   | { type: 'COPY_CODE'; text: string; example: string };
 
-export interface TemplateSampleValues {
-  body?: string[];
-  header?: string[];
-}
-
 export interface MessageTemplate {
   id: string;
   user_id: string;
@@ -359,12 +335,10 @@ export interface MessageTemplate {
   language?: string;
   header_type?: 'text' | 'image' | 'video' | 'document';
   header_content?: string;
-  header_handle?: string;
   header_media_url?: string;
   body_text: string;
   footer_text?: string;
   buttons?: TemplateButton[];
-  sample_values?: TemplateSampleValues;
   status?: MessageTemplateStatus;
   /**
    * Template origin (migration 079): `meta` for Cloud API submit/sync,
@@ -372,11 +346,6 @@ export interface MessageTemplate {
    * approval lifecycle).
    */
   source?: 'meta' | 'local';
-  meta_template_id?: string;
-  rejection_reason?: string;
-  quality_score?: 'GREEN' | 'YELLOW' | 'RED';
-  submission_error?: string;
-  last_submitted_at?: string;
   created_at: string;
 }
 

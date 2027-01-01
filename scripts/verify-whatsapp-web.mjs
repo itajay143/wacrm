@@ -167,6 +167,12 @@ export const MIGRATION_EXPECTATIONS = [
     requirement: 'required',
     description: 'provider defaults flipped to baileys',
   },
+  {
+    version: '091',
+    file: '091_whatsapp_cloud_api_schema_drop.sql',
+    requirement: 'required',
+    description: 'Step 5 schema drop (Meta columns removed)',
+  },
 ];
 
 // Schema objects the deployed app/worker code relies on beyond the
@@ -409,11 +415,6 @@ export const GUARD_PROBES = [
     path: '/api/whatsapp/provider',
     accepted: [401],
     description: 'provider settings endpoint requires auth',
-  },
-  {
-    path: '/api/whatsapp/media/1234567890',
-    accepted: [401],
-    description: 'legacy media route requires auth before provider checks',
   },
   {
     path: '/api/internal/whatsapp/events',

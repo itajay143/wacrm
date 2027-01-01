@@ -207,7 +207,7 @@ BEGIN
     WHERE table_schema = 'public' AND table_name = 'whatsapp_config'
       AND column_name = 'app_secret_binding'
   ) THEN
-    RAISE EXCEPTION 'whatsapp_config.app_secret_binding still exists — migration 087 did not apply';
+    RAISE EXCEPTION 'whatsapp_config.app_secret_binding still exists — migration 091 did not apply';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'deals_enforce_pipeline_account') THEN
     RAISE EXCEPTION 'deals_enforce_pipeline_account trigger is missing — migration 068 did not apply';
@@ -753,7 +753,7 @@ BEGIN
     RAISE EXCEPTION
       'cancel_broadcast grants are wrong — migration 085 did not apply';
   END IF;
-  -- 087: Step 5 destructive drop of Meta-only columns/constraints/indexes.
+  -- 091: Step 5 destructive drop of Meta-only columns/constraints/indexes.
   IF EXISTS (
     SELECT 1 FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'whatsapp_config'
@@ -764,7 +764,7 @@ BEGIN
       )
   ) THEN
     RAISE EXCEPTION
-      'whatsapp_config still has Meta-only columns — migration 087 did not apply';
+      'whatsapp_config still has Meta-only columns — migration 091 did not apply';
   END IF;
   IF EXISTS (
     SELECT 1 FROM information_schema.columns
@@ -776,12 +776,12 @@ BEGIN
       )
   ) THEN
     RAISE EXCEPTION
-      'message_templates still has Meta-only columns — migration 087 did not apply';
+      'message_templates still has Meta-only columns — migration 091 did not apply';
   END IF;
   IF to_regclass('public.uq_whatsapp_config_phone_number_id') IS NOT NULL
      OR to_regclass('public.idx_whatsapp_config_registered_at') IS NOT NULL
      OR to_regclass('public.idx_message_templates_meta_template_id') IS NOT NULL THEN
-    RAISE EXCEPTION 'a Meta-only index still exists — migration 087 did not apply';
+    RAISE EXCEPTION 'a Meta-only index still exists — migration 091 did not apply';
   END IF;
   IF EXISTS (
     SELECT 1 FROM pg_constraint
@@ -789,7 +789,7 @@ BEGIN
       AND conrelid = 'public.message_templates'::regclass
   ) THEN
     RAISE EXCEPTION
-      'message_templates_status_meta_check still exists — migration 087 did not apply';
+      'message_templates_status_meta_check still exists — migration 091 did not apply';
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM information_schema.columns
@@ -798,7 +798,7 @@ BEGIN
       AND column_default = '''APPROVED''::text'
   ) THEN
     RAISE EXCEPTION
-      'message_templates.status is not DEFAULT APPROVED — migration 087 did not apply';
+      'message_templates.status is not DEFAULT APPROVED — migration 091 did not apply';
   END IF;
 
   -- 086: contact identity map (aliases, LID↔PN mappings, merge RPC).

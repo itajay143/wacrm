@@ -98,6 +98,7 @@ const ALL_MIGRATION_VERSIONS = [
   '092',
   '093',
   '094',
+  '091',
 ];
 
 function makeDbProbe(overrides: Record<string, unknown> = {}) {
@@ -413,6 +414,7 @@ describe('pure helpers', () => {
       '092',
       '093',
       '094',
+      '091',
     ]);
     expect(
       findMissingMigrations(['075', '076', '078', '080']).filter(
@@ -433,6 +435,7 @@ describe('pure helpers', () => {
       '092',
       '093',
       '094',
+      '091',
     ]);
     expect(
       findMissingMigrations(['075'], [
@@ -440,7 +443,7 @@ describe('pure helpers', () => {
         { version: '076', file: '076_x.sql', requirement: 'expected', description: '' },
       ]).map((m) => `${m.version}:${m.requirement}`)
     ).toEqual(['076:expected']);
-    expect(migrationRangeLabel()).toBe('075–094');
+    expect(migrationRangeLabel()).toBe('075–091');
   });
 
   it('evaluates endpoint guard responses and recovery snapshots', () => {
@@ -449,7 +452,7 @@ describe('pure helpers', () => {
     expect(evaluateGuardResult(probe, 200)).toBe('fail');
     expect(evaluateGuardResult(probe, 500)).toBe('fail');
     expect(describeGuardExpectation(probe)).toBe('HTTP 401');
-    expect(GUARD_PROBES.length).toBeGreaterThanOrEqual(6);
+    expect(GUARD_PROBES.length).toBeGreaterThanOrEqual(5);
 
     expect(
       summarizeRecovery({

@@ -138,7 +138,7 @@ describe('WhatsApp session action routes', () => {
     })
   })
 
-  it('passes through a worker rejection with its status and code', async () => {
+  it('passes through a worker rejection with its status and localized code', async () => {
     enqueueMock.mockResolvedValue({
       kind: 'rejected',
       commandId: 'cmd-3',
@@ -149,8 +149,24 @@ describe('WhatsApp session action routes', () => {
     const res = await restart()
     expect(res.status).toBe(409)
     expect(await res.json()).toEqual({
-      error: 'Another worker instance holds this session lease',
+      error: 'The WhatsApp session is busy. Try again in a moment.',
       code: 'locked',
+    })
+  })
+
+  it('keeps the worker message for a rejection code outside the catalogue', async () => {
+    enqueueMock.mockResolvedValue({
+      kind: 'rejected',
+      commandId: 'cmd-4',
+      code: 'custom_failure',
+      message: 'Worker said no',
+      httpStatus: 418,
+    })
+    const res = await restart()
+    expect(res.status).toBe(418)
+    expect(await res.json()).toEqual({
+      error: 'Worker said no',
+      code: 'custom_failure',
     })
   })
 

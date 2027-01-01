@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 import { requireRole, toErrorResponse } from '@/lib/auth/account';
 import { getTransport } from '@/lib/whatsapp/transport';
+import { BaileysTransportError } from '@/lib/whatsapp/transport-baileys';
 import { resolveContactSendTarget } from '@/lib/whatsapp/wa-identity';
 import {
   checkRateLimit,
@@ -131,6 +132,20 @@ export async function POST(request: Request) {
         ...(targetKey ? { targetKey } : {}),
       });
     } catch (err) {
+      if (err instanceof BaileysTransportError) {
+        console.error(
+          '[whatsapp/react] WhatsApp Web reaction failed:',
+          err.code,
+          err.message,
+        );
+        let status = err.httpStatus || 502;
+        if (err.code === 'baileys_unsupported') status = 501;
+        else if (err.code === 'not_connected' || err.code === 'worker_unavailable')
+          status = 503;
+        else if (err.code === 'bad_request' || err.code === 'not_configured')
+          status = 400;
+        return NextResponse.json({ error: err.message }, { status });
+      }
       const message =
         err instanceof Error ? err.message : t('react.unknownMetaError');
       console.error('[whatsapp/react] Meta send failed:', message);

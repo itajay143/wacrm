@@ -5,7 +5,17 @@ let callerRole: string | null = 'agent';
 const h = vi.hoisted(() => ({
   enqueuePendingBroadcastRecipients: vi.fn(),
   getBroadcastQueueStatus: vi.fn(),
+  finalizeBroadcastStatus: vi.fn(async () => {}),
 }));
+
+vi.mock('@/lib/whatsapp/broadcast-core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/whatsapp/broadcast-core')>();
+  return {
+    ...actual,
+    finalizeBroadcastStatus: (...args: unknown[]) =>
+      (h.finalizeBroadcastStatus as (...a: unknown[]) => unknown)(...args),
+  };
+});
 
 vi.mock('@/lib/whatsapp/broadcast-queue', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/whatsapp/broadcast-queue')>();
@@ -77,6 +87,7 @@ beforeEach(() => {
   callerRole = 'agent';
   h.enqueuePendingBroadcastRecipients.mockReset();
   h.getBroadcastQueueStatus.mockReset();
+  h.finalizeBroadcastStatus.mockClear();
   supabaseMock = makeSupabaseMock();
 });
 
@@ -117,6 +128,39 @@ describe('POST /api/whatsapp/broadcast/[id]/queue', () => {
       broadcastId: 'bc-1',
       messageParams: { headerMediaUrl: 'https://cdn.example.com/header.png' },
     });
+  });
+
+  it('settles the broadcast when every pending recipient was unsendable', async () => {
+    h.enqueuePendingBroadcastRecipients.mockResolvedValue({
+      broadcastId: 'bc-1',
+      enqueued: 0,
+      requeued: 0,
+      skipped: 0,
+      unsendable: 2,
+      remaining: 0,
+    });
+
+    const res = await post();
+    expect(res.status).toBe(202);
+    expect(h.finalizeBroadcastStatus).toHaveBeenCalledWith(
+      expect.anything(),
+      'bc-1',
+    );
+  });
+
+  it('does not settle the broadcast while queue rows are in flight', async () => {
+    h.enqueuePendingBroadcastRecipients.mockResolvedValue({
+      broadcastId: 'bc-1',
+      enqueued: 0,
+      requeued: 0,
+      skipped: 2,
+      unsendable: 0,
+      remaining: 0,
+    });
+
+    const res = await post();
+    expect(res.status).toBe(202);
+    expect(h.finalizeBroadcastStatus).not.toHaveBeenCalled();
   });
 
   it('refuses viewers (read-only role)', async () => {

@@ -148,7 +148,18 @@
         "perDay": "{count}/day",
         "unlimited": "No daily limit",
         "disconnected": "WhatsApp not connected",
-        "unavailable": "Couldn't check your number"
+        "unavailable": "Couldn't check your number",
+        "session": {
+          "connected": "Connected",
+          "disconnected": "Not connected",
+          "pairing": "Pairing",
+          "connecting": "Connecting…",
+          "reconnecting": "Reconnecting…",
+          "logged_out": "Logged out",
+          "banned": "Banned",
+          "conflict": "Session conflict",
+          "error": "Session error"
+        }
       },
       "attention": {
         "waiting": "Waiting for a reply",
@@ -515,7 +526,8 @@
       "bodyVarLabel": "Body {var}",
       "urlButtonVarLabel": "URL button \"{text}\" — value for {var}",
       "noActiveTemplates": "No active templates yet",
-      "noActiveTemplatesHint": "Create a template in Settings → Templates — local templates are active as soon as you save them."
+      "noActiveTemplatesHint": "Create a template in Settings → Templates — local templates are active as soon as you save them.",
+      "fillPlaceholdersLocal": "Fill in the placeholders to render this template."
     },
     "newConversation": {
       "title": "New message",
@@ -549,7 +561,9 @@
       "removeTag": "Remove {tag}",
       "tagUpdateFailed": "Could not update contact tags.",
       "noDeals": "No deals",
-      "addNotePlaceholder": "Add a note..."
+      "addNotePlaceholder": "Add a note...",
+      "unnamed": "Unnamed contact",
+      "noPhone": "No phone number"
     },
     "aiBanner": {
       "pausedTitle": "AI assistant is paused here",
@@ -718,7 +732,8 @@
       "toastCustomFieldsFailed": "Failed to save custom fields",
       "toastTemplateSent": "Template \"{name}\" sent",
       "toastTemplateFailed": "Failed to send template: {reason}",
-      "networkError": "network error"
+      "networkError": "network error",
+      "noPhone": "No phone number"
     },
     "importModal": {
       "title": "Import Contacts",
@@ -1100,7 +1115,7 @@
         "enterValue": "Enter value...",
         "loadingFields": "Loading…",
         "noCustomFields": "No custom fields",
-        "unmappedWarning": "Map every placeholder before continuing — still missing <mono>{keys}</mono>. Otherwise those placeholders will ship to Meta as empty strings.",
+        "unmappedWarning": "Map every placeholder before continuing — still missing <mono>{keys}</mono>. Otherwise those placeholders will be sent as empty strings.",
         "fieldMap": {
           "name": "Name",
           "phone": "Phone",
@@ -1133,7 +1148,9 @@
         "estimatedReach": "Estimated Reach",
         "language": "Language",
         "confirmTitle": "Confirm Broadcast",
-        "confirmDesc": "You are about to send this broadcast to <b>{count, number}</b> {count, plural, =1 {contact} other {contacts}} using the <b>{template}</b> template. This action cannot be undone."
+        "confirmDesc": "You are about to send this broadcast to <b>{count, number}</b> {count, plural, =1 {contact} other {contacts}} using the <b>{template}</b> template. This action cannot be undone.",
+        "pacingNoteTitle": "Messages are queued and sent in the background",
+        "pacingNoteDesc": "WhatsApp Web sends queued messages at a steady pace (about one per second by default) to keep your number safe. You can leave this page — the worker keeps sending and you can check progress here later."
       }
     },
     "sending": {
@@ -1672,7 +1689,8 @@
       "loading": "Loading…",
       "managedVersion": "Don't want to run your own server? Fabula CRM is the paid version we run for you.",
       "managedVersionLink": "How to move",
-      "hideManagedVersion": "Hide this note"
+      "hideManagedVersion": "Hide this note",
+      "notPaired": "Not paired yet"
     },
     "members": {
       "title": "Team members",
@@ -1914,7 +1932,9 @@
       "descriptionLocal": "Create templates that are sent as regular WhatsApp messages — saved locally and active immediately, no Meta review.",
       "langHintLocal": "Language code used for template matching and the numbered-reply prompt (e.g. en_US, es, pt).",
       "imageHintLocal": "Upload a JPEG/PNG (≤5 MB) or paste a public HTTPS link — sent as a normal image message with the rendered text as caption.",
-      "mediaHintLocal": "Upload a file or paste a public HTTPS link — sent as a normal media message."
+      "mediaHintLocal": "Upload a file or paste a public HTTPS link — sent as a normal media message.",
+      "nameFixedLocal": "Name is fixed once a template exists — create a new template to change it.",
+      "langFixedLocal": "Language is fixed once a template exists."
     },
     "roles": {
       "admin": "Admin",
@@ -2090,7 +2110,11 @@
         "workerUnreachableTitle": "WhatsApp worker unreachable",
         "workerUnreachable": "The worker service is not reachable. Check that the worker container is running and WHATSAPP_WORKER_URL / WHATSAPP_WORKER_SECRET are configured.",
         "workerNotConfiguredTitle": "WhatsApp worker not configured"
-      }
+      },
+      "guardrailTitle": "Enforce 24-hour window",
+      "guardrailDesc": "Only allow free-form replies within 24 hours of the contact’s last message. Turn this off to let agents start conversations at any time.",
+      "guardrailUpdated": "24-hour guardrail updated",
+      "guardrailUpdateFailed": "Couldn’t update the 24-hour guardrail"
     },
     "sections": {
       "overview": "Overview",
@@ -2739,7 +2763,7 @@
       "noWhatsAppAddress": "contact has no usable WhatsApp address (phone: {phone})",
       "none": "none",
       "notConfigured": "WhatsApp not configured for this account",
-      "dbInsertFailed": "sent to Meta but DB insert failed: {message}",
+      "dbInsertFailed": "Message sent but DB insert failed: {message}",
       "conversationLookupFailed": "conversation lookup failed: {message}",
       "conversationNotFound": "conversation not found for this account",
       "templateMalformedLocal": "Template row is malformed locally — edit it in Settings → Templates and try again.",
@@ -3094,8 +3118,8 @@
       "contactNoPhone": "Contact has no phone number or WhatsApp user ID",
       "unknownMetaError": "Unknown Meta API error",
       "metaError": "Meta API error: {message}",
-      "dbDeleteFailed": "Reaction sent to Meta but DB delete failed",
-      "dbUpsertFailed": "Reaction sent to Meta but DB upsert failed"
+      "dbDeleteFailed": "Reaction sent but deleting it locally failed",
+      "dbUpsertFailed": "Reaction sent but saving it locally failed"
     },
     "send": {
       "idsRequired": "Either conversation_id or contact_id, plus message_type, are required",

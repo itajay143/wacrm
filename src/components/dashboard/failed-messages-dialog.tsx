@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import type { FailedMessage } from '@/lib/dashboard/overview'
+import { contactDisplayName } from '@/lib/contacts/display'
 
 export function FailedMessagesDialog({
   open,
@@ -46,7 +47,10 @@ export function FailedMessagesDialog({
                 >
                   <div className="flex items-baseline justify-between gap-3">
                     <span className="truncate text-sm font-medium text-foreground">
-                      {m.contactName || m.contactPhone || t('unknownContact')}
+                      {contactDisplayName(
+                        { name: m.contactName, phone: m.contactPhone },
+                        t('unknownContact'),
+                      )}
                     </span>
                     <time className="shrink-0 text-xs text-muted-foreground tabular-nums" dateTime={m.at}>
                       {format.dateTime(new Date(m.at), { hour: '2-digit', minute: '2-digit' })}

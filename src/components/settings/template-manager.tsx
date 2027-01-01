@@ -755,7 +755,9 @@ export function TemplateManager() {
               />
               <p className="text-[11px] text-muted-foreground">
                 {editingId
-                  ? t('nameFixed')
+                  ? localMode
+                    ? t('nameFixedLocal')
+                    : t('nameFixed')
                   : t('nameHint')}
               </p>
             </div>
@@ -814,7 +816,7 @@ export function TemplateManager() {
                 </datalist>
                 <p className="text-[11px] text-muted-foreground">
                   {editingId ? (
-                    t('langFixed')
+                    localMode ? t('langFixedLocal') : t('langFixed')
                   ) : localMode ? (
                     t('langHintLocal')
                   ) : (

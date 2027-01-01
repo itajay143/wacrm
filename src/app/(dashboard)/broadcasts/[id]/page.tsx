@@ -42,6 +42,10 @@ import {
   getRecipientStatus,
 } from '@/lib/broadcast-status';
 import { isBroadcastDeliveryInFlight } from '@/lib/whatsapp/broadcast-delivery-lease';
+import {
+  contactDisplayHandle,
+  contactDisplayName,
+} from '@/lib/contacts/display';
 import { useTranslations } from 'next-intl';
 
 interface StatCardProps {
@@ -266,8 +270,8 @@ export default function BroadcastDetailPage() {
       t('table.error'),
     ];
     const rows = recipients.map((r) => [
-      r.contact?.name ?? '',
-      r.contact?.phone ?? '',
+      contactDisplayName(r.contact, ''),
+      contactDisplayHandle(r.contact, ''),
       r.status,
       r.sent_at ?? '',
       r.delivered_at ?? '',
@@ -672,10 +676,10 @@ export default function BroadcastDetailPage() {
                   return (
                     <TableRow key={recipient.id} className="border-border">
                       <TableCell className="font-medium text-foreground">
-                        {recipient.contact?.name ?? t('unknownContact')}
+                        {contactDisplayName(recipient.contact, t('unknownContact'))}
                       </TableCell>
                       <TableCell className="text-muted-foreground">
-                        {recipient.contact?.phone ?? '-'}
+                        {contactDisplayHandle(recipient.contact, '-')}
                       </TableCell>
                       <TableCell>
                         <span

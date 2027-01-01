@@ -21,6 +21,7 @@ import {
   type DashboardOverview,
 } from '@/lib/dashboard/overview'
 import { cn } from '@/lib/utils'
+import { contactDisplayName } from '@/lib/contacts/display'
 import { EmptyState } from './empty-state'
 import { initialsOf } from './initials'
 import { Skeleton } from './skeleton'
@@ -64,7 +65,10 @@ export function ReplyQueueCard({ data, now }: { data: DashboardOverview | null; 
             {data.attention.queue.map((q) => {
               const waited = minutesBetween(q.waitingSince, now)
               const windowLeft = (new Date(q.windowClosesAt).getTime() - now) / 60_000
-              const name = q.contactName || q.contactPhone || t('unknownContact')
+              const name = contactDisplayName(
+                { name: q.contactName, phone: q.contactPhone },
+                t('unknownContact'),
+              )
               const assignee = q.assignedAgentId ? names.get(q.assignedAgentId) : null
               return (
                 <li key={q.conversationId}>

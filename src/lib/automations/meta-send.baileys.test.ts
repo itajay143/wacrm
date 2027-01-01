@@ -1,0 +1,176 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// ============================================================
+// Automation sends on WhatsApp Web (Baileys): local template
+// rendering + persisting the returned message key.
+// ============================================================
+
+const h = vi.hoisted(() => ({
+  inserted: [] as Record<string, unknown>[],
+  sent: [] as { method: string; args: Record<string, unknown> }[],
+  templates: [] as unknown[],
+  contact: {
+    id: 'ct-1',
+    phone: '',
+    wa_user_id: null,
+    wa_jid: null,
+    wa_lid: '123456789012345@lid',
+  } as Record<string, unknown>,
+  config: {
+    provider: 'baileys',
+    phone_number_id: null,
+    access_token: null,
+  } as Record<string, unknown>,
+  transport: {
+    provider: 'baileys',
+    sendText: vi.fn(),
+    sendTemplate: vi.fn(),
+  },
+}));
+
+vi.mock('@/lib/whatsapp/encryption', () => ({
+  decrypt: (v: string) => v,
+  isLegacyFormat: () => false,
+}));
+
+vi.mock('@/lib/whatsapp/transport', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/whatsapp/transport')>();
+  return {
+    ...actual,
+    getTransport: vi.fn(async () => h.transport),
+  };
+});
+
+vi.mock('./admin-client', () => ({
+  supabaseAdmin: () => ({
+    from(table: string) {
+      const b: Record<string, unknown> = {};
+      b.select = () => b;
+      b.eq = () => b;
+      b.update = () => b;
+      b.insert = (row: Record<string, unknown>) => {
+        if (table === 'messages') h.inserted.push(row);
+        return b;
+      };
+      b.maybeSingle = async () => {
+        if (table === 'contacts') return { data: h.contact, error: null };
+        if (table === 'conversations') return { data: { id: 'conv-1' }, error: null };
+        return { data: null, error: null };
+      };
+      b.single = async () => {
+        if (table === 'whatsapp_config') return { data: h.config, error: null };
+        return { data: null, error: null };
+      };
+      b.then = (resolve: (r: { data: unknown; error: null }) => unknown) =>
+        resolve({
+          data: table === 'message_templates' ? h.templates : null,
+          error: null,
+        });
+      return b;
+    },
+  }),
+}));
+
+import { engineSendTemplate, engineSendText } from './meta-send';
+
+const ARGS = {
+  accountId: 'acct-1',
+  userId: 'user-1',
+  conversationId: 'conv-1',
+  contactId: 'ct-1',
+};
+
+const KEY = {
+  remoteJid: '123456789012345@lid',
+  id: 'BAE5AUTO1',
+  fromMe: true,
+};
+
+const TEMPLATE_ROW = {
+  id: 'tpl-1',
+  user_id: 'user-1',
+  name: 'order_update',
+  category: 'Utility',
+  language: 'en_US',
+  body_text: 'Hi {{1}}, your order shipped.',
+  created_at: '2026-01-01T00:00:00Z',
+};
+
+beforeEach(() => {
+  h.inserted = [];
+  h.sent = [];
+  h.templates = [];
+  h.contact = {
+    id: 'ct-1',
+    phone: '',
+    wa_user_id: null,
+    wa_jid: null,
+    wa_lid: '123456789012345@lid',
+  };
+  h.config = { provider: 'baileys', phone_number_id: null, access_token: null };
+  h.transport.provider = 'baileys';
+  h.transport.sendText = vi.fn(async (args: Record<string, unknown>) => {
+    h.sent.push({ method: 'sendText', args });
+    return { providerMessageId: KEY.id, key: KEY };
+  });
+  h.transport.sendTemplate = vi.fn(async (args: Record<string, unknown>) => {
+    h.sent.push({ method: 'sendTemplate', args });
+    return { providerMessageId: KEY.id, key: KEY };
+  });
+});
+
+describe('automation engine sends — Baileys', () => {
+  it('sends text to a LID-only contact and persists the key', async () => {
+    await engineSendText({ ...ARGS, text: 'Automation says hi' });
+
+    expect(h.sent[0]).toEqual({
+      method: 'sendText',
+      args: { to: '123456789012345@lid', text: 'Automation says hi' },
+    });
+    expect(h.inserted[0]).toMatchObject({
+      content_type: 'text',
+      message_id: KEY.id,
+      provider: 'baileys',
+      whatsapp_message_key: KEY,
+    });
+  });
+
+  it('renders the local template row and persists the key', async () => {
+    h.templates = [TEMPLATE_ROW];
+
+    await engineSendTemplate({
+      ...ARGS,
+      templateName: 'order_update',
+      language: 'en_US',
+      params: ['Ada'],
+    });
+
+    expect(h.sent[0].method).toBe('sendTemplate');
+    expect(h.sent[0].args).toMatchObject({
+      to: '123456789012345@lid',
+      templateName: 'order_update',
+      template: TEMPLATE_ROW,
+      params: ['Ada'],
+    });
+    expect(h.inserted[0]).toMatchObject({
+      content_type: 'template',
+      content_text: 'Hi Ada, your order shipped.',
+      template_name: 'order_update',
+      provider: 'baileys',
+      whatsapp_message_key: KEY,
+    });
+  });
+
+  it('fails before calling the transport when the local template row is missing', async () => {
+    await expect(
+      engineSendTemplate({
+        ...ARGS,
+        templateName: 'missing_template',
+        language: 'en_US',
+        params: [],
+      }),
+    ).rejects.toThrow();
+    expect(h.transport.sendTemplate).not.toHaveBeenCalled();
+    expect(h.inserted).toHaveLength(0);
+  });
+});

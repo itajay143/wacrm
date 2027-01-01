@@ -25,6 +25,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { GatedButton } from "@/components/ui/gated-button";
 import { useCan } from "@/hooks/use-can";
+import { contactDisplayHandle, contactDisplayName } from "@/lib/contacts/display";
 
 interface ConversationListProps {
   activeConversationId: string | null;
@@ -190,8 +191,14 @@ export function ConversationList({
     if (search.trim()) {
       const q = search.toLowerCase();
       result = result.filter((c) => {
-        const name = c.contact?.name?.toLowerCase() ?? "";
-        const phone = c.contact?.phone?.toLowerCase() ?? "";
+        const name = contactDisplayName(c.contact, "").toLowerCase();
+        const phone = [
+          contactDisplayHandle(c.contact, ""),
+          c.contact?.phone ?? "",
+          c.contact?.wa_username ?? "",
+        ]
+          .join(" ")
+          .toLowerCase();
         const lastMsg = c.last_message_text?.toLowerCase() ?? "";
         return name.includes(q) || phone.includes(q) || lastMsg.includes(q);
       });
@@ -464,7 +471,7 @@ function ConversationItem({
 }: ConversationItemProps) {
   const dateLocale = getDateLocale(useLocale());
   const contact = conversation.contact;
-  const displayName = contact?.name || contact?.phone || t("unknown");
+  const displayName = contactDisplayName(contact, t("unknown"));
   const initials = displayName.charAt(0).toUpperCase();
 
   const handleClick = useCallback(() => {

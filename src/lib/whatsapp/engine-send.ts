@@ -9,6 +9,8 @@ import {
 } from '@/lib/whatsapp/wa-identity';
 import { assertConversationInAccount } from '@/lib/whatsapp/conversation-scope';
 import { getT } from '@/lib/i18n/translate';
+import type { ProviderMessageKey } from '@/lib/whatsapp/events';
+import type { ProviderSendResult } from '@/lib/whatsapp/transport';
 
 const t = getT('LibErrors');
 
@@ -59,24 +61,30 @@ export async function resolveEngineRecipient(
   return { contact, sendTarget };
 }
 
+export interface EngineSendOutcome {
+  whatsappMessageId: string;
+  /** Baileys message key when the provider returned one; null for Cloud API. */
+  key: ProviderMessageKey | null;
+}
+
 /**
  * Try each phone variant until one lands; saves the variant that worked.
  */
 export async function sendWithPhoneVariants(
   db: SupabaseClient,
   { contact, sendTarget }: EngineRecipient,
-  attempt: (phone: string) => Promise<string>
-): Promise<string> {
+  attempt: (phone: string) => Promise<ProviderSendResult>
+): Promise<EngineSendOutcome> {
   const sanitized = sendTarget.target;
 
   // Sandbox and trunk-0 numbers need variant retries; a BSUID has one form.
   const variants = sendTarget.isPhone ? phoneVariants(sanitized) : [sanitized];
   let workingPhone = sanitized;
-  let waMessageId = '';
+  let result: ProviderSendResult | null = null;
   let lastError: unknown = null;
   for (const v of variants) {
     try {
-      waMessageId = await attempt(v);
+      result = await attempt(v);
       workingPhone = v;
       lastError = null;
       break;
@@ -95,7 +103,10 @@ export async function sendWithPhoneVariants(
       .eq('id', contact.id);
   }
 
-  return waMessageId;
+  return {
+    whatsappMessageId: result?.providerMessageId ?? '',
+    key: result?.key ?? null,
+  };
 }
 
 /**

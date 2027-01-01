@@ -17,6 +17,7 @@ import { useTranslations } from 'next-intl';
 import { extractTemplateVariables } from '@/lib/whatsapp/template-validators';
 import { CONTACT_VARIABLE_FIELDS, contactVariableValue } from '@/lib/broadcast-variables';
 import { isSendableMediaUrl } from '@/lib/storage/media-ref';
+import { contactDisplayName } from '@/lib/contacts/display';
 
 type VariableType = 'static' | 'field' | 'custom_field';
 
@@ -218,7 +219,7 @@ export function Step3Personalize({
   ]);
 
   const previewLabel = firstContact
-    ? firstContact.name || firstContact.phone
+    ? contactDisplayName(firstContact, '')
     : t('personalize.previewSample');
 
   return (

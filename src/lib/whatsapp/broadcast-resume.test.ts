@@ -353,6 +353,78 @@ describe('planBroadcastResume', () => {
     expect(plan.planned).toHaveLength(1);
   });
 
+  it('plans a LID-only contact by its WhatsApp Web JID for Baileys accounts', async () => {
+    const writes: PlanWrites = {};
+    const { plan, unsendable } = await planBroadcastResume(
+      planDb(
+        {
+          broadcast: BROADCAST,
+          config: { provider: 'baileys' },
+          recipients: [
+            {
+              id: 'r-lid',
+              template_params: ['Lid'],
+              contact: { phone: '', wa_lid: '123456789012345@lid' },
+            },
+            {
+              id: 'r-none',
+              template_params: [],
+              contact: { phone: '', wa_jid: null, wa_lid: null },
+            },
+          ],
+          templates: [
+            {
+              id: 'tpl-1',
+              user_id: 'u-1',
+              name: 'order_update',
+              language: 'en_US',
+              body_text: 'Hi',
+            },
+          ],
+        },
+        writes,
+      ),
+      'acct-1',
+      'bc-1',
+      'pending',
+    );
+    expect(plan.provider).toBe('baileys');
+    expect(plan.planned).toEqual([
+      {
+        recipientRowId: 'r-lid',
+        phone: '',
+        target: '123456789012345@lid',
+        params: ['Lid'],
+      },
+    ]);
+    expect(unsendable).toBe(1);
+    expect(writes.failedUpdate).toMatchObject({
+      status: 'failed',
+      error_message: 'No phone or WhatsApp address on contact',
+    });
+  });
+
+  it('keeps Cloud API phone-only (a JID-only contact is unsendable)', async () => {
+    await expect(
+      planBroadcastResume(
+        planDb({
+          broadcast: BROADCAST,
+          config: CONFIG,
+          recipients: [
+            {
+              id: 'r-lid',
+              template_params: [],
+              contact: { phone: '', wa_lid: '123456789012345@lid' },
+            },
+          ],
+        }),
+        'acct-1',
+        'bc-1',
+        'pending',
+      ),
+    ).rejects.toMatchObject({ code: 'nothing_to_resume' });
+  });
+
   it('caps one pass and reports the leftover', async () => {
     const many = Array.from({ length: RESUME_MAX_PER_REQUEST + 25 }, (_, i) =>
       recipient(`r${i}`, '+1555000' + String(i).padStart(4, '0')),

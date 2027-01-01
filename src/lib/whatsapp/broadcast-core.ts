@@ -65,7 +65,10 @@ export interface CreateBroadcastParams {
 
 interface PlannedRecipient {
   recipientRowId: string;
+  /** Sanitized E.164 digits, or '' when `target` carries a WhatsApp Web JID. */
   phone: string;
+  /** WhatsApp Web JID target for contacts without a phone number. */
+  target?: string;
   params: string[];
 }
 
@@ -293,6 +296,7 @@ export async function enqueueBroadcastPlan(
     recipients: plan.planned.map((recipient) => ({
       recipientRowId: recipient.recipientRowId,
       phone: recipient.phone,
+      ...(recipient.target ? { target: recipient.target } : {}),
       params: recipient.params,
     })),
     // Retries (resume scope 'failed'/'all') put recipient rows back to

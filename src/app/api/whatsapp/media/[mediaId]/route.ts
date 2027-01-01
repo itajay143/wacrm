@@ -54,6 +54,13 @@ export async function GET(
       )
     }
 
+    // WhatsApp Web (Baileys) accounts have no Meta access token and no
+    // Meta-hosted media ids — their inbound media lives in chat-media and
+    // is served through /api/media. Old Meta pointers cannot be fetched.
+    if (!config.access_token) {
+      return NextResponse.json({ error: t('media.notFound') }, { status: 404 })
+    }
+
     const accessToken = decrypt(config.access_token)
 
     // Get the download URL from Meta

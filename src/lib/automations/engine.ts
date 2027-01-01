@@ -792,7 +792,7 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
         contactId: args.contactId,
         text,
       })
-      return `sent via Meta (${whatsapp_message_id})`
+      return `sent via WhatsApp (${whatsapp_message_id})`
     }
 
     case 'send_buttons':
@@ -812,7 +812,7 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
         contactId: args.contactId,
         payload,
       })
-      return `interactive sent via Meta (${whatsapp_message_id})`
+      return `interactive sent via WhatsApp (${whatsapp_message_id})`
     }
 
     case 'send_template': {
@@ -847,7 +847,7 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
         language: cfg.language,
         params,
       })
-      return `template sent via Meta (${whatsapp_message_id})`
+      return `template sent via WhatsApp (${whatsapp_message_id})`
     }
 
     case 'add_tag': {

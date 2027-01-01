@@ -140,6 +140,12 @@ export async function POST(
       await releaseBroadcastDelivery(supabaseAdmin(), claimedId).catch(() => {});
     }
     if (error instanceof BroadcastError) {
+      // Planning stamped every in-scope recipient failed (no phone /
+      // WhatsApp address) and refused — settle the broadcast so it does
+      // not stay stuck in `sending` with no worker queue rows.
+      if (error.code === 'nothing_to_resume' && claimedId) {
+        await finalizeBroadcastStatus(supabaseAdmin(), claimedId).catch(() => {});
+      }
       return NextResponse.json(
         { error: error.message, code: error.code },
         { status: error.status }

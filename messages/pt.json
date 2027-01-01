@@ -148,7 +148,18 @@
         "perDay": "{count}/dia",
         "unlimited": "Sem limite diário",
         "disconnected": "WhatsApp não conectado",
-        "unavailable": "Não foi possível verificar seu número"
+        "unavailable": "Não foi possível verificar seu número",
+        "session": {
+          "connected": "Conectado",
+          "disconnected": "Não conectado",
+          "pairing": "Pareando",
+          "connecting": "Conectando…",
+          "reconnecting": "Reconectando…",
+          "logged_out": "Desconectado",
+          "banned": "Banido",
+          "conflict": "Conflito de sessão",
+          "error": "Erro de sessão"
+        }
       },
       "attention": {
         "waiting": "Aguardando resposta",
@@ -515,7 +526,8 @@
       "bodyVarLabel": "Corpo {var}",
       "urlButtonVarLabel": "Botão de URL \"{text}\" — valor para {var}",
       "noActiveTemplates": "Nenhum modelo ativo ainda",
-      "noActiveTemplatesHint": "Crie um modelo em Configurações → Modelos — os modelos locais ficam ativos assim que você salva."
+      "noActiveTemplatesHint": "Crie um modelo em Configurações → Modelos — os modelos locais ficam ativos assim que você salva.",
+      "fillPlaceholdersLocal": "Preencha as variáveis para visualizar este modelo."
     },
     "newConversation": {
       "title": "Nova mensagem",
@@ -549,7 +561,9 @@
       "removeTag": "Remover {tag}",
       "tagUpdateFailed": "Não foi possível atualizar as tags do contato.",
       "noDeals": "Sem negócios",
-      "addNotePlaceholder": "Adicionar uma nota..."
+      "addNotePlaceholder": "Adicionar uma nota...",
+      "unnamed": "Contato sem nome",
+      "noPhone": "Sem número de telefone"
     },
     "aiBanner": {
       "pausedTitle": "O assistente de IA está pausado aqui",
@@ -718,7 +732,8 @@
       "toastCustomFieldsFailed": "Falha ao salvar os campos personalizados",
       "toastTemplateSent": "Modelo \"{name}\" enviado",
       "toastTemplateFailed": "Falha ao enviar o modelo: {reason}",
-      "networkError": "erro de rede"
+      "networkError": "erro de rede",
+      "noPhone": "Sem número de telefone"
     },
     "importModal": {
       "title": "Importar contatos",
@@ -1100,7 +1115,7 @@
         "enterValue": "Informe o valor...",
         "loadingFields": "Carregando…",
         "noCustomFields": "Nenhum campo personalizado",
-        "unmappedWarning": "Associe todas as variáveis antes de continuar — ainda faltam <mono>{keys}</mono>. Caso contrário, essas variáveis serão enviadas à Meta como strings vazias.",
+        "unmappedWarning": "Associe todas as variáveis antes de continuar — ainda faltam <mono>{keys}</mono>. Caso contrário, essas variáveis serão enviadas como strings vazias.",
         "fieldMap": {
           "name": "Nome",
           "phone": "Telefone",
@@ -1133,7 +1148,9 @@
         "estimatedReach": "Alcance estimado",
         "language": "Idioma",
         "confirmTitle": "Confirmar disparo",
-        "confirmDesc": "Você está prestes a enviar este disparo para <b>{count, number}</b> {count, plural, =1 {contato} other {contatos}} usando o modelo <b>{template}</b>. Esta ação não pode ser desfeita."
+        "confirmDesc": "Você está prestes a enviar este disparo para <b>{count, number}</b> {count, plural, =1 {contato} other {contatos}} usando o modelo <b>{template}</b>. Esta ação não pode ser desfeita.",
+        "pacingNoteTitle": "As mensagens são enfileiradas e enviadas em segundo plano",
+        "pacingNoteDesc": "O WhatsApp Web envia as mensagens enfileiradas em ritmo constante (cerca de uma por segundo por padrão) para proteger seu número. Você pode sair desta página — o worker continua enviando e você pode acompanhar o progresso aqui mais tarde."
       }
     },
     "sending": {
@@ -1672,7 +1689,8 @@
       "loading": "Carregando…",
       "managedVersion": "Não quer manter seu próprio servidor? O Fabula CRM é a versão paga que nós mantemos para você.",
       "managedVersionLink": "Como mudar (em inglês)",
-      "hideManagedVersion": "Ocultar este aviso"
+      "hideManagedVersion": "Ocultar este aviso",
+      "notPaired": "Ainda não pareado"
     },
     "members": {
       "title": "Membros da equipe",
@@ -1914,7 +1932,9 @@
       "descriptionLocal": "Crie modelos enviados como mensagens normais do WhatsApp — salvos localmente e ativos imediatamente, sem revisão da Meta.",
       "langHintLocal": "Código de idioma usado para correspondência de modelos e o aviso de resposta numerada (ex.: en_US, es, pt).",
       "imageHintLocal": "Envie um JPEG/PNG (≤5 MB) ou cole um link HTTPS público — enviado como mensagem de imagem normal com o texto renderizado como legenda.",
-      "mediaHintLocal": "Envie um arquivo ou cole um link HTTPS público — enviado como mensagem de mídia normal."
+      "mediaHintLocal": "Envie um arquivo ou cole um link HTTPS público — enviado como mensagem de mídia normal.",
+      "nameFixedLocal": "O nome é fixo depois que o modelo existe — crie um novo modelo para alterá-lo.",
+      "langFixedLocal": "O idioma é fixo depois que o modelo existe."
     },
     "roles": {
       "admin": "Administrador",
@@ -2090,7 +2110,11 @@
         "workerUnreachableTitle": "Worker do WhatsApp inacessível",
         "workerUnreachable": "O serviço worker não está acessível. Verifique se o contêiner worker está em execução e se WHATSAPP_WORKER_URL / WHATSAPP_WORKER_SECRET estão configurados.",
         "workerNotConfiguredTitle": "Worker do WhatsApp não configurado"
-      }
+      },
+      "guardrailTitle": "Aplicar janela de 24 horas",
+      "guardrailDesc": "Permitir apenas respostas livres dentro de 24 horas após a última mensagem do contato. Desative para que os agentes possam iniciar conversas a qualquer momento.",
+      "guardrailUpdated": "Janela de 24 horas atualizada",
+      "guardrailUpdateFailed": "Não foi possível atualizar a janela de 24 horas"
     },
     "sections": {
       "overview": "Visão geral",
@@ -2739,7 +2763,7 @@
       "noWhatsAppAddress": "o contato não tem um endereço de WhatsApp utilizável (telefone: {phone})",
       "none": "nenhum",
       "notConfigured": "WhatsApp não configurado para esta conta",
-      "dbInsertFailed": "enviado à Meta, mas a gravação no banco de dados falhou: {message}",
+      "dbInsertFailed": "Mensagem enviada, mas a inserção no banco de dados falhou: {message}",
       "conversationLookupFailed": "falha ao buscar a conversa: {message}",
       "conversationNotFound": "conversa não encontrada nesta conta",
       "templateMalformedLocal": "A linha do modelo está malformada localmente — edite-a em Configurações → Modelos e tente novamente.",
@@ -3094,8 +3118,8 @@
       "contactNoPhone": "O contato não tem número de telefone nem ID de usuário do WhatsApp",
       "unknownMetaError": "Erro desconhecido da API da Meta",
       "metaError": "Erro da API da Meta: {message}",
-      "dbDeleteFailed": "Reação enviada à Meta, mas falhou ao removê-la do banco de dados",
-      "dbUpsertFailed": "Reação enviada à Meta, mas falhou ao salvá-la no banco de dados"
+      "dbDeleteFailed": "Reação enviada, mas falhou ao removê-la localmente",
+      "dbUpsertFailed": "Reação enviada, mas falhou ao salvá-la localmente"
     },
     "send": {
       "idsRequired": "É necessário informar conversation_id ou contact_id, além de message_type",

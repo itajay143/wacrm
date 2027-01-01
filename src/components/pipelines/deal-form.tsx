@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { CURRENCIES } from "@/lib/currency";
 import { contactSearchFilter } from "@/lib/contacts/search-filter";
+import { contactDisplayName } from "@/lib/contacts/display";
 import {
   CONTACT_PICKER_LIMIT,
   withSelectedContact,
@@ -321,7 +322,7 @@ export function DealForm({
                 <option value="">{t("selectContact")}</option>
                 {contactOptions.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.name || c.phone}
+                    {contactDisplayName(c, c.phone || '')}
                   </option>
                 ))}
               </select>

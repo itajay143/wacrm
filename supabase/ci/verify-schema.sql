@@ -258,7 +258,7 @@ BEGIN
       AND column_default = '''baileys''::text'
   ) THEN
     RAISE EXCEPTION
-      'whatsapp_config.provider is missing or not NOT NULL DEFAULT baileys — migration 086 did not apply';
+      'whatsapp_config.provider is missing or not NOT NULL DEFAULT baileys — migration 090 did not apply';
   END IF;
   IF coalesce(pg_get_constraintdef(
        (SELECT oid FROM pg_constraint
@@ -308,7 +308,7 @@ BEGIN
       AND column_default = '''baileys''::text'
   ) THEN
     RAISE EXCEPTION
-      'messages.provider is not NOT NULL DEFAULT baileys — migration 086 did not apply';
+      'messages.provider is not NOT NULL DEFAULT baileys — migration 090 did not apply';
   END IF;
   IF coalesce(pg_get_constraintdef(
        (SELECT oid FROM pg_constraint

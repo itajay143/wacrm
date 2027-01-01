@@ -135,7 +135,7 @@ export interface BaileysTransportOptions {
  *
  * Phone numbers and JIDs pass through unchanged. A BSUID is looked up
  * on the account's contacts row and mapped to its stored WhatsApp Web
- * JID; a BSUID-only contact has no WhatsApp Web address (use Cloud API).
+ * JID; a BSUID-only contact has no WhatsApp Web address until it is re-keyed.
  */
 export async function resolveBaileysRecipient(
   db: SupabaseClient,
@@ -197,7 +197,7 @@ export function createBaileysTransport(
     if (!resolved) {
       throw new BaileysTransportError(
         'bad_request',
-        'This contact has no WhatsApp Web address — use the Cloud API provider to message them',
+        'This contact has no WhatsApp Web address yet — ask them to message you first or add their phone number',
         400
       )
     }

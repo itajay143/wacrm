@@ -1,5 +1,5 @@
 -- ============================================================
--- 086_whatsapp_provider_default
+-- 090_whatsapp_provider_default
 --
 -- Step 2-4 of the WhatsApp Cloud API → WhatsApp Web (Baileys)
 -- migration: flip the schema defaults so every new row is created for

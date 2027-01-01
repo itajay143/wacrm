@@ -27,7 +27,7 @@ stability).
   fail closed with an actionable "Cloud API is no longer supported" error.
 - **Defaults:** `normalizeProvider`, `normalizeConfigProvider`,
   `loadAccountProvider`, the worker session manager and the UI default to
-  `baileys`. New migration `supabase/migrations/086_whatsapp_provider_default.sql`
+  `baileys`. New migration `supabase/migrations/090_whatsapp_provider_default.sql`
   flips `whatsapp_config.provider` and `messages.provider` defaults to
   `'baileys'` (existing rows are converted by the data script, not the
   migration).
@@ -36,7 +36,8 @@ stability).
   templates to the local contract, archives non-APPROVED legacy templates
   as `DISABLED`, flips `whatsapp_config.provider` to `baileys` (keeping
   `status`), backfills `flow_run_events.payload.provider_message_id`,
-  and reports BSUID-only contacts and legacy media rows.
+  and reports BSUID-only contacts (including any phone/JID/LID alias in
+  `contact_identities`), identity-table inventory, and legacy media rows.
   `npm run migrate:legacy-media` backfills `/api/whatsapp/media/<id>`
   rows into `chat-media` while inside Meta's ~30-day retention. Both
   support `--apply --rollback-file=<path>`; see the runbook.
@@ -47,9 +48,17 @@ stability).
 - **Env/CI/docs:** `META_APP_SECRET`, `META_APP_ID`, `META_API_VERSION`
   and `WHATSAPP_TEMPLATES_DRY_RUN` are removed from `.env.example`, CI
   and vitest. `ENCRYPTION_KEY` / `ENCRYPTION_KEYS` stay.
+- **Wave-A features preserved:** rebased onto fork main `9ab22a2`
+  (PRs #19–#23); keeps the contact identity map (086), outbound queue
+  kinds/links (087), durable inbound events/message cache/pending
+  reactions (088), message parts (089), broadcast cancellation (085),
+  worker localization, tenancy checks and the Phase 19 deployment/harness
+  updates (extended `verify:whatsapp-web`, S35–S45 checklist, worker env
+  vars).
 - **Step 5 (separate branch, not in this PR):** destructive schema-drop
-  migration for Meta-only columns, template status check relaxation and
-  `secret-rotation.ts` / `supabase/ci` updates.
+  migration (`091_whatsapp_cloud_api_schema_drop.sql`) for Meta-only
+  columns, template status check relaxation and `secret-rotation.ts` /
+  `supabase/ci` updates.
 
 WhatsApp Web (Baileys) provider — a per-account alternative to the Meta
 Cloud API: worker service, QR pairing, shared inbound pipeline, identity,

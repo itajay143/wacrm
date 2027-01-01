@@ -161,10 +161,13 @@ function makeDbProbe(overrides: Record<string, unknown> = {}) {
     accounts: async () => ({
       ok: true,
       configs: [
-        { account_id: 'acc-cloud', provider: 'cloud_api' },
         { account_id: 'acc-web', provider: 'baileys' },
+        { account_id: 'acc-web-2', provider: 'baileys' },
       ],
-      sessions: [{ account_id: 'acc-web', status: 'connected' }],
+      sessions: [
+        { account_id: 'acc-web', status: 'connected' },
+        { account_id: 'acc-web-2', status: 'connected' },
+      ],
     }),
     message: async () => ({
       provider: 'baileys',
@@ -427,6 +430,7 @@ describe('pure helpers', () => {
       '087',
       '088',
       '089',
+      '090',
       '092',
       '093',
     ]);
@@ -883,10 +887,7 @@ describe('runVerification — read-only checks', () => {
       'worker reports authStore=postgres'
     );
     expect(checkById(result, 'accounts.sessions').detail).toContain(
-      '2 account(s): 1 cloud_api, 1 baileys, all connected'
-    );
-    expect(checkById(result, 'accounts.sessions').detail).toContain(
-      'migrate:cloud-api-data'
+      '2 account(s): 0 cloud_api, 2 baileys, all connected'
     );
     expect(calls.every((c) => c.method === 'GET')).toBe(true);
     const workerCall = calls.find((c) => c.url.includes('worker:3100'));
@@ -1413,6 +1414,32 @@ describe('runVerification — read-only checks', () => {
     const check = checkById(result, 'accounts.sessions');
     expect(check.status).toBe('warn');
     expect(check.detail).toContain('not connected');
+  });
+
+  it('warns when a legacy cloud_api account remains alongside Baileys accounts', async () => {
+    const { fetchImpl } = makeFetch(healthyHandler);
+    const dbProbe = makeDbProbe({
+      accounts: async () => ({
+        ok: true,
+        configs: [
+          { account_id: 'acc-cloud', provider: 'cloud_api' },
+          { account_id: 'acc-web', provider: 'baileys' },
+        ],
+        sessions: [{ account_id: 'acc-web', status: 'connected' }],
+      }),
+    });
+    const result = await runVerification({
+      env: HEALTHY_ENV,
+      fetchImpl,
+      dbProbe,
+      log: () => {},
+    });
+    const check = checkById(result, 'accounts.sessions');
+    expect(check.status).toBe('warn');
+    expect(check.detail).toContain(
+      '2 account(s): 1 cloud_api, 1 baileys, all connected'
+    );
+    expect(check.detail).toContain('migrate:cloud-api-data');
   });
 
   it('fails when all accounts are still cloud_api (data migration not run)', async () => {

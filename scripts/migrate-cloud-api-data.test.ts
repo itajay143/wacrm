@@ -234,12 +234,29 @@ describe('summarizeReport', () => {
           with_wa_lid: 1,
           with_phone: 4,
         },
+        contact_identities: { total: 6, phone: 4, jid: 1, lid: 1, bsuid: 0 },
+        contact_lid_mappings: 1,
         broadcasts: { total: 2, sending: 1, pending_recipients: 4 },
         pending_statuses: { total: 1, with_wamid: 1 },
         mirror_inbound_media_accounts: 1,
       },
       flowEvents: { planned: 2, updated: 0 },
-      bsuidContacts: { total: 0, withCandidateMatch: 0, rows: [] },
+      bsuidContacts: {
+        total: 1,
+        withCandidateMatch: 0,
+        withAddressAlias: 1,
+        rows: [
+          {
+            id: 'contact-1',
+            account_id: 'acct-1',
+            name: 'Bsuid Only',
+            wa_user_id: 'US.13491208655302741918',
+            wa_username: 'ada_only',
+            address_aliases: ['jid'],
+            candidate_contact_id: null,
+          },
+        ],
+      },
       legacyMedia: {
         total: 1,
         withinRetention: 1,
@@ -270,6 +287,13 @@ describe('summarizeReport', () => {
     expect(text).toContain('Historical data inventory (read-only)')
     expect(text).toContain('messages: 10 total (8 cloud_api, 2 baileys, 3 legacy media rows)')
     expect(text).toContain('contacts: 5 total')
+    expect(text).toContain(
+      'contact_identities: 6 alias(es) (4 phone, 1 jid, 1 lid, 0 bsuid), 1 LID↔PN mapping(s)',
+    )
+    expect(text).toContain(
+      'BSUID-only contacts: 1 (0 account-scoped candidate match(es), 1 with a phone/jid/lid identity alias)',
+    )
+    expect(text).toContain('wa_user_id=US.13491208655302741918 aliases=jid')
     expect(text).toContain('broadcasts: 2 total (1 sending), 4 pending recipient(s)')
     expect(text).toContain('pending_message_statuses: 1 row(s) (1 with a provider id)')
     expect(text).toContain('1 account(s) still have mirror_inbound_media enabled')

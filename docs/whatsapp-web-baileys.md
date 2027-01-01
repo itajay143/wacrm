@@ -111,11 +111,11 @@ replica only** (with a startup warning and a DB lease).
   npm packages external).
 - **Schema** — additive, idempotent migrations:
   - `075_whatsapp_provider.sql` — `whatsapp_config.provider` (`cloud_api`
-    default until `086_whatsapp_provider_default.sql` flips it to
+    default until `090_whatsapp_provider_default.sql` flips it to
     `baileys`; CHECK still allows both), Meta-only columns nullable,
     partial unique index on `phone_number_id`, member `SELECT (provider)`
     grant.
-  - `086_whatsapp_provider_default.sql` — flips the defaults of
+  - `090_whatsapp_provider_default.sql` — flips the defaults of
     `whatsapp_config.provider` and `messages.provider` to `baileys`
     (existing rows are converted by `npm run migrate:cloud-api-data`).
   - `076_whatsapp_sessions.sql` — `whatsapp_sessions` (safe connection
@@ -316,6 +316,7 @@ Apply, in order, before restarting on this version:
 `087_whatsapp_outbound_queue_links_kinds.sql`,
 `088_whatsapp_inbound_reliability.sql`,
 `089_whatsapp_message_parts.sql`,
+`090_whatsapp_provider_default.sql`,
 `092_dashboard_overview_cancelled_and_setup.sql` and
 `093_message_template_header_text.sql` (plus every later
 migration in `supabase/migrations/` — see the rollout runbook §3.1 for

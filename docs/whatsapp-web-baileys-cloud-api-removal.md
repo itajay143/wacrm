@@ -249,11 +249,13 @@ Pick the rollback that matches the phase:
 
 What was verified while preparing this branch (VPS-only environment):
 
-- Unit/integration suite (`npm test`, 291 files / 3237 tests),
-  `npx tsc --noEmit`, `npm run lint` (0 errors, 42 pre-existing
-  warnings), `npm run build`, `npm run worker:build`, production
-  `npm audit --omit=dev --audit-level=high` (0 vulnerabilities) all pass
-  on the removal branch after rebasing onto fork main `207928c`.
+- Unit/integration suite (`npm test`, 294 files / 3271 tests),
+  `npx tsc --noEmit`, `npm run lint` (0 errors, 25 pre-existing
+  warnings), `npm run build`, `npm run worker:build` (276,794 bytes,
+  45 modules), production `npm audit --omit=dev --audit-level=high`
+  (0 vulnerabilities; root and `mcp-server`), and `mcp-server`
+  `npm run typecheck` all pass on the removal branch after rebasing onto
+  fork main `207928c` (PRs #19–#25).
   Phase 18 audit follow-ups are included: PR #24's force-resume
   duplicate-send fix (D1), restored `not_baileys` broadcast queue guard
   (R1), guardrail PATCH row upsert (R2), config PATCH flips lingering
@@ -287,13 +289,16 @@ What was verified while preparing this branch (VPS-only environment):
   and rollback SQL restores both tables. Unit tests cover 16 cases
   including template media and shared-cache behavior.
 - **Schema-drop branch (`feat/wacr-16-cloud-api-schema-drop`, no PR):**
-  rebased onto the updated removal branch; `npm test` 290 files / 3227
-  tests, `tsc` clean, lint 0 errors, build/worker build/audit pass. All
-  91 migrations (`001`–`089` plus `092`–`095`) replay with all seven
-  `supabase/ci/*.sql` suites passing; `095` is idempotent, its guard fixture refuses
-  `cloud_api`/`APPROVED source='meta'` rows then applies after data
-  migration, and the end-to-end flow (`001`–`094` → data migration →
-  media backfill → `095` → checks) passes. `095` also sets
+  rebased onto the updated removal branch; `npm test`
+  293 files / 3261 tests, `npx tsc --noEmit` clean, `npm run lint`
+  0 errors / 25 warnings, `npm run build`, `npm run worker:build`
+  (276,794 bytes, 45 modules), root + `mcp-server` production audit
+  (0 vulnerabilities) and `mcp-server` typecheck pass. All 91 migrations
+  (`001`–`089` plus `092`–`095`) replay with all seven
+  `supabase/ci/*.sql` suites passing; `095` is idempotent, its guard
+  fixture refuses `cloud_api`/`APPROVED source='meta'` rows then applies
+  after data migration, and the end-to-end flow (`001`–`094` → data
+  migration → media backfill → `095` → checks) passes. `095` also sets
   `message_templates.source` DEFAULT `local` (R7), and both pre-Step-5
   scripts refuse post-`095` runs with a clear error (R8). The legacy
   media compat route/module and its harness guard probe are deleted

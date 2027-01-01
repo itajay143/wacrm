@@ -270,7 +270,7 @@ instance and was not executed).
 
 | ID  | Check                                | Status                     | Local evidence / live blocker                                                                                                                                                                                                                                                                                       |
 | --- | ------------------------------------ | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| S1  | App health, worker health, DB schema | Verified locally           | Real standalone app `/api/health` 200; real worker `/health` 200/401 (with `sessions`/`sessionSummaries`/`queue`); local PG migrations 001–089 plus 092–094 (all 90 migrations); harness read-only run 9 passed / 5 skipped against the real app + worker + local PG (Phase 19; migrations re-replayed in Phase 20 and WACR-24). Compose bring-up itself is blocked (no Docker).                     |
+| S1  | App health, worker health, DB schema | Verified locally           | Real standalone app `/api/health` 200; real worker `/health` 200/401 (with `sessions`/`sessionSummaries`/`queue`); local PG migrations 001–089 plus 092–094 on removal (all 90; 91 including 095 on schema-drop); harness read-only run 9 passed / 5 skipped against the real app + worker + local PG (Phase 19; migrations re-replayed in Phase 20 and WACR-24). Compose bring-up itself is blocked (no Docker).                     |
 | S2  | Outbound text — dashboard composer   | Blocked-live               | Composer/send-core tests in CI; requires a paired WhatsApp session and a real recipient.                                                                                                                                                                                                                            |
 | S3  | Outbound text — API v1               | Partially verified locally | Harness `--smoke` against a simulated API v1 app + local PG + real worker passed all 4 smoke checks; real delivery requires a paired number.                                                                                                                                                                        |
 | S4  | Inbound text                         | Blocked-live               | Normalizer/pipeline tests + worker→app HTTP event delivery verified with a status event; real inbound requires the linked phone.                                                                                                                                                                                    |
@@ -585,6 +585,27 @@ Phase 20 re-verified main after fixing the Phase 18 audit findings P1–P11 (P12
 - `headerMediaId` was removed from the provider-neutral API/MCP/render contract while the Meta Cloud API builder keeps its internal `MetaSendTimeParams`; no Cloud API capability was removed and the default provider was not flipped.
 - Migrations `092`/`093` keep `SECURITY DEFINER` + `search_path` and re-apply grants; `messages.template_header_text` is covered by the existing table grants/RLS. No secrets or credentials were added.
 - Worker bundle grew by 1.2 kb (275,758 → 276,970 bytes, 45 modules) for the lease-renewal map/timers; timers are `unref()`ed, `stopAll` shuts down sessions in parallel, and no dependencies were added.
+
+## Local verification status (WACR-24 final sync)
+
+Both removal branches were rebased onto fork main `207928c` (PRs #19–#25) and the removal migrations renumbered to `094_whatsapp_provider_default.sql` / `095_whatsapp_cloud_api_schema_drop.sql`. Local only: no deployed app/worker, paired number or Docker daemon was available, so live checks remain blocked as listed above.
+
+### Removal branch (`feat/wacr-16-cloud-api-removal-prep`, draft PR #15)
+
+- **Full suite:** `npm test` — 294 files / 3,271 tests passed; `npx tsc --noEmit` clean; `npm run lint` — 0 errors, 25 pre-existing warnings; `mcp-server` `npm run typecheck` clean.
+- **Builds:** `npm run build` passed with CI dummy env; `npm run worker:build` — 276,794 bytes (270.3 kb), 45 modules.
+- **Dependency audit:** `npm audit --omit=dev --audit-level=high` — 0 vulnerabilities in both root and `mcp-server`.
+- **PostgreSQL 16 replay:** all **90 migrations** (`001`–`089` plus `092`–`094`) applied from the clean baseline; all seven `supabase/ci/*.sql` suites passed; `094` re-ran idempotently and `verify-schema.sql` + checks passed afterwards. Data-migration integration test (dry-run/apply/idempotent/rollback) and legacy-media backfill integration test (messages + template headers + rollback) passed.
+- **PR #25 integration:** flow handoff AI pause + `conversation_assigned` + assignee/tag pickers, outbound batch lease renewal, cancelled dashboard KPIs/provider-aware setup (`092`), inbox `/api/whatsapp/health` check, `headerMediaId` removed from the provider-neutral contract, automation template header persistence, resolved template text header (`093`), deterministic “First member” round-robin, parallel worker shutdown/command reclaim and Phase 21 cleanup all pass on the Baileys-only contract.
+- **Harness:** required migrations `075`–`089`, `092`–`094`; 29 feature schema probes (11 in REST mode); harness tests pass.
+
+### Schema-drop branch (`feat/wacr-16-cloud-api-schema-drop`, no PR)
+
+- **Full suite:** `npm test` — 293 files / 3,261 tests passed; `npx tsc --noEmit` clean; `npm run lint` — 0 errors, 25 pre-existing warnings; `mcp-server` `npm run typecheck` clean.
+- **Builds:** `npm run build` passed with CI dummy env; `npm run worker:build` — 276,794 bytes (270.3 kb), 45 modules.
+- **Dependency audit:** `npm audit --omit=dev --audit-level=high` — 0 vulnerabilities in both root and `mcp-server`.
+- **PostgreSQL 16 replay:** all **91 migrations** (`001`–`089` plus `092`–`095`) applied from the clean baseline; all seven `supabase/ci/*.sql` suites passed; `095` re-ran idempotently and `verify-schema.sql` + checks passed afterwards. Guard fixture refuses unmigrated `cloud_api` / `APPROVED source='meta'` rows and applies after data migration; end-to-end flow (`001`–`094` → data migration → media backfill → `095` → checks) passes; pre-Step-5 scripts refuse a post-`095` database with a clear error.
+- **Harness:** required migrations `075`–`089`, `092`–`095`; 5 guard probes (legacy media route deleted); 29 feature schema probes (11 in REST mode); harness tests pass.
 
 ## Fixing failures
 

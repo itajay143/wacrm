@@ -580,7 +580,7 @@ remaining blockers are in
 
 | ID  | Status                     | Local evidence / live blocker (short)                                                                                                                                                               |
 | --- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| S1  | Verified locally           | Standalone app `/api/health` 200, real worker `/health` 200/401, local PG 001–089 plus 092–094 (all 90 migrations), harness read-only checks (app/worker/guards/schema/recovery) pass.                     |
+| S1  | Verified locally           | Standalone app `/api/health` 200, real worker `/health` 200/401, local PG 001–089 plus 092–094 on removal (all 90; 91 including 095 on schema-drop), harness read-only checks (app/worker/guards/schema/recovery) pass.                     |
 | S2  | Blocked-live               | Needs a paired WhatsApp session and a real recipient.                                                                                                                                               |
 | S3  | Partially verified locally | Harness `--smoke` against a simulated API v1 app + local PG + real worker passed send/receipt/receive/persistence.                                                                                  |
 | S4  | Blocked-live               | Worker→app event delivery verified with a status event; real inbound needs the phone.                                                                                                               |

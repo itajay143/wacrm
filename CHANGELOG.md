@@ -27,7 +27,7 @@ stability).
   fail closed with an actionable "Cloud API is no longer supported" error.
 - **Defaults:** `normalizeProvider`, `normalizeConfigProvider`,
   `loadAccountProvider`, the worker session manager and the UI default to
-  `baileys`. New migration `supabase/migrations/090_whatsapp_provider_default.sql`
+  `baileys`. New migration `supabase/migrations/094_whatsapp_provider_default.sql`
   flips `whatsapp_config.provider` and `messages.provider` defaults to
   `'baileys'` (existing rows are converted by the data script, not the
   migration).
@@ -48,15 +48,22 @@ stability).
 - **Env/CI/docs:** `META_APP_SECRET`, `META_APP_ID`, `META_API_VERSION`
   and `WHATSAPP_TEMPLATES_DRY_RUN` are removed from `.env.example`, CI
   and vitest. `ENCRYPTION_KEY` / `ENCRYPTION_KEYS` stay.
-- **Wave-A features preserved:** rebased onto fork main `9ab22a2`
-  (PRs #19–#23); keeps the contact identity map (086), outbound queue
+- **Wave-A + PR #25 features preserved:** rebased onto fork main `207928c`
+  (PRs #19–#25); keeps the contact identity map (086), outbound queue
   kinds/links (087), durable inbound events/message cache/pending
   reactions (088), message parts (089), broadcast cancellation (085),
-  worker localization, tenancy checks and the Phase 19 deployment/harness
+  worker localization, tenancy checks, the Phase 19 deployment/harness
   updates (extended `verify:whatsapp-web`, S35–S45 checklist, worker env
-  vars).
+  vars), and the PR #25 fixes on the Baileys-only contract: flow handoff
+  AI pause + `conversation_assigned` trigger + assignee/tag pickers,
+  outbound-queue batch lease renewal, cancelled dashboard KPIs and
+  provider-aware setup (092), inbox health check, deterministic “First
+  member” round-robin, `headerMediaId` removed from the provider-neutral
+  contract, automation template header persistence, resolved template
+  text header (093), parallel worker shutdown/command reclaim and the
+  Phase 21 dead-code/i18n cleanup.
 - **Step 5 (separate branch, not in this PR):** destructive schema-drop
-  migration (`091_whatsapp_cloud_api_schema_drop.sql`) for Meta-only
+  migration (`095_whatsapp_cloud_api_schema_drop.sql`) for Meta-only
   columns, template status check relaxation and `secret-rotation.ts` /
   `supabase/ci` updates.
 

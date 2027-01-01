@@ -197,9 +197,9 @@ additive and idempotent:
 | `087_whatsapp_outbound_queue_links_kinds.sql` | outbound queue kinds narrowed to `text`/`template`/`reaction`, account-scoped broadcast FK + same-account link trigger, unique `broadcasts(id, account_id)` index | 15.7  |
 | `088_whatsapp_inbound_reliability.sql` | `whatsapp_inbound_events` outbox + sequence and claim/complete/release/cleanup RPCs, encrypted `whatsapp_message_cache` + cleanup RPC, `whatsapp_pending_reactions`, `redeem_invitation` guard | 15.1 / 15.2 / 15.4 |
 | `089_whatsapp_message_parts.sql`   | `messages.whatsapp_message_parts` + `broadcast_recipients.whatsapp_message_ids` (GIN-indexed), updated `complete_whatsapp_outbound_queue_broadcast` storing all part ids while preserving cancellation | 15.1 / GAP-25 |
-| `090_whatsapp_provider_default.sql` | Cloud API removal branch: flips `whatsapp_config.provider` and `messages.provider` defaults to `baileys` (no existing row is rewritten) | 16 |
 | `092_dashboard_overview_cancelled_and_setup.sql` | `dashboard_overview`: broadcast delivered/read KPIs include `cancelled` campaigns; `setup.whatsappConnected` is provider-aware (Baileys session vs Cloud API config status) | 20 |
 | `093_message_template_header_text.sql` | `messages.template_header_text` — resolved text-header content of an outbound template send for the Inbox bubble | 20 |
+| `094_whatsapp_provider_default.sql` | Cloud API removal branch: flips `whatsapp_config.provider` and `messages.provider` defaults to `baileys` (no existing row is rewritten) | 16 |
 
 Apply with the Supabase CLI (`supabase db push`) or your normal
 migration pipeline. Verify with the harness (`db.provider_columns`,
@@ -224,14 +224,15 @@ select exists(select 1 from information_schema.schemata where schema_name = 'wha
        to_regclass('public.whatsapp_auth_keys') as auth_keys;
 ```
 
-> **Note:** the WhatsApp Web migrations `075`–`089` are merged on fork
-> main. The Cloud API removal branch adds
-> `090_whatsapp_provider_default.sql`; version numbers are what the
-> harness checks, so the checks work even if a filename changes. All 88
-> migrations (`001`–`090`: 87 on main + `090` on the removal branch)
-> replay cleanly from a baseline database and the WhatsApp migrations
-> re-run idempotently (verified locally on PostgreSQL 16 in Phase 10,
-> re-checked in Phase 19, and re-checked with `090` in WACR-24 — see the
+> **Note:** the WhatsApp Web migrations `075`–`089` plus `092`/`093` are
+> merged on fork main (`207928c`). The Cloud API removal branch adds
+> `094_whatsapp_provider_default.sql`; version numbers are what the
+> harness checks, so the checks work even if a filename changes. All 90
+> migrations (`001`–`089` plus `092`–`094`: 89 on main + `094` on the
+> removal branch) replay cleanly from a baseline database and the WhatsApp
+> migrations re-run idempotently (verified locally on PostgreSQL 16 in
+> Phase 10, re-checked in Phase 19, and re-checked with `094` on
+> `207928c` in WACR-24 — see the
 > [verification doc](whatsapp-web-baileys-verification.md#local-verification-status-phase-19)).
 
 ### 3.2 Environment variables
@@ -547,7 +548,7 @@ real phone.
 | S31 | Embedded fallback                    | Single-replica app with `ENABLE_EMBEDDED_WHATSAPP_WORKER=true` pairs, sends and receives; startup logs the single-replica warning                                                                           | Manual                                          |
 | S32 | Backup/restore drill                 | Restore auth state into a staging copy per §8 and confirm reconnect without re-pair                                                                                                                         | Manual (staging)                                |
 | S33 | Rollback drill                       | Removal branch: Cloud API rollback is gone — roll back the previous build + data-migration rollback SQL before Step 5 (removal runbook §5); the historical `cloud_api` flip drill in §6 applies only pre-removal | Manual (removal runbook)                        |
-| S34 | Removed Meta surface                 | Removal branch: deleted Meta routes return 404, legacy media proxy stays guarded until `091`, templates are local-only, and `cloud_api` rows fail closed with the migration hint                                                                 | Auto (tests + harness `app.guards`) + Manual    |
+| S34 | Removed Meta surface                 | Removal branch: deleted Meta routes return 404, legacy media proxy stays guarded until `095`, templates are local-only, and `cloud_api` rows fail closed with the migration hint                                                                 | Auto (tests + harness `app.guards`) + Manual    |
 | S35 | Durable inbound events               | Worker → app events persist in the database outbox; stop the app during an inbound burst and restart it: events replay in order, no duplicates, no loss; a poison event is dead-lettered without blocking valid events; retention/cleanup runs | Auto (tests + harness `db.feature_schema`/`db.recovery`) + Manual |
 | S36 | Persistent message keys across restart | After a worker restart, reactions, quotes and retries for messages sent/received before the restart still resolve (persisted message key/proto store); rows are protected/encrypted; retention/cleanup runs | Auto (tests + harness `db.feature_schema`) + Manual |
 | S37 | Contact identity mapping             | Phone/JID/LID/BSUID lifecycle: inbound LID/phone identity resolves to one contact; legacy Cloud API contacts link to Baileys; duplicate contacts merge without data loss (conversations, messages, CRM, deals, automations preserved); account-scoped | Auto (tests + harness `db.feature_schema`) + Manual |
@@ -579,7 +580,7 @@ remaining blockers are in
 
 | ID  | Status                     | Local evidence / live blocker (short)                                                                                                                                                               |
 | --- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| S1  | Verified locally           | Standalone app `/api/health` 200, real worker `/health` 200/401, local PG 001–093 (every migration), harness read-only checks (app/worker/guards/schema/recovery) pass.                     |
+| S1  | Verified locally           | Standalone app `/api/health` 200, real worker `/health` 200/401, local PG 001–089 plus 092–094 (all 90 migrations), harness read-only checks (app/worker/guards/schema/recovery) pass.                     |
 | S2  | Blocked-live               | Needs a paired WhatsApp session and a real recipient.                                                                                                                                               |
 | S3  | Partially verified locally | Harness `--smoke` against a simulated API v1 app + local PG + real worker passed send/receipt/receive/persistence.                                                                                  |
 | S4  | Blocked-live               | Worker→app event delivery verified with a status event; real inbound needs the phone.                                                                                                               |
@@ -622,7 +623,7 @@ remaining blockers are in
 | S41 | Partially verified locally | Covered by S30: server-side guardrail tests + harness schema/guard checks; live UI timer/gate needs a browser + deployed instance. |
 | S42 | Partially verified locally | Phase 19/WACR-24: harness `app.guards` (6/6 on removal, 5/5 on schema-drop against the real standalone app) + route/guard unit tests; live Baileys-account spot-check needs the deployed stack. |
 | S43 | Partially verified locally | Phase 19/WACR-24: harness `app.guards` confirms auth guards; route tests cover provider-aware health/provider view and the legacy `cloud_api` removal alert; live UI health chip/settings needs a browser + deployed instance. |
-| S44 | Partially verified locally | Phase 19/WACR-24: local PG drills cover session leases (8/8), command lease/retry (084), queue claim/renew/defer/complete (084), durable inbound event lease reclaim/retry/dead-letter/cleanup (088), message cache cleanup (088), broadcast cancellation (085), contact merge (086), queue kinds/same-account links (087), provider default flip (090) and data-migration rollback; real SIGKILL/reconnect needs a paired session. |
+| S44 | Partially verified locally | Phase 19/WACR-24: local PG drills cover session leases (8/8), command lease/retry (084), queue claim/renew/defer/complete (084), durable inbound event lease reclaim/retry/dead-letter/cleanup (088), message cache cleanup (088), broadcast cancellation (085), contact merge (086), queue kinds/same-account links (087), provider default flip (094) and data-migration rollback; real SIGKILL/reconnect needs a paired session. |
 | S45 | Partially verified locally | Phase 19: real worker `/health` verified locally against the worker bundle (Bearer secret, 401 without/wrong secret, `worker started` log without secrets, SIGTERM exit 0) and rendered by the harness (`sessions`/`sessionSummaries`/`queue`); live worker diagnostics need the deployed worker. |
 
 ## 6. Rollback drill
@@ -1182,7 +1183,7 @@ prepared removal branch:
       404 without a Meta token) and backfilled by
       `npm run migrate:legacy-media`; delete it in the schema-drop wave.
 - [x] `whatsapp_config.provider` and `messages.provider` defaults flipped
-      to `baileys` in migration `090_whatsapp_provider_default.sql`
+      to `baileys` in migration `094_whatsapp_provider_default.sql`
       (existing rows converted by `npm run migrate:cloud-api-data`).
 - [x] `META_APP_SECRET`, `META_APP_ID`, `META_API_VERSION`,
       `WHATSAPP_TEMPLATES_DRY_RUN` removed from `.env.example`, CI and
@@ -1318,13 +1319,13 @@ sessionSummaries, queue, uptimeSeconds }`, Bearer or
    `087_whatsapp_outbound_queue_links_kinds.sql`,
    `088_whatsapp_inbound_reliability.sql`,
    `089_whatsapp_message_parts.sql`,
-   `090_whatsapp_provider_default.sql` (Cloud API removal branch),
-   `091_whatsapp_cloud_api_schema_drop.sql` (schema-drop branch),
    `092_dashboard_overview_cancelled_and_setup.sql`,
-   `093_message_template_header_text.sql`. All 90 migrations
-   replay from a clean baseline on PostgreSQL 16 on the removal branch
-   (91 on schema-drop); all seven `supabase/ci/*.sql` suites pass; the
-   WhatsApp migrations (including `090`/`091`) re-run idempotently;
+   `093_message_template_header_text.sql`,
+   `094_whatsapp_provider_default.sql` (Cloud API removal branch),
+   `095_whatsapp_cloud_api_schema_drop.sql` (schema-drop branch). All 90
+   migrations replay from a clean baseline on PostgreSQL 16 on the removal
+   branch (91 on schema-drop); all seven `supabase/ci/*.sql` suites pass;
+   the WhatsApp migrations (including `094`/`095`) re-run idempotently;
    columns/RPC signatures match code.
 5. **Internal events route** — verified end to end locally: worker
    `createHttpEventSink` → standalone app `POST

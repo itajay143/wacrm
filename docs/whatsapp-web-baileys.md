@@ -111,11 +111,11 @@ replica only** (with a startup warning and a DB lease).
   npm packages external).
 - **Schema** — additive, idempotent migrations:
   - `075_whatsapp_provider.sql` — `whatsapp_config.provider` (`cloud_api`
-    default until `090_whatsapp_provider_default.sql` flips it to
+    default until `094_whatsapp_provider_default.sql` flips it to
     `baileys`; CHECK still allows both), Meta-only columns nullable,
     partial unique index on `phone_number_id`, member `SELECT (provider)`
     grant.
-  - `090_whatsapp_provider_default.sql` — flips the defaults of
+  - `094_whatsapp_provider_default.sql` — flips the defaults of
     `whatsapp_config.provider` and `messages.provider` to `baileys`
     (existing rows are converted by `npm run migrate:cloud-api-data`).
   - `076_whatsapp_sessions.sql` — `whatsapp_sessions` (safe connection
@@ -318,9 +318,9 @@ Apply, in order, before restarting on this version:
 `087_whatsapp_outbound_queue_links_kinds.sql`,
 `088_whatsapp_inbound_reliability.sql`,
 `089_whatsapp_message_parts.sql`,
-`090_whatsapp_provider_default.sql`,
-`092_dashboard_overview_cancelled_and_setup.sql` and
-`093_message_template_header_text.sql` (plus every later
+`092_dashboard_overview_cancelled_and_setup.sql`,
+`093_message_template_header_text.sql` and
+`094_whatsapp_provider_default.sql` (plus every later
 migration in `supabase/migrations/` — see the rollout runbook §3.1 for
 the full list). All are additive and idempotent. The new code reads/writes the
 new tables and columns, so they must exist first. The migrations are
@@ -740,7 +740,7 @@ applied and a real WhatsApp number; they are not covered by CI.
     status, and the worker renders/dispatches the template rows, updates
     `broadcast_recipients` and finalizes the broadcast status.
 15. **Local Phase 19 status** — what was verified on the VPS without
-    Docker or a real number (image recipe simulation, 87-migration
+    Docker or a real number (image recipe simulation, 90-migration
     replay, worker/auth-store/protocol, embedded fallback, harness runs,
     DB drills for durable events/message cache/reactions/identity/parts/
     queue links) and the per-item S1–S45 status are in
@@ -755,7 +755,7 @@ applied and a real WhatsApp number; they are not covered by CI.
   by the Migrations workflow.
 - **Live verification harness:** `npm run verify:whatsapp-web` checks
   app/worker health, endpoint guards, schema facts for migrations
-  `075`–`093`, recovery state, per-account session status and an
+  `075`–`094`, recovery state, per-account session status and an
   optional guarded API v1 smoke send. See
   [docs/whatsapp-web-baileys-verification.md](./whatsapp-web-baileys-verification.md)
   for the audit §8.1 coverage matrix and the harness options.
@@ -768,7 +768,7 @@ applied and a real WhatsApp number; they are not covered by CI.
   and the short
   [quick-start](./whatsapp-web-baileys-quickstart.md).
 - **Phase 19 local verification:** image-recipe simulation (no Docker
-  daemon on the VPS), 87-migration replay + all `supabase/ci/*.sql`
+  daemon on the VPS), 90-migration replay + all `supabase/ci/*.sql`
   checks, official Postgres auth-store round-trip, lease/queue/event/
   cache/reaction/identity/cancellation DB drills, rollback and
   backup-restore drills, worker + app↔worker protocol checks,

@@ -56,7 +56,7 @@ interface BroadcastPayload {
   buttonParams?: Record<number, string>;
 }
 
-export type BroadcastSendInterruption = 'lease_lost' | 'lease_error';
+export type BroadcastSendInterruption = 'lease_lost' | 'lease_error' | 'cancelled';
 
 export interface BroadcastSendOutcome {
   broadcastId: string;

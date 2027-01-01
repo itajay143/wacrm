@@ -6,7 +6,7 @@ This page documents the live verification harness
 (§8.1) to automated and manual verification steps.
 
 > **Note after Cloud API removal prep:** the harness still verifies
-> migrations 075–085 and per-account sessions. References below to
+> migrations 075–086 and per-account sessions. References below to
 > `cloud_api` accounts or Meta rollback describe the pre-removal
 > verification record; see
 > [Cloud API removal and data migration](whatsapp-web-baileys-cloud-api-removal.md)

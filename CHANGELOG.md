@@ -27,7 +27,7 @@ stability).
   fail closed with an actionable "Cloud API is no longer supported" error.
 - **Defaults:** `normalizeProvider`, `normalizeConfigProvider`,
   `loadAccountProvider`, the worker session manager and the UI default to
-  `baileys`. New migration `supabase/migrations/085_whatsapp_provider_default.sql`
+  `baileys`. New migration `supabase/migrations/086_whatsapp_provider_default.sql`
   flips `whatsapp_config.provider` and `messages.provider` defaults to
   `'baileys'` (existing rows are converted by the data script, not the
   migration).

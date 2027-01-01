@@ -9,6 +9,11 @@
  * `/api/internal/whatsapp/events` route.
  */
 
+import type { MessageTemplate } from '@/types'
+import type { ProviderMessageKey } from './events'
+import type { InteractiveMessagePayload } from './interactive'
+import type { SendTimeParams } from './template-send-builder'
+
 export const SESSION_STATUSES = [
   'disconnected',
   'pairing',
@@ -58,6 +63,8 @@ export interface WorkerSessionSnapshot {
   updatedAt: string
 }
 
+export type WorkerMediaKind = 'image' | 'video' | 'document' | 'audio'
+
 export type WorkerSendRequest =
   | {
       accountId: string
@@ -65,6 +72,7 @@ export type WorkerSendRequest =
       to: string
       text: string
       contextMessageId?: string
+      contextKey?: ProviderMessageKey
     }
   | {
       accountId: string
@@ -72,11 +80,43 @@ export type WorkerSendRequest =
       to: string
       targetMessageId: string
       emoji: string
+      targetKey?: ProviderMessageKey
     }
   | {
       accountId: string
       kind: 'typing'
       messageId: string
+    }
+  | {
+      accountId: string
+      kind: 'media'
+      to: string
+      mediaKind: WorkerMediaKind
+      link: string
+      caption?: string
+      filename?: string
+      contextMessageId?: string
+      contextKey?: ProviderMessageKey
+    }
+  | {
+      accountId: string
+      kind: 'template'
+      to: string
+      templateName: string
+      language?: string
+      template: MessageTemplate | null
+      params?: string[]
+      messageParams?: SendTimeParams
+      contextMessageId?: string
+      contextKey?: ProviderMessageKey
+    }
+  | {
+      accountId: string
+      kind: 'interactive'
+      to: string
+      payload: InteractiveMessagePayload
+      contextMessageId?: string
+      contextKey?: ProviderMessageKey
     }
 
 export interface WorkerSendResult {
@@ -102,9 +142,22 @@ export type WorkerErrorCode =
   | 'worker_unavailable'
   | 'not_configured'
 
+/** `{ code, title, details }` failure shape stored on messages/recipients
+ *  (migration 042), mapped from Baileys errors by `baileys-errors.ts`. */
+export interface WorkerFailure {
+  code: number
+  title: string
+  details: string | null
+}
+
 export interface WorkerErrorBody {
   code: WorkerErrorCode
   message: string
+  /** Provider-level failure classification, when the error maps to one. */
+  failure?: WorkerFailure | null
+  /** Recommended action from `baileys-errors.ts` (`retry`, `reconnect`, …). */
+  action?: string | null
+  retryable?: boolean | null
 }
 
 export type WorkerApiResponse<T> =

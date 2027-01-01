@@ -27,6 +27,7 @@ import type { DownloadMediaMessageContext, WAMessage } from 'baileys'
 
 import {
   BAILEYS_MEDIA_BUCKET,
+  BAILEYS_MEDIA_MAX_BYTES,
   buildBaileysMediaObjectName,
   buildBaileysMediaObjectPath,
   buildBaileysMediaRef,
@@ -36,6 +37,8 @@ import {
   isAllowedChatMediaMime,
   mediaInfoFromContent,
   mediaPlaceholder,
+  mimeTypeForFileName,
+  normalizeMimeType,
   toFiniteNumber,
   unwrapBaileysContent,
   type BaileysMediaFailureReason,
@@ -44,6 +47,10 @@ import {
 } from '../src/lib/whatsapp/baileys-media'
 import { isIgnoredInboundChatJid } from '../src/lib/whatsapp/jid'
 import type { BaileysMediaResolution } from '../src/lib/whatsapp/baileys-events'
+import { parseMediaUrl } from '../src/lib/storage/media-ref'
+import { pinnedFetch } from '../src/lib/webhooks/pinned-fetch'
+import { explainBaileysErrorCode } from '../src/lib/whatsapp/baileys-errors'
+import { WorkerError } from './errors'
 
 /** Minimal service-role Storage surface this needs (fakeable in tests). */
 export interface BaileysMediaStorage {
@@ -217,4 +224,338 @@ export function inspectBaileysMedia(
   message: Pick<WAMessage, 'message'>
 ): BaileysMediaInfo | null {
   return mediaInfoFromContent(unwrapBaileysContent(message?.message))
+}
+
+// ============================================================
+// Outbound media (Baileys send paths)
+// ============================================================
+
+export type OutboundMediaKind = 'image' | 'video' | 'document' | 'audio'
+
+/** Per-kind outbound caps (mirrors the audit's Baileys media limits). */
+export const OUTBOUND_MEDIA_MAX_BYTES: Record<OutboundMediaKind, number> = {
+  image: 5 * 1024 * 1024,
+  video: BAILEYS_MEDIA_MAX_BYTES,
+  audio: BAILEYS_MEDIA_MAX_BYTES,
+  document: BAILEYS_MEDIA_MAX_BYTES,
+}
+
+/** Minimal service-role Storage surface used to download stored media. */
+export interface OutboundMediaStorage {
+  from(bucket: string): {
+    download(path: string): Promise<{
+      data?: unknown
+      error?: { message?: string } | null
+    }>
+  }
+}
+
+export interface LoadOutboundMediaArgs {
+  accountId: string
+  link: string
+  kind: OutboundMediaKind
+  storage?: OutboundMediaStorage | null
+  /** Resolves a user-owned object's account for the ownership check. */
+  lookupAccountForUser?: (userId: string) => Promise<string | null>
+  /** Test seam replacing the pinned (SSRF-guarded) fetch. */
+  fetchUrl?: (url: string, maxBytes: number) => Promise<Response>
+}
+
+export interface OutboundMediaResult {
+  buffer: Buffer
+  mimetype: string
+  fileName: string | null
+  source: 'storage' | 'url'
+}
+
+function defaultOutboundMime(kind: OutboundMediaKind): string {
+  switch (kind) {
+    case 'image':
+      return 'image/jpeg'
+    case 'video':
+      return 'video/mp4'
+    case 'audio':
+      return 'audio/ogg'
+    case 'document':
+      return 'application/octet-stream'
+  }
+}
+
+function outboundError(
+  workerCode: WorkerError['code'],
+  message: string,
+  httpStatus: number,
+  failureCode: number | undefined,
+  detail: string,
+  kind: 'media' | 'send' = 'media'
+): WorkerError {
+  const explained = explainBaileysErrorCode(failureCode, {
+    detail,
+    kind,
+  })
+  return new WorkerError(workerCode, message, httpStatus, {
+    failure: {
+      code: explained.code,
+      title: explained.title,
+      details: explained.details,
+    },
+    action: explained.action,
+    retryable: explained.retryable,
+  })
+}
+
+function invalidMediaError(message: string, detail: string): WorkerError {
+  return outboundError('bad_request', message, 400, 400, detail)
+}
+
+function mediaTooLargeError(
+  kind: OutboundMediaKind,
+  limit: number,
+  actual: number
+): WorkerError {
+  const message = `Media exceeds the ${kind} size limit (${limit} bytes)`
+  return outboundError(
+    'bad_request',
+    message,
+    400,
+    413,
+    `${actual} bytes exceeds the ${limit}-byte ${kind} limit`,
+    'media'
+  )
+}
+
+async function storageObjectToBuffer(data: unknown): Promise<Buffer> {
+  if (Buffer.isBuffer(data)) return data
+  if (data instanceof Uint8Array) return Buffer.from(data)
+  if (data instanceof ArrayBuffer) return Buffer.from(data)
+  if (
+    data &&
+    typeof data === 'object' &&
+    'arrayBuffer' in data &&
+    typeof (data as { arrayBuffer: unknown }).arrayBuffer === 'function'
+  ) {
+    const ab = await (data as { arrayBuffer: () => Promise<ArrayBuffer> }).arrayBuffer()
+    return Buffer.from(ab)
+  }
+  throw new Error('Unsupported media storage payload')
+}
+
+async function defaultFetchMediaUrl(
+  url: string,
+  maxBytes: number
+): Promise<Response> {
+  return pinnedFetch(
+    url,
+    { method: 'GET', redirect: 'manual' },
+    { maxResponseBytes: maxBytes }
+  )
+}
+
+function isTooLargeError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const record = err as { name?: unknown; message?: unknown }
+  return (
+    record.name === 'ResponseTooLargeError' ||
+    (typeof record.message === 'string' &&
+      record.message.startsWith('Response is larger than'))
+  )
+}
+
+/**
+ * Resolve an outbound media link to bytes for a Baileys send.
+ *
+ * Stored refs (`/api/media/chat-media/...` and legacy public storage
+ * URLs) are ownership-checked against `accountId` and downloaded with
+ * the worker's service-role storage client. External http(s) URLs are
+ * fetched through the app's SSRF-guarded pinned fetch (`redirect:
+ * 'manual'`, public addresses only, size-capped stream) — never a bare
+ * `fetch`.
+ */
+export async function loadOutboundMedia(
+  args: LoadOutboundMediaArgs
+): Promise<OutboundMediaResult> {
+  const { accountId, kind } = args
+  const link = typeof args.link === 'string' ? args.link.trim() : ''
+  if (!link) {
+    throw invalidMediaError('Media link is required', 'missing media link')
+  }
+  const limit = OUTBOUND_MEDIA_MAX_BYTES[kind]
+
+  const ref = parseMediaUrl(link)
+  if (ref) {
+    const ownerAccount =
+      ref.owner.kind === 'account'
+        ? ref.owner.id
+        : ((await args.lookupAccountForUser?.(ref.owner.id)) ?? null)
+    if (
+      !ownerAccount ||
+      ownerAccount.toLowerCase() !== accountId.toLowerCase()
+    ) {
+      throw invalidMediaError(
+        'Media object belongs to another account',
+        'stored media ownership mismatch'
+      )
+    }
+    if (!args.storage) {
+      throw new WorkerError(
+        'internal',
+        'Worker media storage is not configured'
+      )
+    }
+    let downloaded: { data?: unknown; error?: { message?: string } | null }
+    try {
+      downloaded = await args.storage.from(ref.bucket).download(ref.path)
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err)
+      throw outboundError(
+        'send_failed',
+        `Failed to load media: ${detail}`,
+        502,
+        undefined,
+        detail
+      )
+    }
+    if (downloaded.error || !downloaded.data) {
+      const detail = downloaded.error?.message ?? 'object not found'
+      throw outboundError(
+        'send_failed',
+        `Failed to load media: ${detail}`,
+        502,
+        undefined,
+        detail
+      )
+    }
+    let buffer: Buffer
+    try {
+      buffer = await storageObjectToBuffer(downloaded.data)
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err)
+      throw outboundError(
+        'send_failed',
+        `Failed to load media: ${detail}`,
+        502,
+        undefined,
+        detail
+      )
+    }
+    if (buffer.byteLength === 0) {
+      throw outboundError(
+        'send_failed',
+        'Media file is empty',
+        502,
+        undefined,
+        'empty media object'
+      )
+    }
+    if (buffer.byteLength > limit) {
+      throw mediaTooLargeError(kind, limit, buffer.byteLength)
+    }
+    const reportedType =
+      downloaded.data &&
+      typeof downloaded.data === 'object' &&
+      typeof (downloaded.data as { type?: unknown }).type === 'string'
+        ? normalizeMimeType((downloaded.data as { type: string }).type)
+        : null
+    const mimetype =
+      reportedType && reportedType !== 'application/octet-stream'
+        ? reportedType
+        : (mimeTypeForFileName(ref.path) ?? defaultOutboundMime(kind))
+    return { buffer, mimetype, fileName: null, source: 'storage' }
+  }
+
+  let parsed: URL
+  try {
+    parsed = new URL(link)
+  } catch {
+    throw invalidMediaError(
+      'Media link must be a stored media ref or an http(s) URL',
+      'malformed media URL'
+    )
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw invalidMediaError(
+      'Media link must be a stored media ref or an http(s) URL',
+      `unsupported URL protocol ${parsed.protocol}`
+    )
+  }
+
+  const fetchUrl = args.fetchUrl ?? defaultFetchMediaUrl
+  let response: Response
+  try {
+    response = await fetchUrl(link, limit)
+  } catch (err) {
+    if (isTooLargeError(err)) {
+      throw mediaTooLargeError(kind, limit, limit + 1)
+    }
+    const detail = err instanceof Error ? err.message : String(err)
+    throw outboundError(
+      'send_failed',
+      `Failed to fetch media: ${detail}`,
+      502,
+      undefined,
+      detail
+    )
+  }
+  if (response.status >= 300 && response.status < 400) {
+    throw invalidMediaError(
+      'Media URL redirected — only direct media links are allowed',
+      `HTTP ${response.status} redirect`
+    )
+  }
+  if (!response.ok) {
+    throw outboundError(
+      'send_failed',
+      `Failed to fetch media (HTTP ${response.status})`,
+      502,
+      undefined,
+      `HTTP ${response.status}`
+    )
+  }
+  const declared = Number(response.headers.get('content-length') ?? '')
+  if (Number.isFinite(declared) && declared > limit) {
+    throw mediaTooLargeError(kind, limit, declared)
+  }
+  let buffer: Buffer
+  try {
+    buffer = Buffer.from(await response.arrayBuffer())
+  } catch (err) {
+    if (isTooLargeError(err)) {
+      throw mediaTooLargeError(kind, limit, limit + 1)
+    }
+    const detail = err instanceof Error ? err.message : String(err)
+    throw outboundError(
+      'send_failed',
+      `Failed to read media: ${detail}`,
+      502,
+      undefined,
+      detail
+    )
+  }
+  if (buffer.byteLength === 0) {
+    throw outboundError(
+      'send_failed',
+      'Media file is empty',
+      502,
+      undefined,
+      'empty media response'
+    )
+  }
+  if (buffer.byteLength > limit) {
+    throw mediaTooLargeError(kind, limit, buffer.byteLength)
+  }
+  const headerType = normalizeMimeType(response.headers.get('content-type'))
+  const pathName = (() => {
+    const last = parsed.pathname.split('/').pop() ?? ''
+    try {
+      return decodeURIComponent(last)
+    } catch {
+      return last
+    }
+  })()
+  const mimetype =
+    headerType && headerType !== 'application/octet-stream'
+      ? headerType
+      : (mimeTypeForFileName(pathName) ?? defaultOutboundMime(kind))
+  const fileName = kind === 'document' && pathName ? pathName : null
+  return { buffer, mimetype, fileName, source: 'url' }
 }

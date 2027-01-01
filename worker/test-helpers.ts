@@ -43,6 +43,8 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
     let mode: 'select' | 'update' | 'delete' = 'select'
     let patch: Row | null = null
     let limitCount: number | null = null
+    let countMode = false
+    let headMode = false
 
     const runSelect = () => {
       let matched = rows
@@ -53,8 +55,10 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
     }
 
     const b = {
-      select: () => {
+      select: (_columns?: unknown, opts?: { count?: string; head?: boolean }) => {
         mode = 'select'
+        countMode = opts?.count === 'exact'
+        headMode = Boolean(opts?.head)
         return b
       },
       eq: (col: string, val: unknown) => {
@@ -110,7 +114,15 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
           rows.push(...kept)
           return resolve({ data: null, error: null })
         }
-        return resolve({ data: runSelect(), error: null })
+        const matched = runSelect()
+        if (countMode) {
+          return resolve({
+            data: headMode ? null : matched,
+            count: matched.length,
+            error: null,
+          })
+        }
+        return resolve({ data: matched, error: null })
       },
     }
     return b
@@ -232,6 +244,21 @@ export function createFakeSession(
       timestamp: 1_700_000_201,
     })),
     sendTyping: vi.fn(async () => {}),
+    sendMedia: vi.fn(async () => ({
+      providerMessageId: 'OUT-3',
+      key: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-3', fromMe: true },
+      timestamp: 1_700_000_202,
+    })),
+    sendTemplate: vi.fn(async () => ({
+      providerMessageId: 'OUT-4',
+      key: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-4', fromMe: true },
+      timestamp: 1_700_000_203,
+    })),
+    sendInteractive: vi.fn(async () => ({
+      providerMessageId: 'OUT-5',
+      key: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-5', fromMe: true },
+      timestamp: 1_700_000_204,
+    })),
   }
   return session
 }

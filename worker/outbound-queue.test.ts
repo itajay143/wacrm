@@ -7,6 +7,7 @@ import type { SessionManager } from './session-manager'
 import {
   createFakeSupabase,
   testLogger,
+  type Row,
   type RpcHandler,
 } from './test-helpers'
 
@@ -27,11 +28,13 @@ function setup(
   opts: {
     rpc?: RpcHandler
     rows?: OutboundQueueRow[]
+    tables?: Record<string, Row[]>
     pollIntervalMs?: number
     now?: () => number
   } = {}
 ) {
   const db = createFakeSupabase({
+    tables: opts.tables,
     rpc:
       opts.rpc ??
       ((name) => {
@@ -307,5 +310,242 @@ describe('OutboundQueueConsumer scheduling', () => {
     ctx.consumer.stop()
     await vi.advanceTimersByTimeAsync(5000)
     expect(claims()).toBe(3)
+  })
+})
+
+
+const TEMPLATE_ROW = {
+  id: 'tpl-1',
+  user_id: 'user-1',
+  name: 'promo',
+  category: 'Marketing',
+  language: 'en_US',
+  body_text: 'Hi {{1}}',
+  buttons: [{ type: 'QUICK_REPLY', text: 'Yes' }],
+  created_at: '2027-01-01T00:00:00Z',
+}
+
+function templateQueueRow(
+  overrides: Partial<OutboundQueueRow> = {}
+): OutboundQueueRow {
+  return queueRow({
+    id: 'row-tpl-1',
+    kind: 'template',
+    broadcast_id: 'bc-1',
+    recipient_id: 'rec-1',
+    payload: {
+      version: 1,
+      accountId: 'acc-1',
+      broadcastId: 'bc-1',
+      recipientId: 'rec-1',
+      to: '15551230000',
+      templateName: 'promo',
+      templateLanguage: 'en_US',
+      templateParams: ['Ada'],
+      template: TEMPLATE_ROW,
+      messageParams: { headerText: 'Hello' },
+    },
+    ...overrides,
+  })
+}
+
+function broadcastTables(): Record<string, Row[]> {
+  return {
+    broadcast_recipients: [
+      {
+        id: 'rec-1',
+        broadcast_id: 'bc-1',
+        status: 'pending',
+        sent_at: null,
+        whatsapp_message_id: null,
+        error_message: null,
+      },
+      {
+        id: 'rec-2',
+        broadcast_id: 'bc-1',
+        status: 'pending',
+        sent_at: null,
+        whatsapp_message_id: null,
+        error_message: null,
+      },
+    ],
+    broadcasts: [{ id: 'bc-1', status: 'sending' }],
+    message_templates: [],
+  }
+}
+
+describe('OutboundQueueConsumer template rows (broadcast queue)', () => {
+  it('claims a template row, dispatches rendered parts and updates recipient + broadcast', async () => {
+    const tables = broadcastTables()
+    tables.broadcast_recipients = [tables.broadcast_recipients[0]]
+    const ctx = setup({ rows: [templateQueueRow()], tables })
+    const processed = await ctx.consumer.pollOnce()
+    expect(processed).toBe(1)
+    expect(ctx.manager.send).toHaveBeenCalledWith('acc-1', {
+      accountId: 'acc-1',
+      kind: 'template',
+      to: '15551230000',
+      templateName: 'promo',
+      language: 'en_US',
+      template: TEMPLATE_ROW,
+      params: ['Ada'],
+      messageParams: { headerText: 'Hello' },
+    })
+    expect(completionCalls(ctx.db)).toEqual([
+      expect.objectContaining({
+        p_id: 'row-tpl-1',
+        p_status: 'sent',
+        p_result: expect.objectContaining({ providerMessageId: 'OUT-1' }),
+      }),
+    ])
+    expect(ctx.db.tables.broadcast_recipients[0]).toMatchObject({
+      id: 'rec-1',
+      status: 'sent',
+      sent_at: '2023-11-14T22:13:20.000Z',
+      whatsapp_message_id: 'OUT-1',
+      error_message: null,
+    })
+    expect(ctx.db.tables.broadcasts[0].status).toBe('sent')
+    expect(ctx.db.updates).toContainEqual({
+      table: 'broadcast_recipients',
+      patch: expect.objectContaining({
+        status: 'sent',
+        whatsapp_message_id: 'OUT-1',
+        error_message: null,
+      }),
+      filters: [['id', 'rec-1']],
+    })
+    expect(ctx.db.updates).toContainEqual(
+      expect.objectContaining({
+        table: 'broadcasts',
+        patch: expect.objectContaining({ status: 'sent' }),
+      })
+    )
+  })
+
+  it('reloads the template row from message_templates when the snapshot is null', async () => {
+    const tables = broadcastTables()
+    tables.broadcast_recipients = [tables.broadcast_recipients[0]]
+    tables.message_templates = [{ ...TEMPLATE_ROW, account_id: 'acc-1' }]
+    const row = templateQueueRow()
+    row.payload = {
+      ...(row.payload as Record<string, unknown>),
+      template: null,
+    }
+    const ctx = setup({ rows: [row], tables })
+    const processed = await ctx.consumer.pollOnce()
+    expect(processed).toBe(1)
+    expect(ctx.manager.send).toHaveBeenCalledWith(
+      'acc-1',
+      expect.objectContaining({
+        kind: 'template',
+        templateName: 'promo',
+        template: expect.objectContaining({ id: 'tpl-1', name: 'promo' }),
+      })
+    )
+  })
+
+  it('fails a template row permanently when the template is unavailable', async () => {
+    const tables = broadcastTables()
+    tables.broadcast_recipients = [tables.broadcast_recipients[0]]
+    const row = templateQueueRow()
+    row.payload = {
+      ...(row.payload as Record<string, unknown>),
+      template: null,
+      templateName: 'missing',
+    }
+    const ctx = setup({ rows: [row], tables })
+    const processed = await ctx.consumer.pollOnce()
+    expect(processed).toBe(0)
+    expect(ctx.manager.send).not.toHaveBeenCalled()
+    expect(completionCalls(ctx.db)).toEqual([
+      expect.objectContaining({
+        p_status: 'failed',
+        p_error: 'Template "missing" is not available locally',
+      }),
+    ])
+    expect(ctx.db.tables.broadcast_recipients[0]).toMatchObject({
+      status: 'failed',
+      error_message: 'Template "missing" is not available locally',
+    })
+    expect(ctx.db.tables.broadcasts[0].status).toBe('failed')
+  })
+
+  it('formats mapped Baileys failures on recipient rows', async () => {
+    const tables = broadcastTables()
+    tables.broadcast_recipients = [tables.broadcast_recipients[0]]
+    const ctx = setup({ rows: [templateQueueRow()], tables })
+    ctx.manager.send.mockRejectedValueOnce(
+      new WorkerError('bad_request', 'template render failed')
+    )
+    await ctx.consumer.pollOnce()
+    expect(completionCalls(ctx.db)).toEqual([
+      expect.objectContaining({
+        p_status: 'failed',
+        p_error: 'template render failed',
+      }),
+    ])
+    expect(ctx.db.tables.broadcast_recipients[0]).toMatchObject({
+      status: 'failed',
+      error_message: 'template render failed',
+    })
+  })
+
+  it('requeues retryable failures without touching the recipient and penalizes rate limits', async () => {
+    const tables = broadcastTables()
+    tables.broadcast_recipients = [tables.broadcast_recipients[0]]
+    const ctx = setup({ rows: [templateQueueRow()], tables })
+    const penalizeSpy = vi.spyOn(ctx.pacer, 'penalize')
+    ctx.manager.send.mockRejectedValueOnce(
+      new WorkerError('send_failed', 'rate-overlimit', 502, {
+        failure: {
+          code: 429,
+          title: 'Rate limited by WhatsApp',
+          details: 'Slow down.',
+        },
+        action: 'retry',
+        retryable: true,
+      })
+    )
+    const processed = await ctx.consumer.pollOnce()
+    expect(processed).toBe(0)
+    expect(completionCalls(ctx.db)).toEqual([
+      expect.objectContaining({
+        p_status: 'queued',
+        p_error: '[429] Rate limited by WhatsApp: Slow down.',
+        p_retry_at: '2023-11-14T22:13:25.000Z',
+      }),
+    ])
+    expect(penalizeSpy).toHaveBeenCalledWith('acc-1', 5000)
+    expect(ctx.db.tables.broadcast_recipients[0].status).toBe('pending')
+    expect(ctx.db.tables.broadcasts[0].status).toBe('sending')
+  })
+
+  it('keeps the broadcast sending until every recipient row is done', async () => {
+    const tables = broadcastTables()
+    const second = templateQueueRow({ id: 'row-tpl-2', recipient_id: 'rec-2' })
+    second.payload = {
+      ...(second.payload as Record<string, unknown>),
+      recipientId: 'rec-2',
+    }
+    const ctx = setup({
+      rows: [templateQueueRow(), second],
+      tables,
+    })
+    ctx.manager.send
+      .mockResolvedValueOnce({
+        providerMessageId: 'OUT-1',
+        key: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-1', fromMe: true },
+        timestamp: 1_700_000_200,
+      })
+      .mockRejectedValueOnce(new WorkerError('bad_request', 'bad recipient'))
+    const processed = await ctx.consumer.pollOnce()
+    expect(processed).toBe(1)
+    expect(ctx.db.tables.broadcast_recipients).toEqual([
+      expect.objectContaining({ id: 'rec-1', status: 'sent', whatsapp_message_id: 'OUT-1' }),
+      expect.objectContaining({ id: 'rec-2', status: 'failed', error_message: 'bad recipient' }),
+    ])
+    // One sent, one failed → broadcast is `sent`, not `failed`.
+    expect(ctx.db.tables.broadcasts[0].status).toBe('sent')
   })
 })

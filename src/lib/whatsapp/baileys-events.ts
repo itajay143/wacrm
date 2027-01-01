@@ -99,9 +99,18 @@ export interface BaileysEventContext {
   configOwnerUserId: string
   /** Media resolution for the message, when it carried media. */
   media?: BaileysMediaResolution | null
+  /** Per-message media resolutions keyed by provider message id, for
+   *  batches that mix text and media (worker `messages.upsert`). */
+  mediaByMessageId?: Record<string, BaileysMediaResolution> | null
   /** Stored `interactive_payload` of the quoted message, when the
    *  customer replied to a numbered-text fallback with a number. */
   quotedInteractivePayload?: InteractiveMessagePayload | null
+  /** Per-quoted-message `interactive_payload` map keyed by the quoted
+   *  message's provider id (`contextInfo.stanzaId`). */
+  quotedInteractivePayloadByStanzaId?: Record<
+    string,
+    InteractiveMessagePayload
+  > | null
   /** Clock override (unix ms) for tests. */
   now?: () => number
   /** Process `append` upserts (offline backlog + own echoes) too. */
@@ -276,8 +285,14 @@ export function normalizeBaileysMessage(
     // Numeric reply to a numbered-text interactive fallback (we only
     // treat it as an interactive reply when the quoted message carried
     // an interactive payload — a bare "2" in a normal chat stays text).
-    if (body && ctx.quotedInteractivePayload) {
-      const parsed = parseNumberedInteractiveReply(body, ctx.quotedInteractivePayload)
+    const quotedPayload =
+      (quote.replyToProviderMessageId
+        ? ctx.quotedInteractivePayloadByStanzaId?.[
+            quote.replyToProviderMessageId
+          ]
+        : null) ?? ctx.quotedInteractivePayload
+    if (body && quotedPayload) {
+      const parsed = parseNumberedInteractiveReply(body, quotedPayload)
       if (parsed) {
         return build({
           rawType: 'interactive',
@@ -293,7 +308,8 @@ export function normalizeBaileysMessage(
   // --- Media ----------------------------------------------------------
   const mediaInfo = mediaInfoFromContent(content)
   if (mediaInfo) {
-    const resolved = resolveMediaFields(mediaInfo, ctx.media)
+    const media = ctx.mediaByMessageId?.[id] ?? ctx.media
+    const resolved = resolveMediaFields(mediaInfo, media)
     return build({
       rawType: mediaInfo.rawType,
       contentType: mediaInfo.contentType,

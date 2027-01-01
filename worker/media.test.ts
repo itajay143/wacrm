@@ -8,7 +8,9 @@ vi.mock('baileys', () => ({
 }))
 
 import {
+  OUTBOUND_MEDIA_MAX_BYTES,
   inspectBaileysMedia,
+  loadOutboundMedia,
   persistBaileysInboundMedia,
   type BaileysMediaStorage,
 } from './media'
@@ -428,5 +430,233 @@ describe('worker media → event normalizer hand-off', () => {
       errorTitle: 'Media download failed',
     })
     expect(event?.contentText).toContain('[image — could not be downloaded (gone)]')
+  })
+})
+
+describe('loadOutboundMedia', () => {
+  const OTHER_ACCOUNT = '99999999-8888-7777-6666-555555555555'
+  const USER_ID = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+
+  function fakeDownloadStorage(result?: {
+    data?: unknown
+    error?: { message?: string } | null
+  }) {
+    const downloads: Array<{ bucket: string; path: string }> = []
+    const storage = {
+      from(bucket: string) {
+        return {
+          download: async (path: string) => {
+            downloads.push({ bucket, path })
+            if (result) return result
+            return {
+              data: {
+                type: 'application/pdf',
+                arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+              },
+              error: null,
+            }
+          },
+        }
+      },
+    }
+    return { storage, downloads }
+  }
+
+  it('downloads a stored chat-media ref owned by the account', async () => {
+    const { storage, downloads } = fakeDownloadStorage()
+    const result = await loadOutboundMedia({
+      accountId: ACCOUNT,
+      kind: 'document',
+      link: `/api/media/chat-media/account-${ACCOUNT}/inbound/doc.pdf`,
+      storage,
+    })
+    expect(downloads).toEqual([
+      { bucket: 'chat-media', path: `account-${ACCOUNT}/inbound/doc.pdf` },
+    ])
+    expect(result.source).toBe('storage')
+    expect(result.mimetype).toBe('application/pdf')
+    expect(result.buffer.toString('hex')).toBe('01020304')
+  })
+
+  it('rejects stored media owned by another account', async () => {
+    const { storage, downloads } = fakeDownloadStorage()
+    await expect(
+      loadOutboundMedia({
+        accountId: ACCOUNT,
+        kind: 'document',
+        link: `/api/media/chat-media/account-${OTHER_ACCOUNT}/inbound/doc.pdf`,
+        storage,
+      })
+    ).rejects.toMatchObject({
+      code: 'bad_request',
+      message: expect.stringContaining('another account'),
+    })
+    expect(downloads).toEqual([])
+  })
+
+  it('checks user-owned objects through the profile lookup', async () => {
+    const { storage } = fakeDownloadStorage()
+    const link = `/api/media/flow-media/${USER_ID}/file.pdf`
+    await expect(
+      loadOutboundMedia({
+        accountId: ACCOUNT,
+        kind: 'document',
+        link,
+        storage,
+        lookupAccountForUser: async () => OTHER_ACCOUNT,
+      })
+    ).rejects.toMatchObject({ code: 'bad_request' })
+    const result = await loadOutboundMedia({
+      accountId: ACCOUNT,
+      kind: 'document',
+      link,
+      storage,
+      lookupAccountForUser: async () => ACCOUNT,
+    })
+    expect(result.source).toBe('storage')
+  })
+
+  it('fails clearly when storage is missing or the download errors', async () => {
+    await expect(
+      loadOutboundMedia({
+        accountId: ACCOUNT,
+        kind: 'image',
+        link: `/api/media/chat-media/account-${ACCOUNT}/inbound/x.jpg`,
+        storage: null,
+      })
+    ).rejects.toMatchObject({ code: 'internal' })
+
+    const { storage } = fakeDownloadStorage({
+      data: null,
+      error: { message: 'object not found' },
+    })
+    await expect(
+      loadOutboundMedia({
+        accountId: ACCOUNT,
+        kind: 'image',
+        link: `/api/media/chat-media/account-${ACCOUNT}/inbound/x.jpg`,
+        storage,
+      })
+    ).rejects.toMatchObject({
+      code: 'send_failed',
+      failure: { code: 500, title: 'WhatsApp send failed' },
+    })
+  })
+
+  it('fetches external URLs through the injected pinned fetch and infers MIME', async () => {
+    const fetchUrl = vi.fn(async () => {
+      return new Response(new Uint8Array([9, 8, 7]), {
+        status: 200,
+        headers: { 'content-type': 'image/png; charset=binary' },
+      })
+    })
+    const result = await loadOutboundMedia({
+      accountId: ACCOUNT,
+      kind: 'image',
+      link: 'https://cdn.example.com/path/pic.png',
+      fetchUrl,
+    })
+    expect(fetchUrl).toHaveBeenCalledWith(
+      'https://cdn.example.com/path/pic.png',
+      OUTBOUND_MEDIA_MAX_BYTES.image
+    )
+    expect(result).toMatchObject({
+      source: 'url',
+      mimetype: 'image/png',
+      fileName: null,
+    })
+    expect(result.buffer.toString('hex')).toBe('090807')
+  })
+
+  it('rejects redirects, non-OK responses, bad protocols and empty payloads', async () => {
+    await expect(
+      loadOutboundMedia({
+        accountId: ACCOUNT,
+        kind: 'image',
+        link: 'https://cdn.example.com/a.png',
+        fetchUrl: async () => new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/x' } }),
+      })
+    ).rejects.toMatchObject({ code: 'bad_request', failure: { code: 400 } })
+
+    await expect(
+      loadOutboundMedia({
+        accountId: ACCOUNT,
+        kind: 'image',
+        link: 'https://cdn.example.com/a.png',
+        fetchUrl: async () => new Response('nope', { status: 404 }),
+      })
+    ).rejects.toMatchObject({ code: 'send_failed' })
+
+    await expect(
+      loadOutboundMedia({
+        accountId: ACCOUNT,
+        kind: 'image',
+        link: 'ftp://cdn.example.com/a.png',
+        fetchUrl: async () => new Response('x'),
+      })
+    ).rejects.toMatchObject({ code: 'bad_request' })
+
+    await expect(
+      loadOutboundMedia({
+        accountId: ACCOUNT,
+        kind: 'image',
+        link: 'https://cdn.example.com/a.png',
+        fetchUrl: async () => new Response(new Uint8Array(0), { status: 200 }),
+      })
+    ).rejects.toMatchObject({ code: 'send_failed' })
+
+    await expect(
+      loadOutboundMedia({
+        accountId: ACCOUNT,
+        kind: 'image',
+        link: '   ',
+      })
+    ).rejects.toMatchObject({ code: 'bad_request' })
+  })
+
+  it('enforces per-kind size caps (image 5 MB, others 16 MB)', async () => {
+    const declared = await loadOutboundMedia({
+      accountId: ACCOUNT,
+      kind: 'image',
+      link: 'https://cdn.example.com/big.png',
+      fetchUrl: async () =>
+        new Response(new Uint8Array([1]), {
+          status: 200,
+          headers: { 'content-length': String(OUTBOUND_MEDIA_MAX_BYTES.image + 1) },
+        }),
+    }).catch((e: unknown) => e)
+    expect(declared).toMatchObject({
+      code: 'bad_request',
+      failure: { code: 413, title: 'Message too large' },
+    })
+
+    const bytes = Buffer.alloc(OUTBOUND_MEDIA_MAX_BYTES.image + 1, 1)
+    const measured = await loadOutboundMedia({
+      accountId: ACCOUNT,
+      kind: 'image',
+      link: 'https://cdn.example.com/big.png',
+      fetchUrl: async () => new Response(bytes, { status: 200 }),
+    }).catch((e: unknown) => e)
+    expect(measured).toMatchObject({
+      code: 'bad_request',
+      failure: { code: 413 },
+    })
+  })
+
+  it('uses the URL filename for documents and falls back by kind when MIME is unknown', async () => {
+    const result = await loadOutboundMedia({
+      accountId: ACCOUNT,
+      kind: 'document',
+      link: 'https://cdn.example.com/files/contract.pdf',
+      fetchUrl: async () =>
+        new Response(new Uint8Array([1, 2]), {
+          status: 200,
+          headers: { 'content-type': 'application/octet-stream' },
+        }),
+    })
+    expect(result).toMatchObject({
+      mimetype: 'application/pdf',
+      fileName: 'contract.pdf',
+    })
   })
 })

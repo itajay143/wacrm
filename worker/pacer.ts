@@ -25,6 +25,7 @@ export class TokenBucketPacer {
   private readonly now: () => number
   private readonly sleep: (ms: number) => Promise<void>
   private readonly buckets = new Map<string, Bucket>()
+  private readonly cooldowns = new Map<string, number>()
 
   constructor(options: TokenBucketPacerOptions) {
     this.ratePerSec = Math.max(0.1, options.ratePerSec)
@@ -48,7 +49,25 @@ export class TokenBucketPacer {
     return existing
   }
 
+  /**
+   * Pause an account for `ms` (rate limits / server backoff). The next
+   * `acquire` waits out the cooldown before taking a token.
+   */
+  penalize(key: string, ms: number): void {
+    if (!Number.isFinite(ms) || ms <= 0) return
+    const until = this.now() + ms
+    if (until > (this.cooldowns.get(key) ?? 0)) {
+      this.cooldowns.set(key, until)
+    }
+  }
+
   async acquire(key: string): Promise<void> {
+    const cooldownUntil = this.cooldowns.get(key)
+    if (cooldownUntil !== undefined) {
+      const waitMs = cooldownUntil - this.now()
+      if (waitMs > 0) await this.sleep(waitMs)
+      this.cooldowns.delete(key)
+    }
     // Bounded retries in case the injected clock does not advance while
     // sleeping (tests) — each iteration waits the computed time once.
     for (let guard = 0; guard < 10; guard++) {

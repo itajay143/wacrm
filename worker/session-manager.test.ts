@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { WorkerError } from './errors'
+import type { BaileysSessionDeps } from './session'
 import { SessionManager, snapshotFromRow } from './session-manager'
 import type { WorkerAuthStore } from './auth-store'
 import {
@@ -55,16 +56,20 @@ function setup(
   const publishEvents = vi.fn()
   const sessions = new Map<string, ReturnType<typeof createFakeSession>>()
   const createdArgs: Array<{ accountId: string; ownerUserId: string }> = []
-  const sessionFactory = vi.fn((args: { accountId: string; configOwnerUserId: string }) => {
-    createdArgs.push({
-      accountId: args.accountId,
-      ownerUserId: args.configOwnerUserId,
-    })
-    const session = createFakeSession(args.accountId)
-    opts.onSession?.(session)
-    sessions.set(args.accountId, session)
-    return session as never
-  })
+  const sessionDeps: Array<Record<string, unknown>> = []
+  const sessionFactory = vi.fn(
+    (args: BaileysSessionDeps) => {
+      createdArgs.push({
+        accountId: args.accountId,
+        ownerUserId: args.configOwnerUserId,
+      })
+      sessionDeps.push(args as unknown as Record<string, unknown>)
+      const session = createFakeSession(args.accountId)
+      opts.onSession?.(session)
+      sessions.set(args.accountId, session)
+      return session as never
+    }
+  )
   const manager = new SessionManager({
     config: makeTestConfig(),
     supabase: db.client,
@@ -83,6 +88,7 @@ function setup(
     publishEvents,
     sessions,
     createdArgs,
+    sessionDeps,
     sessionFactory,
     lines,
   }
@@ -461,13 +467,182 @@ describe('SessionManager.send', () => {
     expect(result).toEqual({ providerMessageId: '' })
   })
 
+  it('sends media, templates and interactive messages through the connected session', async () => {
+    const ctx = setup()
+    await ctx.manager.connect('acc-1')
+    const session = ctx.sessions.get('acc-1')!
+    session.status = 'connected'
+
+    const media = await ctx.manager.send('acc-1', {
+      accountId: 'acc-1',
+      kind: 'media',
+      to: '15551230000',
+      mediaKind: 'image',
+      link: '/api/media/chat-media/account-acc-1/inbound/x.jpg',
+      caption: 'Look',
+      filename: 'x.jpg',
+      contextMessageId: 'IN-1',
+      contextKey: { remoteJid: '15551230000@s.whatsapp.net', id: 'IN-1', fromMe: false },
+    })
+    expect(session.sendMedia).toHaveBeenCalledWith({
+      to: '15551230000',
+      kind: 'image',
+      link: '/api/media/chat-media/account-acc-1/inbound/x.jpg',
+      caption: 'Look',
+      filename: 'x.jpg',
+      contextMessageId: 'IN-1',
+      contextKey: { remoteJid: '15551230000@s.whatsapp.net', id: 'IN-1', fromMe: false },
+    })
+    expect(media.providerMessageId).toBe('OUT-3')
+
+    const template = {
+      id: 'tpl-1',
+      user_id: 'user-1',
+      name: 'promo',
+      category: 'Marketing' as const,
+      language: 'en_US',
+      body_text: 'Hi',
+      created_at: '2027-01-01T00:00:00Z',
+    }
+    const tpl = await ctx.manager.send('acc-1', {
+      accountId: 'acc-1',
+      kind: 'template',
+      to: '15551230000',
+      templateName: 'promo',
+      language: 'en_US',
+      template,
+      params: ['Ada'],
+      messageParams: { headerText: 'Hello' },
+    })
+    expect(session.sendTemplate).toHaveBeenCalledWith({
+      to: '15551230000',
+      templateName: 'promo',
+      language: 'en_US',
+      template,
+      params: ['Ada'],
+      messageParams: { headerText: 'Hello' },
+      contextMessageId: undefined,
+    })
+    expect(tpl.providerMessageId).toBe('OUT-4')
+
+    const interactive = await ctx.manager.send('acc-1', {
+      accountId: 'acc-1',
+      kind: 'interactive',
+      to: '15551230000',
+      payload: {
+        kind: 'buttons',
+        body: 'Pick one',
+        buttons: [{ id: 'a', title: 'A' }],
+      },
+      contextMessageId: 'IN-2',
+    })
+    expect(session.sendInteractive).toHaveBeenCalledWith({
+      to: '15551230000',
+      payload: {
+        kind: 'buttons',
+        body: 'Pick one',
+        buttons: [{ id: 'a', title: 'A' }],
+      },
+      contextMessageId: 'IN-2',
+    })
+    expect(interactive.providerMessageId).toBe('OUT-5')
+  })
+
+  it('forwards reaction targetKey to the session', async () => {
+    const ctx = setup()
+    await ctx.manager.connect('acc-1')
+    const session = ctx.sessions.get('acc-1')!
+    session.status = 'connected'
+    await ctx.manager.send('acc-1', {
+      accountId: 'acc-1',
+      kind: 'reaction',
+      to: '15551230000',
+      targetMessageId: 'OUT-9',
+      emoji: '❤️',
+      targetKey: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-9', fromMe: true },
+    })
+    expect(session.sendReaction).toHaveBeenCalledWith({
+      to: '15551230000',
+      targetMessageId: 'OUT-9',
+      emoji: '❤️',
+      targetKey: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-9', fromMe: true },
+    })
+  })
+
+  it('resolves typing targets to a LID JID when the contact has no phone', async () => {
+    const ctx = setup({
+      tables: {
+        messages: [
+          {
+            message_id: 'IN-LID',
+            conversation_id: 'conv-lid',
+            'conversations.account_id': 'acc-1',
+          },
+        ],
+        conversations: [
+          {
+            id: 'conv-lid',
+            account_id: 'acc-1',
+            contact: { phone: null, wa_jid: null, wa_lid: '998877665544@lid' },
+          },
+        ],
+      },
+    })
+    await ctx.manager.connect('acc-1')
+    const session = ctx.sessions.get('acc-1')!
+    session.status = 'connected'
+    await ctx.manager.send('acc-1', {
+      accountId: 'acc-1',
+      kind: 'typing',
+      messageId: 'IN-LID',
+    })
+    expect(session.sendTyping).toHaveBeenCalledWith({ to: '998877665544@lid' })
+  })
+
+  it('wires media/template/quote deps into the session and looks keys up by key id', async () => {
+    const ctx = setup({
+      tables: {
+        messages: [
+          {
+            id: 'm-1',
+            'whatsapp_message_key->>id': 'KEY-ONLY',
+            'conversations.account_id': 'acc-1',
+            whatsapp_message_key: {
+              remoteJid: '15551230000@s.whatsapp.net',
+              id: 'KEY-ONLY',
+              fromMe: false,
+            },
+          },
+        ],
+      },
+    })
+    await ctx.manager.connect('acc-1')
+    const deps = ctx.sessionDeps[0]
+    expect(typeof deps.loadOutboundMedia).toBe('function')
+    expect(typeof deps.loadTemplate).toBe('function')
+    expect(typeof deps.lookupQuotedInteractivePayload).toBe('function')
+    expect(typeof deps.lookupMessageKey).toBe('function')
+    const lookup = deps.lookupMessageKey as (
+      accountId: string,
+      providerMessageId: string
+    ) => Promise<Record<string, unknown> | null>
+    await expect(lookup('acc-1', 'KEY-ONLY')).resolves.toEqual({
+      remoteJid: '15551230000@s.whatsapp.net',
+      id: 'KEY-ONLY',
+      fromMe: false,
+    })
+  })
+
   it('rejects unknown send kinds', async () => {
     const ctx = setup()
     await ctx.manager.connect('acc-1')
     const session = ctx.sessions.get('acc-1')!
     session.status = 'connected'
     await expect(
-      ctx.manager.send('acc-1', { accountId: 'acc-1', kind: 'media' } as never)
+      ctx.manager.send('acc-1', {
+        accountId: 'acc-1',
+        kind: 'carrier-pigeon',
+      } as never)
     ).rejects.toMatchObject({ code: 'bad_request' })
   })
 })

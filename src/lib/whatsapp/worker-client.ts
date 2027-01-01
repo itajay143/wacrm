@@ -10,6 +10,7 @@ import type {
   SessionCommandType,
   WorkerApiResponse,
   WorkerErrorCode,
+  WorkerFailure,
   WorkerHealthResponse,
   WorkerSendRequest,
   WorkerSendResult,
@@ -17,15 +18,33 @@ import type {
   WorkerSessionStatusResponse,
 } from './worker-protocol'
 
+export interface WorkerClientErrorOptions {
+  failure?: WorkerFailure | null
+  action?: string | null
+  retryable?: boolean | null
+}
+
 export class WorkerClientError extends Error {
   readonly code: WorkerErrorCode
   readonly httpStatus: number
+  /** Provider failure classification `{ code, title, details }`, when supplied. */
+  readonly failure: WorkerFailure | null
+  readonly action: string | null
+  readonly retryable: boolean | null
 
-  constructor(code: WorkerErrorCode, message: string, httpStatus: number) {
+  constructor(
+    code: WorkerErrorCode,
+    message: string,
+    httpStatus: number,
+    options: WorkerClientErrorOptions = {}
+  ) {
     super(message)
     this.name = 'WorkerClientError'
     this.code = code
     this.httpStatus = httpStatus
+    this.failure = options.failure ?? null
+    this.action = options.action ?? null
+    this.retryable = options.retryable ?? null
   }
 }
 
@@ -106,7 +125,11 @@ export async function workerRequest<T>(
       payload && payload.ok === false
         ? payload.error
         : { code: 'internal' as WorkerErrorCode, message: `Worker returned HTTP ${response.status}` }
-    throw new WorkerClientError(error.code, error.message, response.status)
+    throw new WorkerClientError(error.code, error.message, response.status, {
+      failure: error.failure ?? null,
+      action: error.action ?? null,
+      retryable: error.retryable ?? null,
+    })
   }
   return payload as T
 }

@@ -19,6 +19,10 @@ import {
 } from '@/lib/whatsapp/engine-send'
 import { supabaseAdmin } from './admin-client'
 import { getT } from '@/lib/i18n/translate'
+import {
+  checkFreeFormSendGuardrail,
+  windowExpiredMessage,
+} from '@/lib/whatsapp/session-window'
 
 const t = getT('LibErrors')
 
@@ -44,10 +48,11 @@ export async function loadAccountMetaCredentials(
   phoneNumberId: string
   accessToken: string
   provider: WhatsAppProvider
+  enforce24hWindow: boolean | null
 }> {
   const { data: config, error: configErr } = await db
     .from('whatsapp_config')
-    .select('provider, phone_number_id, access_token')
+    .select('provider, phone_number_id, access_token, enforce_24h_window')
     .eq('account_id', accountId)
     .single()
   if (configErr || !config) {
@@ -63,6 +68,7 @@ export async function loadAccountMetaCredentials(
         ? decrypt(config.access_token)
         : '',
     provider,
+    enforce24hWindow: config.enforce_24h_window ?? null,
   }
 }
 
@@ -87,6 +93,24 @@ async function engineSendBase(
 
   const creds = await loadAccountMetaCredentials(db, args.accountId)
   const transport = await getTransport(args.accountId, { credentials: creds })
+
+  // Flows only send free-form messages (text/media/interactive); enforce
+  // the resolved 24-hour guardrail server-side like the send core.
+  const { data: conversation } = await db
+    .from('conversations')
+    .select('last_inbound_at')
+    .eq('id', args.conversationId)
+    .eq('account_id', args.accountId)
+    .maybeSingle()
+  const guardrail = checkFreeFormSendGuardrail({
+    provider: transport.provider,
+    enforce24hWindow: creds.enforce24hWindow,
+    messageType: 'text',
+    lastInboundAt: conversation?.last_inbound_at ?? null,
+  })
+  if (!guardrail.allowed) {
+    throw new Error(windowExpiredMessage(transport.provider))
+  }
 
   const outcome = await sendWithPhoneVariants(
     db,

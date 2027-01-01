@@ -24,6 +24,17 @@ vars; no database container is included.
    docker compose --env-file .env.local up --build -d
    ```
 
+   The `worker` service is in the opt-in Compose profile `whatsapp-web`,
+   so plain `up` starts only `app` (Cloud API accounts need only the
+   app). Start the worker with the profile enabled, or name it
+   explicitly:
+
+   ```bash
+   docker compose --env-file .env.local --profile whatsapp-web up --build -d
+   # or
+   docker compose --env-file .env.local up --build -d app worker
+   ```
+
 3. The app is served on [http://localhost:3000](http://localhost:3000)
    (publish it elsewhere with `HOST_PORT=8080` in `.env.local`).
 
@@ -80,7 +91,10 @@ vars; no database container is included.
 
 `docker-compose.yml` also defines a `worker` service built from the same
 repository (`Dockerfile` target `worker`, entrypoint
-`node dist/worker/index.mjs`). It owns one long-lived Baileys socket per
+`node dist/worker/index.mjs`). It sits in the opt-in Compose profile
+`whatsapp-web` — plain `docker compose up` starts only `app`; enable the
+profile (`--profile whatsapp-web`) or name `worker` explicitly to start
+it. It owns one long-lived Baileys socket per
 account on the `baileys` provider, holds sessions across app deploys and
 talks to the app over the internal Compose network only. See
 [WhatsApp Web (Baileys) provider](./whatsapp-web-baileys.md) for the

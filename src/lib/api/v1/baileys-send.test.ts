@@ -83,7 +83,11 @@ interface DbOptions {
 }
 
 function fakeDb(options: DbOptions = {}): SupabaseClient {
-  const conversation = { id: 'cv-1', contact: options.contact ?? CONTACT };
+  const conversation = {
+    id: 'cv-1',
+    contact: options.contact ?? CONTACT,
+    last_inbound_at: new Date().toISOString(),
+  };
   return {
     from(table: string) {
       const builder: Record<string, unknown> = {

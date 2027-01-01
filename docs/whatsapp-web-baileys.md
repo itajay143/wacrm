@@ -191,8 +191,10 @@ replica only** (with a startup warning and a DB lease).
   payloads (rendered template snapshot, sanitized params, idempotency
   key) and writes `whatsapp_outbound_queue` rows. For `baileys` accounts
   `POST /api/whatsapp/broadcast` and `/resume` enqueue recipients and
-  return `202` (`/resume` with scope `failed` / `cancelled` re-queues
-  those recipients); `POST /api/whatsapp/broadcast/{id}/queue` enqueues
+  return `202` (`/resume` accepts `scope: 'pending' | 'failed' | 'all'`
+  and rejects any other value with 400 `invalid_scope`; `force: true`
+  cancels active queue rows for the broadcast before re-queuing);
+  `POST /api/whatsapp/broadcast/{id}/queue` enqueues
   the broadcast's pending recipients (idempotent, capped per call) and
   `GET` reports queue depth and recipient counts; the wizard hook and
   broadcast detail page poll the queue instead of driving browser
@@ -470,8 +472,12 @@ For `baileys` accounts the browser no longer drives batches:
   counts. `POST /api/whatsapp/broadcast/{id}/queue` enqueues the
   broadcast's pending recipients (idempotent, capped per call;
   un-sendable phones are stamped failed); `GET` returns queue depth and
-  recipient counts. Re-queuing failed or cancelled recipients goes
-  through `/resume` with `scope: 'failed' | 'cancelled'`.
+  recipient counts. Re-queuing failed recipients goes through `/resume`
+  with `scope: 'failed'` (`pending` and `all` are also accepted; unknown
+  scopes return 400 `invalid_scope`). There is no cancel endpoint or
+  `cancelled` recipient status: to clear a stuck in-flight pass, resume
+  with `force: true`, which cancels the broadcast's active queue rows and
+  re-queues the selected recipients.
 - The worker's outbound queue claims rows with a lease, paces per
   account (`WHATSAPP_SEND_RATE_PER_SEC` / `WHATSAPP_SEND_BURST`),
   retries retryable failures with exponential backoff and fails

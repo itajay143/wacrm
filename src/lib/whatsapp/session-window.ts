@@ -96,3 +96,48 @@ export function resolveWindowGuardrail(
     provider: config.provider,
   };
 }
+
+export interface FreeFormSendGuardrailInput extends WindowGuardrailConfig {
+  /** Message type being sent. Templates reopen the window and are exempt. */
+  messageType: string;
+  /** Conversation's `last_inbound_at` (null/undefined = no customer message). */
+  lastInboundAt?: string | Date | null;
+  now?: Date;
+  env?: Record<string, string | undefined>;
+}
+
+export interface FreeFormSendGuardrailDecision {
+  allowed: boolean;
+  reason?: 'window_expired';
+}
+
+/**
+ * Server-side counterpart of the inbox composer gate: decide whether a
+ * free-form (non-template) send may leave the account. Shared by the
+ * dashboard/API v1 send core, Flows, automations and AI auto-reply so
+ * the resolved guardrail holds on every outbound path, not just the UI.
+ */
+export function checkFreeFormSendGuardrail(
+  input: FreeFormSendGuardrailInput,
+): FreeFormSendGuardrailDecision {
+  if (input.messageType === 'template') return { allowed: true };
+  const guardrail = resolveWindowGuardrail(
+    { provider: input.provider, enforce24hWindow: input.enforce24hWindow },
+    input.env,
+  );
+  if (!guardrail.enforced) return { allowed: true };
+  const state = customerServiceWindowState(
+    input.lastInboundAt,
+    input.now,
+    guardrail.windowMs,
+  );
+  if (state.expired) return { allowed: false, reason: 'window_expired' };
+  return { allowed: true };
+}
+
+/** Provider-aware copy for a server-rejected out-of-window send. */
+export function windowExpiredMessage(provider: WhatsAppProvider): string {
+  return provider === 'cloud_api'
+    ? 'The 24-hour customer service window has expired — send an approved template to reopen the conversation.'
+    : 'The 24-hour customer service window has expired — send a template to reopen the conversation.';
+}

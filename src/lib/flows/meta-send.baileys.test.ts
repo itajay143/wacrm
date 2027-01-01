@@ -33,6 +33,7 @@ const h = vi.hoisted(() => ({
     sendInteractiveList: vi.fn(),
   },
   decryptThrows: false,
+  lastInboundAt: new Date().toISOString() as string | null,
 }));
 
 vi.mock('@/lib/whatsapp/encryption', () => ({
@@ -64,7 +65,8 @@ vi.mock('./admin-client', () => ({
       };
       b.maybeSingle = async () => {
         if (table === 'contacts') return { data: h.contact, error: null };
-        if (table === 'conversations') return { data: { id: 'conv-1' }, error: null };
+        if (table === 'conversations')
+          return { data: { id: 'conv-1', last_inbound_at: h.lastInboundAt }, error: null };
         return { data: null, error: null };
       };
       b.single = async () => {
@@ -98,6 +100,7 @@ const KEY = {
 
 beforeEach(() => {
   h.decryptThrows = false;
+  h.lastInboundAt = new Date().toISOString();
   h.inserted = [];
   h.sent = [];
   h.contact = {
@@ -195,6 +198,7 @@ describe('flows engine sends — Baileys key persistence', () => {
       provider: 'baileys',
       phoneNumberId: '',
       accessToken: '',
+      enforce24hWindow: null,
     });
   });
 
@@ -224,5 +228,28 @@ describe('flows engine sends — Baileys key persistence', () => {
       provider: 'cloud_api',
     });
     expect(h.inserted[0]).not.toHaveProperty('whatsapp_message_key');
+  });
+});
+
+describe('flows engine sends — 24-hour guardrail', () => {
+  it('rejects a free-form send outside the customer-service window', async () => {
+    h.lastInboundAt = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+    await expect(
+      engineSendText({ ...ARGS, text: 'Too late' }),
+    ).rejects.toThrow(/24-hour customer service window/);
+    expect(h.sent).toHaveLength(0);
+    expect(h.inserted).toHaveLength(0);
+  });
+
+  it('allows a free-form send when the account switched the guardrail off', async () => {
+    h.lastInboundAt = null;
+    h.config = {
+      provider: 'baileys',
+      phone_number_id: null,
+      access_token: null,
+      enforce_24h_window: false,
+    };
+    await engineSendText({ ...ARGS, text: 'Allowed' });
+    expect(h.sent).toHaveLength(1);
   });
 });

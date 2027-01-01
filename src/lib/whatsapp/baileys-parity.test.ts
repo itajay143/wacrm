@@ -81,7 +81,7 @@ function makeDb(): SupabaseClient {
           };
         }
         if (table === 'conversations') {
-          return { data: { id: 'cv-1' }, error: null };
+          return { data: { id: 'cv-1', last_inbound_at: new Date().toISOString() }, error: null };
         }
         return { data: null, error: null };
       };
@@ -341,6 +341,7 @@ describe('Baileys parity — AI auto-reply typing', () => {
       phoneNumberId: '',
       accessToken: '',
       provider: 'baileys',
+      enforce24hWindow: null,
     });
 
     // Mirrors auto-reply.ts showTypingIndicator: credentials → transport → sendTyping.

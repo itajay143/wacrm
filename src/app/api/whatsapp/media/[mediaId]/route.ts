@@ -7,6 +7,7 @@ import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit
 import { getT } from '@/lib/i18n/translate'
 import { mediaProxyHeaders } from '@/lib/media/proxy-response-headers'
 import { isMetaMediaId } from '@/lib/whatsapp/meta-media-url'
+import { normalizeProvider } from '@/lib/whatsapp/transport'
 
 const t = getT('Api')
 
@@ -54,14 +55,33 @@ export async function GET(
       )
     }
 
-    // WhatsApp Web (Baileys) accounts have no Meta access token and no
-    // Meta-hosted media ids — their inbound media lives in chat-media and
-    // is served through /api/media. Old Meta pointers cannot be fetched.
+    // Legacy Meta media proxy: only Cloud API accounts have a Meta
+    // token and Meta-hosted media ids. WhatsApp Web (Baileys) inbound
+    // media lives in chat-media and is served through /api/media, so
+    // this route refuses non-Cloud-API accounts instead of attempting a
+    // Graph download with a missing or retained rollback token.
+    if (normalizeProvider(config.provider) !== 'cloud_api') {
+      return NextResponse.json(
+        { error: t('media.legacyUnavailable'), code: 'legacy_media_unsupported' },
+        { status: 410 },
+      )
+    }
     if (!config.access_token) {
-      return NextResponse.json({ error: t('media.notFound') }, { status: 404 })
+      return NextResponse.json(
+        { error: t('common.whatsappNotConfigured') },
+        { status: 400 },
+      )
     }
 
-    const accessToken = decrypt(config.access_token)
+    let accessToken: string
+    try {
+      accessToken = decrypt(config.access_token)
+    } catch {
+      return NextResponse.json(
+        { error: t('media.legacyUnavailable'), code: 'legacy_media_unsupported' },
+        { status: 410 },
+      )
+    }
 
     // Get the download URL from Meta
     const mediaInfo = await getMediaUrl({ mediaId, accessToken })

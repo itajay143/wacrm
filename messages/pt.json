@@ -515,8 +515,8 @@
     },
     "templatePicker": {
       "sendTemplate": "Enviar modelo",
-      "fillPlaceholders": "Preencha as variáveis para visualizar este modelo. A Meta exige um valor para cada variável.",
-      "pickTemplate": "Escolha um modelo aprovado do WhatsApp para enviar a este contato.",
+      "fillPlaceholders": "Preencha as variáveis para visualizar este modelo. Todas as variáveis devem ter um valor.",
+      "pickTemplate": "Escolha um modelo do WhatsApp para enviar a este contato.",
       "noApprovedTemplates": "Nenhum modelo aprovado",
       "noApprovedTemplatesHint": "Crie um modelo no Gerenciador do WhatsApp da Meta, aguarde a aprovação e depois sincronize-o em Configurações → Modelos.",
       "preview": "Pré-visualização",
@@ -3146,6 +3146,7 @@
       "deleteFailed": "Falha ao excluir a configuração",
       "noConfigShort": "Nenhuma configuração do WhatsApp salva ainda.",
       "tokenUndecryptable": "Não é possível descriptografar o token de acesso salvo — provavelmente a ENCRYPTION_KEY mudou. Informe o token novamente para corrigir.",
+      "notMetaProvider": "O diagnóstico de registro da Meta se aplica apenas a contas Cloud API. Esta conta usa WhatsApp Web (Baileys) — gerencie a sessão em Configurações → WhatsApp.",
       "phoneCheckFailed": "Falha na verificação dos dados do número: {message}",
       "wabaNoApps": "O WABA não tem apps inscritos. Salve a configuração novamente para inscrevê-lo.",
       "wabaCheckFailed": "Falha na verificação da inscrição do WABA: {message}",
@@ -3155,15 +3156,16 @@
     "media": {
       "idRequired": "O ID da mídia é obrigatório",
       "fetchFailed": "Falha ao buscar a mídia",
-      "notFound": "Mídia não encontrada"
+      "notFound": "Mídia não encontrada",
+      "legacyUnavailable": "Este link de mídia legado da Meta está disponível apenas para contas Cloud API — a mídia do WhatsApp Web (Baileys) é servida em /api/media."
     },
     "react": {
       "idEmojiRequired": "message_id e emoji são obrigatórios",
       "messageNotFound": "Mensagem não encontrada",
       "notSent": "Não é possível reagir a uma mensagem que não foi enviada ao WhatsApp",
       "contactNoPhone": "O contato não tem número de telefone nem ID de usuário do WhatsApp",
-      "unknownMetaError": "Erro desconhecido da API da Meta",
-      "metaError": "Erro da API da Meta: {message}",
+      "unknownMetaError": "Erro desconhecido da API do WhatsApp",
+      "metaError": "Erro da API do WhatsApp: {message}",
       "dbDeleteFailed": "Reação enviada, mas falhou ao removê-la localmente",
       "dbUpsertFailed": "Reação enviada, mas falhou ao salvá-la localmente",
       "invalidEmoji": "emoji deve ser um único emoji"

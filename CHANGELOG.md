@@ -87,10 +87,10 @@ behave exactly as before.
   localized numbered-text fallback, inbound button/list/numeric reply
   normalization), `baileys-errors.ts` (send/disconnect/rate-limit
   failures → `error_code`/`error_title`/`error_details` + explanation)
-  and `interactive-limits.ts`. See the wiring status in
-  `docs/whatsapp-web-baileys.md`: the worker normalizer/queue and
-  `transport-baileys.ts` still need the post-merge wiring pass for
-  media, template and interactive sends.
+  and `interactive-limits.ts`. The post-merge wiring (`bce53ab`) connects
+  the worker normalizer/queue and `transport-baileys.ts` for media,
+  template and interactive sends — see the wiring status in
+  `docs/whatsapp-web-baileys.md`.
 - **Local templates** (Phase 4): migration 079 adds
   `message_templates.source` (`meta` / `local`); for `baileys` accounts
   template submit/edit/delete store local `APPROVED` rows with no Meta
@@ -103,8 +103,9 @@ behave exactly as before.
   recipients into `whatsapp_outbound_queue` for `baileys` accounts;
   `POST /api/whatsapp/broadcast` and `/resume` return `202` with queued
   counts; `POST/GET /api/whatsapp/broadcast/{id}/queue` enqueues the
-  broadcast's pending recipients and reports progress (failed/cancelled
-  recipients re-queue through `/resume`); the wizard hook and detail
+  broadcast's pending recipients and reports progress (failed recipients
+  re-queue through `/resume` with scope `pending`/`failed`/`all`;
+  `force: true` cancels active queue rows before re-queuing); the wizard hook and detail
   page poll queue status. Cloud API accounts keep the existing
   browser/Meta path.
 - **Provider-aware 24-hour guardrail** (Phase 4): `session-window.ts`,
@@ -130,10 +131,10 @@ behave exactly as before.
 - Outbound sends (composer, API v1, reactions, broadcasts, automations,
   flows, AI replies) go through a provider-neutral transport resolved
   from `whatsapp_config.provider`; `cloud_api` remains the default and
-  `baileys` sends text/reactions/typing through the worker. Media,
-  template and interactive messages over `baileys` return a clear
-  `baileys_unsupported` (501) error until the wiring pass lands —
-  never a silent fallback to Meta.
+  `baileys` sends text/media/template/interactive/reactions/typing
+  through the worker. Message kinds the Baileys transport cannot send
+  fail with a clear `baileys_unsupported` (501) error — never a silent
+  fallback to Meta.
 - Inbound webhook body processing lives in a shared, provider-neutral
   pipeline used by both the Meta webhook and the worker events route.
 - The public API, outbound webhooks and MCP server are provider-neutral:
@@ -141,8 +142,8 @@ behave exactly as before.
   WhatsApp Web key id), templates resolve from the account's library
   (Meta-approved for Cloud API, locally stored for WhatsApp Web), the
   24-hour window is a product guardrail and WhatsApp Web broadcasts are
-  queued for the worker's paced queue (template dispatch completes with
-  the wiring pass). Endpoints, field names, envelopes, webhook events
+  queued for the worker's paced queue (the worker renders and dispatches
+  template rows). Endpoints, field names, envelopes, webhook events
   and MCP tool names/arguments/return shapes are unchanged.
 - Pinned `baileys` 7.4.0, `qrcode` 1.5.4 and `pg` 8.23.1; CI audits
   production dependencies. Added `esbuild` as a dev dependency for the

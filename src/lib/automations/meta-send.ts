@@ -26,6 +26,10 @@ import { extractTemplateVariables } from '@/lib/whatsapp/template-validators'
 import type { SendTimeParams } from '@/lib/whatsapp/template-send-builder'
 import { supabaseAdmin } from './admin-client'
 import { getT } from '@/lib/i18n/translate'
+import {
+  checkFreeFormSendGuardrail,
+  windowExpiredMessage,
+} from '@/lib/whatsapp/session-window'
 
 const t = getT('LibErrors')
 
@@ -139,6 +143,26 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
 
   const provider = normalizeProvider(config.provider);
   const transport = await getTransport(input.accountId, { config })
+
+  // Server-side 24-hour guardrail for free-form automation sends; templates
+  // reopen the window and are always allowed.
+  if (input.kind !== 'template') {
+    const { data: conversation } = await db
+      .from('conversations')
+      .select('last_inbound_at')
+      .eq('id', input.conversationId)
+      .eq('account_id', input.accountId)
+      .maybeSingle()
+    const guardrail = checkFreeFormSendGuardrail({
+      provider,
+      enforce24hWindow: config.enforce_24h_window,
+      messageType: input.kind,
+      lastInboundAt: conversation?.last_inbound_at ?? null,
+    })
+    if (!guardrail.allowed) {
+      throw new Error(windowExpiredMessage(provider))
+    }
+  }
 
   // Local template row. For Cloud API a missing row is fine: Meta still
   // sends by template name and we just can't reconstruct the text the

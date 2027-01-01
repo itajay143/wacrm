@@ -16,7 +16,7 @@ const CONFIG = { account_id: 'acc-1', user_id: 'admin-1' };
 function makeSupabaseStub(
   selectResult: SelectResult = { data: [{ id: 'row-1' }], error: null },
   opts: {
-    configRows?: { account_id: string; user_id: string }[];
+    configRows?: { account_id: string; user_id: string; provider?: string | null }[];
     configError?: { message: string };
     insertError?: { message: string; code?: string } | null;
     retrySelectResult?: SelectResult;
@@ -299,6 +299,22 @@ describe('handleTemplateWebhookChange — status update', () => {
     );
     expect(calls[0].filter).toEqual({ column: 'waba_id', value: 'WABA-1' });
     expect(calls[1].accountIds).toEqual(['acc-1', 'acc-2']);
+  });
+
+  it('ignores a Baileys account that retains the WABA id for rollback', async () => {
+    const { stub, calls } = makeSupabaseStub(undefined, {
+      configRows: [{ ...CONFIG, provider: 'baileys' }],
+    });
+    await handleTemplateWebhookChange(
+      {
+        field: 'message_template_status_update',
+        value: { event: 'APPROVED', message_template_id: '12345' },
+        wabaId: 'WABA-1',
+        signer: SINGLE_APP,
+      },
+      stub,
+    );
+    expect(calls.map((c) => c.table)).toEqual(['whatsapp_config']);
   });
 
   it('writes nothing when the account lookup fails', async () => {

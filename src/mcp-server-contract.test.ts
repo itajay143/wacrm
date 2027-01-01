@@ -184,6 +184,58 @@ describe('MCP server provider-neutral wording', () => {
   });
 });
 
+describe('stale pre-wiring docs stay corrected', () => {
+  const troubleshooting = read(ROOT, 'docs', 'whatsapp-connection-troubleshooting.md');
+  const changelog = read(ROOT, 'CHANGELOG.md');
+  const baileysGuide = read(ROOT, 'docs', 'whatsapp-web-baileys.md');
+  const rollout = read(ROOT, 'docs', 'whatsapp-web-baileys-rollout.md');
+  const dockerDocs = read(ROOT, 'docs', 'docker.md');
+
+  it('troubleshooting no longer claims sends/inbound media await a wiring pass', () => {
+    expect(troubleshooting).not.toMatch(/wiring-status-after-phases-14/);
+    expect(troubleshooting).not.toMatch(/until the post-merge wiring pass/i);
+    expect(troubleshooting).not.toMatch(/text-only event normalizer/i);
+    expect(troubleshooting).not.toMatch(/wiring pass lands/i);
+  });
+
+  it('CHANGELOG no longer says media/template/interactive await the wiring pass', () => {
+    expect(changelog).not.toMatch(/until the wiring pass lands/i);
+    expect(changelog).not.toMatch(/still need the post-merge wiring pass/i);
+    expect(changelog).not.toMatch(/template dispatch completes with\s+the wiring pass/i);
+  });
+
+  it('broadcast docs no longer claim a cancelled resume scope or cancel endpoint', () => {
+    expect(baileysGuide).not.toMatch(/scope: 'failed' \| 'cancelled'/);
+    expect(baileysGuide).not.toMatch(/`cancelled` re-queues/);
+    expect(baileysGuide).not.toMatch(/failed or cancelled recipients/i);
+    expect(changelog).not.toMatch(/failed\/cancelled/);
+    expect(rollout).not.toMatch(/cancel\/stop on disconnect/i);
+    expect(rollout).not.toMatch(/Cancel a broadcast if needed/i);
+    expect(baileysGuide).toContain("scope: 'pending' | 'failed' | 'all'");
+  });
+
+  it('rollout §10.2 uses real columns and lists Meta-only surfaces', () => {
+    expect(rollout).not.toMatch(/`messages\.whatsapp_message_id` as an opaque provider id/);
+    expect(rollout).toMatch(/`messages\.message_id` is the opaque provider id/);
+    expect(rollout).toContain('broadcast_recipients.whatsapp_message_id');
+    expect(rollout).toContain('app_secret_binding');
+    expect(rollout).toContain('mirror_inbound_media');
+    expect(rollout).toContain('enforce_24h_window');
+    expect(rollout).toContain('pending_message_statuses.wamid');
+    expect(rollout).toContain('whatsapp_auth_creds');
+  });
+
+  it('docs/docker.md documents the opt-in whatsapp-web worker profile', () => {
+    expect(dockerDocs).toContain('whatsapp-web');
+    expect(dockerDocs).toMatch(/profile/i);
+  });
+
+  it('public-api.md documents server-side guardrail enforcement and window_expired', () => {
+    expect(publicApiDocs).toContain('window_expired');
+    expect(publicApiDocs).toMatch(/Enforced server-side/i);
+  });
+});
+
 describe('MCP package manifests stay in sync', () => {
   it('package.json, server.json and the runtime banner agree on the version', () => {
     const pkg = JSON.parse(read(MCP, 'package.json')) as { version: string };

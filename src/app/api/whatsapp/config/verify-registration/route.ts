@@ -8,6 +8,7 @@ import {
 } from '@/lib/whatsapp/meta-api'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { getT } from '@/lib/i18n/translate'
+import { normalizeProvider } from '@/lib/whatsapp/transport'
 
 const t = getT('Api')
 
@@ -62,6 +63,20 @@ export async function GET() {
       live: false,
       checks: { config_exists: false },
       message: t('whatsappConfig.noConfigShort'),
+    })
+  }
+
+  // Meta registration diagnostics are Cloud-API-only. A Baileys account
+  // has no Meta registration lifecycle (and may retain a rollback token
+  // that must not be decrypted or sent to Graph here).
+  if (normalizeProvider(config.provider) !== 'cloud_api') {
+    return NextResponse.json({
+      live: false,
+      checks: {
+        config_exists: true,
+        meta_registration_applicable: false,
+      },
+      message: t('whatsappConfig.notMetaProvider'),
     })
   }
 

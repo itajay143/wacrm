@@ -26,6 +26,7 @@ const h = vi.hoisted(() => ({
     sendText: vi.fn(),
     sendTemplate: vi.fn(),
   },
+  lastInboundAt: new Date().toISOString() as string | null,
 }));
 
 vi.mock('@/lib/whatsapp/encryption', () => ({
@@ -54,7 +55,8 @@ vi.mock('./admin-client', () => ({
       };
       b.maybeSingle = async () => {
         if (table === 'contacts') return { data: h.contact, error: null };
-        if (table === 'conversations') return { data: { id: 'conv-1' }, error: null };
+        if (table === 'conversations')
+          return { data: { id: 'conv-1', last_inbound_at: h.lastInboundAt }, error: null };
         return { data: null, error: null };
       };
       b.single = async () => {
@@ -98,6 +100,7 @@ const TEMPLATE_ROW = {
 };
 
 beforeEach(() => {
+  h.lastInboundAt = new Date().toISOString();
   h.inserted = [];
   h.sent = [];
   h.templates = [];
@@ -253,5 +256,24 @@ describe('automation engine sends — Baileys', () => {
     ).rejects.toThrow();
     expect(h.transport.sendTemplate).not.toHaveBeenCalled();
     expect(h.inserted).toHaveLength(0);
+  });
+});
+
+describe('automation engine sends — 24-hour guardrail', () => {
+  it('rejects free-form text outside the window but still allows templates', async () => {
+    h.lastInboundAt = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+    await expect(
+      engineSendText({ ...ARGS, text: 'Too late' }),
+    ).rejects.toThrow(/24-hour customer service window/);
+    expect(h.sent).toHaveLength(0);
+
+    h.templates = [{ ...TEMPLATE_ROW, account_id: 'acct-1' }];
+    await engineSendTemplate({
+      ...ARGS,
+      templateName: 'order_update',
+      language: 'en_US',
+      params: ['Ada'],
+    });
+    expect(h.sent[0]).toMatchObject({ method: 'sendTemplate' });
   });
 });

@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   contentLength: 3 as number | null,
   openError: null as Error | null,
   accessToken: 'enc-token' as string | null,
+  provider: 'cloud_api' as string | null,
 }))
 
 vi.mock('next/server', () => ({
@@ -48,7 +49,7 @@ vi.mock('@/lib/flows/admin-client', () => ({
     from: () => ({
       select: () => ({
         eq: () => ({
-          single: async () => ({ data: { access_token: h.accessToken }, error: null }),
+          single: async () => ({ data: { access_token: h.accessToken, provider: h.provider }, error: null }),
           maybeSingle: async () => ({ data: { access_token: h.accessToken }, error: null }),
         }),
       }),
@@ -99,6 +100,7 @@ beforeEach(() => {
   h.contentLength = 3
   h.openError = null
   h.accessToken = 'enc-token'
+  h.provider = 'cloud_api'
 })
 
 describe('GET /api/whatsapp/media/[mediaId]', () => {
@@ -173,11 +175,17 @@ describe('GET /api/whatsapp/media/[mediaId]', () => {
     expect(await res.text()).toBe('abc')
   })
 
-  it('returns 404 (not a Meta fetch) for accounts without a Meta access token (WhatsApp Web)', async () => {
+  it('returns 410 for WhatsApp Web (Baileys) accounts without calling Meta', async () => {
+    h.provider = 'baileys'
+    const res = await call()
+    expect(res.status).toBe(410)
+    expect(await res.json()).toMatchObject({ code: 'legacy_media_unsupported' })
+  })
+
+  it('returns 400 for Cloud API accounts missing a Meta access token', async () => {
     h.accessToken = null
     const res = await call()
-    expect(res.status).toBe(404)
-    expect(await res.json()).toEqual({ error: 'Media not found' })
+    expect(res.status).toBe(400)
   })
 
   it('returns a generic 500 without the upstream error text', async () => {

@@ -40,6 +40,7 @@ import {
   templateStatusFromWebhookEvent,
 } from './template-status-normalize'
 import type { WebhookSigner } from './webhook-signature'
+import { normalizeProvider } from './transport'
 
 const TEMPLATE_WEBHOOK_FIELDS = new Set([
   'message_template_status_update',
@@ -126,6 +127,7 @@ export async function handleTemplateWebhookChange(
 
 interface WabaConfig extends AppBindingConfig {
   user_id: string
+  provider?: string | null
 }
 
 interface TemplateEvent {
@@ -172,6 +174,10 @@ async function findConfigsForWaba(event: TemplateEvent): Promise<WabaConfig[]> {
 
   const signedConfigs: WabaConfig[] = []
   for (const config of data as WabaConfig[]) {
+    // Meta template events are Cloud-API-only. A Baileys account may
+    // retain rollback Meta identifiers (waba_id/app secret), and those
+    // deliveries must not mutate its local template library.
+    if (normalizeProvider(config.provider) !== 'cloud_api') continue
     if (await isSignedByAccountApp(event.supabase, config, event.signer)) {
       signedConfigs.push(config)
     }

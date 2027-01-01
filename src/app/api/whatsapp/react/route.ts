@@ -182,7 +182,7 @@ export async function POST(request: Request) {
       }
       const message =
         err instanceof Error ? err.message : t('react.unknownMetaError');
-      console.error('[whatsapp/react] Meta send failed:', message);
+      console.error('[whatsapp/react] WhatsApp API send failed:', message);
       return NextResponse.json(
         { error: t('react.metaError', { message }) },
         { status: 502 },

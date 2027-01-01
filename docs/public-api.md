@@ -239,8 +239,11 @@ accounts. Don't parse it or assume a prefix — use it only as the
 correlation id for status updates, replies and webhooks.
 
 Domain error codes beyond the table above: `whatsapp_not_configured`
-(400), `meta_error` (502 — the request reached the WhatsApp provider and
-it rejected the send; the code name is kept for both providers),
+(400), `window_expired` (403 — the account enforces the 24-hour
+guardrail and the conversation's customer-service window has expired;
+send a `template` instead), `meta_error` (502 — the request reached the
+WhatsApp provider and it rejected the send; the code name is kept for
+both providers),
 `whatsapp_provider_unavailable` (503 — the worker for a WhatsApp Web
 account is down or unreachable), `whatsapp_not_connected` (503 — the
 WhatsApp Web session is not connected), `baileys_error` (400/409/502 —
@@ -420,15 +423,16 @@ API hides the choice behind the same contract:
   `POST /api/v1/messages` and `template_not_found` (400) for
   `POST /api/v1/broadcasts`; a corrupt row fails with
   `template_malformed` (500).
-- **24-hour guardrail.** The dashboard keeps its 24-hour
-  customer-service timer and template gate for both providers by default
-  (per-account `whatsapp_config.enforce_24h_window`, global
-  `WHATSAPP_ENFORCE_24H_WINDOW`). The public API itself does not reject
-  free-form `text`/media sends after 24 hours: on `cloud_api` Meta
-  rejects them (`meta_error`), while on `baileys` the message is
-  delivered because WhatsApp Web does not enforce the window. Treat the
-  24-hour rule as a product guardrail and use `template` to start a
-  conversation.
+- **24-hour guardrail.** Enforced server-side for both providers by
+  default in every shared send path (dashboard composer, `POST
+  /api/v1/messages`, Flows, automations and AI auto-reply): free-form
+  `text`/media/interactive sends outside the conversation's 24-hour
+  customer-service window are rejected with `window_expired` (403). The
+  inbox timer/template gate mirrors the same resolution (per-account
+  `whatsapp_config.enforce_24h_window`, global
+  `WHATSAPP_ENFORCE_24H_WINDOW`); `cloud_api` always stays enforced,
+  while a `baileys` account can switch the product guardrail off. Send a
+  `template` (always allowed) to reopen a conversation.
 - **Broadcasts.** `POST /api/v1/broadcasts` persists the broadcast and
   its recipients and returns `202` for both providers. `cloud_api`
   accounts fan out in the background; `baileys` accounts enqueue the

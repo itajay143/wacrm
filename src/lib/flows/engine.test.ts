@@ -85,6 +85,14 @@ vi.mock("./meta-send", () => ({
   engineSendInteractiveList: h.sendList,
 }));
 
+const automations = vi.hoisted(() => ({
+  runAutomationsForTrigger: vi.fn(async () => undefined),
+}));
+
+vi.mock("@/lib/automations/engine", () => ({
+  runAutomationsForTrigger: automations.runAutomationsForTrigger,
+}));
+
 import {
   dispatchInboundToFlows,
   matchReplyId,
@@ -653,6 +661,7 @@ describe("handoff node note interpolation (GAP-49)", () => {
     ];
     h.state.events = [];
     h.state.updates = [];
+    automations.runAutomationsForTrigger.mockClear();
   });
 
   it("renders captured vars into the handoff event note", async () => {
@@ -666,5 +675,83 @@ describe("handoff node note interpolation (GAP-49)", () => {
         payload: { note: "Escalate for Alice", assigned_to: "agent-9" },
       }),
     );
+  });
+
+  it("pauses AI auto-reply and fires conversation_assigned on handoff", async () => {
+    await dispatch(text("Alice"));
+
+    expect(h.state.updates).toContainEqual({
+      table: "conversations",
+      row: expect.objectContaining({
+        status: "pending",
+        ai_autoreply_disabled: true,
+        assigned_agent_id: "agent-9",
+      }),
+    });
+    expect(automations.runAutomationsForTrigger).toHaveBeenCalledTimes(1);
+    expect(automations.runAutomationsForTrigger).toHaveBeenCalledWith({
+      accountId: "acct-1",
+      triggerType: "conversation_assigned",
+      contactId: "ct-1",
+      context: { conversation_id: "cv-1", agent_id: "agent-9" },
+    });
+  });
+
+  it("pauses AI auto-reply without firing conversation_assigned when no assignee is set", async () => {
+    h.state.nodes = [
+      {
+        id: "n1",
+        flow_id: "flow-1",
+        node_key: "ask_name",
+        node_type: "collect_input",
+        config: {
+          prompt_text: "What's your name?",
+          var_key: "name",
+          next_node_key: "handoff",
+        },
+      },
+      {
+        id: "n2",
+        flow_id: "flow-1",
+        node_key: "handoff",
+        node_type: "handoff",
+        config: { note: "Escalate for {{vars.name}}" },
+      },
+    ];
+
+    const result = await dispatch(text("Alice"));
+
+    expect(result).toMatchObject({ consumed: true, outcome: "handed_off" });
+    const convUpdate = h.state.updates.find((u) => u.table === "conversations");
+    expect(convUpdate?.row).toMatchObject({
+      status: "pending",
+      ai_autoreply_disabled: true,
+    });
+    expect(convUpdate?.row).not.toHaveProperty("assigned_agent_id");
+    expect(automations.runAutomationsForTrigger).not.toHaveBeenCalled();
+  });
+
+  it("pauses AI auto-reply when the fallback policy hands off", async () => {
+    h.state.activeRuns = [{ ...RUN, current_node_key: "choose", vars: {} }];
+    h.state.flows = [
+      {
+        ...FLOW,
+        fallback_policy: {
+          ...FLOW.fallback_policy,
+          on_unknown_reply: "handoff",
+        },
+      },
+    ];
+    h.state.nodes = nodesEndingIn("choose");
+
+    const result = await dispatch(text("huh?"));
+
+    expect(result).toMatchObject({ consumed: true, outcome: "handed_off" });
+    const convUpdate = h.state.updates.find((u) => u.table === "conversations");
+    expect(convUpdate?.row).toMatchObject({
+      status: "pending",
+      ai_autoreply_disabled: true,
+    });
+    expect(automations.runAutomationsForTrigger).not.toHaveBeenCalled();
   });
 });

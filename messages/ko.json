@@ -1408,7 +1408,7 @@
         "tagLabel": "태그",
         "modeLabel": "모드",
         "modes": {
-          "round_robin": "순차 배정",
+          "round_robin": "첫 번째 멤버",
           "specific": "특정 상담원"
         },
         "agentLabel": "상담원",
@@ -1561,6 +1561,9 @@
         "varKeyHelp": "다음과 같이 이후 프롬프트와 인계 메모에서 참조할 수 있습니다",
         "advanceAfterCapture": "수집 후 다음 진행",
         "internalNote": "내부 메모 (인계받는 상담원용)",
+        "assignToLabel": "담당자 배정(선택)",
+        "assignToPlaceholder": "팀원 선택…",
+        "unassignedQueue": "미배정 대기열 (모든 상담원이 처리 가능)",
         "endNodeHelp": "종료 노드입니다. 러너가 이 노드에 도달하면 실행이 완료로 표시됩니다. 추가 설정이 필요 없습니다.",
         "bodyText": "본문 텍스트",
         "footerText": "푸터 (선택, 60자)",
@@ -3062,7 +3065,7 @@
       "headerEmpty": "헤더 {kind}이(가) 비어 있습니다.",
       "headerTooLarge": "헤더 {kind}의 크기가 Meta의 제한인 {max} MB를 초과합니다.",
       "headerTextValueRequired": "헤더 텍스트 변수 {var}에 값이 필요합니다 — headerText를 전달하세요.",
-      "mediaHeaderSendSource": "{type} 헤더는 전송 시 미디어 링크나 id가 필요합니다 — 템플릿에 header_media_url을 설정하거나 headerMediaUrl/headerMediaId를 전달하세요.",
+      "mediaHeaderSendSource": "{type} 헤더는 전송 시 미디어 링크가 필요합니다 — 템플릿에 header_media_url을 설정하거나 headerMediaUrl을 전달하세요.",
       "bodyValuesMissing": "본문에 변수가 {count}개 있지만 값은 {got}개만 제공되었습니다.",
       "urlButtonParamRequired": "URL 버튼 #{n}이(가) {var}을(를) 사용합니다 — buttonParams[{index}] 값이 필요합니다.",
       "localMediaHeaderRequiresUrl": "{type} 헤더에는 미디어 URL(header_media_url)이 필요합니다."

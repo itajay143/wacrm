@@ -46,6 +46,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { createClient } from "@/lib/supabase/client";
 import { uploadAccountMedia, MEDIA_MAX_BYTES } from "@/lib/storage/upload-media";
 import { slugify, type BuilderNode } from "../shared";
 import { NextNodeRow, NodeKeySelect, TextRow } from "./fields";
@@ -198,11 +199,10 @@ export function NodeConfigForm({
 
     case "handoff":
       return (
-        <TextRow
-          label={t("internalNote")}
-          value={(cfg as { note?: string }).note ?? ""}
-          onChange={(v) => onUpdateConfig({ note: v })}
-          rows={2}
+        <HandoffForm
+          cfg={cfg as HandoffCfg}
+          onUpdateConfig={onUpdateConfig}
+          t={t}
         />
       );
 
@@ -213,6 +213,93 @@ export function NodeConfigForm({
         </p>
       );
   }
+}
+
+// ============================================================
+// handoff
+// ============================================================
+
+const UNASSIGNED_VALUE = "__unassigned__";
+
+interface HandoffCfg {
+  note?: string;
+  assign_to?: string;
+}
+
+interface TeamProfile {
+  id: string;
+  user_id: string;
+  full_name: string | null;
+}
+
+function useTeamProfiles(): TeamProfile[] {
+  const [profiles, setProfiles] = useState<TeamProfile[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    const supabase = createClient();
+    supabase
+      .from("profiles")
+      .select("id, user_id, full_name")
+      .order("full_name")
+      .then(({ data, error }) => {
+        if (cancelled || error) return;
+        setProfiles((data as TeamProfile[] | null) ?? []);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return profiles;
+}
+
+function HandoffForm({
+  cfg,
+  onUpdateConfig,
+  t,
+}: {
+  cfg: HandoffCfg;
+  onUpdateConfig: (patch: Record<string, unknown>) => void;
+  t: ReturnType<typeof useTranslations>;
+}) {
+  const profiles = useTeamProfiles();
+  const assignTo = cfg.assign_to ?? "";
+  return (
+    <>
+      <div>
+        <label className="mb-1 block text-xs text-muted-foreground">
+          {t("assignToLabel")}
+        </label>
+        <Select
+          value={assignTo || UNASSIGNED_VALUE}
+          onValueChange={(v) =>
+            onUpdateConfig({
+              assign_to: v === UNASSIGNED_VALUE ? undefined : v,
+            })
+          }
+        >
+          <SelectTrigger className="bg-muted">
+            <SelectValue placeholder={t("assignToPlaceholder")} />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={UNASSIGNED_VALUE}>
+              {t("unassignedQueue")}
+            </SelectItem>
+            {profiles.map((p) => (
+              <SelectItem key={p.id} value={p.user_id}>
+                {p.full_name || p.user_id}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <TextRow
+        label={t("internalNote")}
+        value={cfg.note ?? ""}
+        onChange={(v) => onUpdateConfig({ note: v })}
+        rows={2}
+      />
+    </>
+  );
 }
 
 // ============================================================
@@ -841,23 +928,23 @@ function SetTagForm({
 
 /**
  * Shared loader for both `condition` (subject=tag) and `set_tag`.
- * Falls back to raw UUID input if the endpoint is absent on older
- * deployments — the form remains authorable in that case.
+ * Reads the account's tags through the RLS-scoped Supabase client —
+ * the same source contacts, inbox and automations use. Falls back to
+ * raw UUID input when the account has no tags or the query fails.
  */
 function useUserTags(): UserTag[] {
   const [tags, setTags] = useState<UserTag[]>([]);
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch("/api/tags").catch(() => null);
-        if (!res || !res.ok) return;
-        const json = (await res.json()) as { tags?: UserTag[] };
-        if (!cancelled) setTags(json.tags ?? []);
-      } catch {
-        // Tags endpoint absent — caller falls back to raw input.
-      }
-    })();
+    const supabase = createClient();
+    supabase
+      .from("tags")
+      .select("id, name, color")
+      .order("name")
+      .then(({ data, error }) => {
+        if (cancelled || error) return;
+        setTags((data as UserTag[] | null) ?? []);
+      });
     return () => {
       cancelled = true;
     };

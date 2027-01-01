@@ -2,6 +2,7 @@ import type { AccountRole } from "@/lib/auth/roles";
 import type { InteractiveMessagePayload } from "@/lib/whatsapp/interactive";
 import type { ContactReferralSource } from "@/lib/contacts/referral-source";
 import type { ProviderMessageKey, WhatsAppProvider } from "@/lib/whatsapp/events";
+import type { ProviderSendPartResult } from "@/lib/whatsapp/send-result";
 
 export type {
   InteractiveMessagePayload,
@@ -263,6 +264,9 @@ export interface Message {
   /** Baileys message key `{ remoteJid, id, fromMe, participant? }`
    *  (migration 080); null for Cloud API rows. */
   whatsapp_message_key?: ProviderMessageKey | null;
+  /** Every part result for a multi-part template send (migration 086);
+   *  null/absent for single-part sends. */
+  whatsapp_message_parts?: ProviderSendPartResult[] | null;
   status: MessageStatus;
   created_at: string;
   reply_to_message_id?: string;
@@ -486,6 +490,9 @@ export interface BroadcastRecipient {
    * Added in migration 003.
    */
   whatsapp_message_id?: string;
+  /** Every part's provider message id for a multi-part template send
+   *  (migration 086); null/absent for single-part sends. */
+  whatsapp_message_ids?: string[] | null;
   /**
    * Positional body values for this recipient's template send
    * ({{1}}, {{2}}, …), frozen when the broadcast was planned so a

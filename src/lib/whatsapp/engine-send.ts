@@ -11,6 +11,8 @@ import { assertConversationInAccount } from '@/lib/whatsapp/conversation-scope';
 import { getT } from '@/lib/i18n/translate';
 import type { ProviderMessageKey } from '@/lib/whatsapp/events';
 import type { ProviderSendResult } from '@/lib/whatsapp/transport';
+import type { ProviderSendPartResult } from '@/lib/whatsapp/send-result';
+import { normalizeMessageParts } from '@/lib/whatsapp/message-keys';
 import { applyPendingMessageStatuses } from '@/lib/whatsapp/message-status-sync';
 
 const t = getT('LibErrors');
@@ -66,6 +68,8 @@ export interface EngineSendOutcome {
   whatsappMessageId: string;
   /** Baileys message key when the provider returned one; null for Cloud API. */
   key: ProviderMessageKey | null;
+  /** Every part's result for a multi-part template send, in send order. */
+  parts: ProviderSendPartResult[];
 }
 
 /**
@@ -107,6 +111,7 @@ export async function sendWithPhoneVariants(
   return {
     whatsappMessageId: result?.providerMessageId ?? '',
     key: result?.key ?? null,
+    parts: normalizeMessageParts(result?.parts),
   };
 }
 
@@ -137,9 +142,15 @@ export async function persistBotMessage(
   // send path does, so bot/flow messages do not stay stuck at `sent`.
   const waMessageId =
     typeof args.row.message_id === 'string' ? args.row.message_id : '';
-  if (waMessageId) {
+  const partIds = normalizeMessageParts(args.row.whatsapp_message_parts).map(
+    (part) => part.providerMessageId
+  );
+  const statusIds = [
+    ...new Set([waMessageId, ...partIds].filter(Boolean)),
+  ];
+  for (const statusId of statusIds) {
     try {
-      await applyPendingMessageStatuses(db, args.accountId, waMessageId);
+      await applyPendingMessageStatuses(db, args.accountId, statusId);
     } catch (err) {
       console.warn(
         '[engine-send] applying pending message statuses failed:',

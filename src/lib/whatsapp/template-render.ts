@@ -20,8 +20,9 @@
 //
 // The output is a plain ordered `parts` list so `transport-baileys` can
 // dispatch each part through its own `sock.sendMessage` primitives and
-// return the first part's provider message id. This module is pure: no
-// Supabase, no network, no Next.js runtime — the worker can import it
+// return every part's provider id/key (the first part also fills the
+// top-level result for single-part compatibility). This module is pure:
+// no Supabase, no network, no Next.js runtime — the worker can import it
 // directly to render broadcast queue items.
 // ============================================================
 

@@ -43,15 +43,34 @@ export async function applyBroadcastRecipientStatus(
   if (event.status === 'read') update.read_at = event.occurredAt;
   if (event.failure) update.error_message = failureMessage(event.failure);
 
-  const { data: owned, error: lookupError } = await db
+  const columns = 'id, broadcasts!inner(account_id)';
+  const { data: primaryOwned, error: lookupError } = await db
     .from('broadcast_recipients')
-    .select('id, broadcasts!inner(account_id)')
+    .select(columns)
     .eq('whatsapp_message_id', event.whatsappMessageId)
     .eq('broadcasts.account_id', accountId);
 
   if (lookupError) {
     console.error('Error finding broadcast recipient for status:', lookupError);
     return 'error';
+  }
+  let owned = primaryOwned;
+  if (!owned || owned.length === 0) {
+    // Multi-part template sends store every part id on the recipient;
+    // a later part's receipt still maps back to the same recipient row.
+    const byParts = await db
+      .from('broadcast_recipients')
+      .select(columns)
+      .contains('whatsapp_message_ids', [event.whatsappMessageId])
+      .eq('broadcasts.account_id', accountId);
+    if (byParts.error) {
+      console.error(
+        'Error finding broadcast recipient for multi-part status:',
+        byParts.error
+      );
+      return 'error';
+    }
+    owned = byParts.data;
   }
   if (!owned || owned.length === 0) return 'skipped';
 

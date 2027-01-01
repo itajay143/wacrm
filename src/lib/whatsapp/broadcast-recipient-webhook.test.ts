@@ -12,6 +12,7 @@ interface FakeRow {
   status: string;
   sent_at: string | null;
   whatsapp_message_id?: string;
+  whatsapp_message_ids?: string[];
   account_id?: string;
 }
 
@@ -24,9 +25,14 @@ function makeDb(rows: FakeRow[], options: { failUpdate?: boolean; failLookup?: b
       return {
         select: (columns: string) => {
           latestQuery.columns = columns;
+          let containsFilter: { column: string; values: unknown[] } | null = null;
           const chain = {
             eq: (column: string, value: unknown) => {
               latestQuery[column] = value;
+              return chain;
+            },
+            contains: (column: string, values: unknown[]) => {
+              containsFilter = { column, values };
               return chain;
             },
             order: (column: string, opts: { ascending: boolean }) => {
@@ -41,11 +47,29 @@ function makeDb(rows: FakeRow[], options: { failUpdate?: boolean; failLookup?: b
                   ? { data: null, error: { message: 'boom' } }
                   : {
                       data: rows
-                        .filter(
-                          (r) =>
-                            r.whatsapp_message_id === latestQuery.whatsapp_message_id &&
-                            (r.account_id ?? 'acc-1') === latestQuery['broadcasts.account_id']
-                        )
+                        .filter((r) => {
+                          if (
+                            (r.account_id ?? 'acc-1') !==
+                            latestQuery['broadcasts.account_id']
+                          ) {
+                            return false;
+                          }
+                          if (containsFilter) {
+                            const actual = (r as unknown as Record<string, unknown>)[
+                              containsFilter.column
+                            ];
+                            return (
+                              Array.isArray(actual) &&
+                              containsFilter.values.every((value) =>
+                                actual.includes(value as string)
+                              )
+                            );
+                          }
+                          return (
+                            r.whatsapp_message_id ===
+                            latestQuery.whatsapp_message_id
+                          );
+                        })
                         .map((r) => ({ id: r.id })),
                       error: null,
                     }
@@ -113,6 +137,29 @@ describe('applyBroadcastRecipientStatus', () => {
     expect(updates[0].filters).toEqual({ id: ['r1'] });
     expect(updates[0].allowed).toEqual(['pending', 'sent', 'delivered']);
     expect(updates[0].patch).toEqual({ status: 'read', read_at: '2026-10-16T11:00:00.000Z' });
+  });
+
+  it('maps a later template part id through whatsapp_message_ids', async () => {
+    const { db, updates } = makeDb([
+      {
+        id: 'r1',
+        status: 'sent',
+        sent_at: null,
+        whatsapp_message_id: 'wamid.1',
+        whatsapp_message_ids: ['wamid.1', 'wamid.2'],
+      },
+    ]);
+    await expect(
+      applyBroadcastRecipientStatus(db, 'acc-1', {
+        ...event('delivered'),
+        whatsappMessageId: 'wamid.2',
+      })
+    ).resolves.toBe('updated');
+    expect(updates[0].filters).toEqual({ id: ['r1'] });
+    expect(updates[0].patch).toEqual({
+      status: 'delivered',
+      delivered_at: '2026-10-16T11:00:00.000Z',
+    });
   });
 
   it('is a no-op when a concurrent webhook already advanced the row', async () => {

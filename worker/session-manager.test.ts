@@ -662,6 +662,69 @@ describe('SessionManager.send', () => {
     })
   })
 
+  it('resolves keys and interactive prompts for later template parts', async () => {
+    const ctx = setup({
+      tables: {
+        messages: [
+          {
+            id: 'm-2',
+            'conversations.account_id': 'acc-1',
+            message_id: 'PART-1',
+            whatsapp_message_key: {
+              remoteJid: '15551230000@s.whatsapp.net',
+              id: 'PART-1',
+              fromMe: true,
+            },
+            whatsapp_message_parts: [
+              {
+                providerMessageId: 'PART-1',
+                key: {
+                  remoteJid: '15551230000@s.whatsapp.net',
+                  id: 'PART-1',
+                  fromMe: true,
+                },
+              },
+              {
+                providerMessageId: 'PART-2',
+                key: {
+                  remoteJid: '15551230000@s.whatsapp.net',
+                  id: 'PART-2',
+                  fromMe: true,
+                },
+              },
+            ],
+            interactive_payload: {
+              kind: 'buttons',
+              body: 'Pick one',
+              buttons: [{ id: 'quick_reply_1', title: 'One' }],
+            },
+          },
+        ],
+      },
+    })
+    await ctx.manager.connect('acc-1')
+    const deps = ctx.sessionDeps[0]
+    const lookup = deps.lookupMessageKey as (
+      accountId: string,
+      providerMessageId: string
+    ) => Promise<Record<string, unknown> | null>
+    await expect(lookup('acc-1', 'PART-2')).resolves.toEqual({
+      remoteJid: '15551230000@s.whatsapp.net',
+      id: 'PART-2',
+      fromMe: true,
+    })
+    const lookupPrompt = deps.lookupQuotedInteractivePayload as (
+      accountId: string,
+      providerMessageId: string
+    ) => Promise<Record<string, unknown> | null>
+    const prompt = await lookupPrompt('acc-1', 'PART-2')
+    expect(prompt).toEqual({
+      kind: 'buttons',
+      body: 'Pick one',
+      buttons: [{ id: 'quick_reply_1', title: 'One' }],
+    })
+  })
+
   it('rejects unknown send kinds', async () => {
     const ctx = setup()
     await ctx.manager.connect('acc-1')

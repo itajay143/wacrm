@@ -1156,6 +1156,48 @@ describe('BaileysSession outbound Phase 3/4 sends', () => {
     expect(mediaContent.caption).toContain('Reply with a number')
   })
 
+  it('returns every part key/id for a successful multi-part template send', async () => {
+    ctx.sock.sendMessage
+      .mockResolvedValueOnce({
+        key: { remoteJid: '15551230000@s.whatsapp.net', id: 'TPL-A', fromMe: true },
+        messageTimestamp: 1_700_000_200,
+      })
+      .mockResolvedValueOnce({
+        key: { remoteJid: '15551230000@s.whatsapp.net', id: 'TPL-B', fromMe: true },
+        messageTimestamp: 1_700_000_201,
+      })
+    const result = await ctx.session.sendTemplate({
+      to: '15551230000',
+      templateName: 'long-promo',
+      template: {
+        id: 'tpl-long',
+        user_id: 'user-1',
+        name: 'long-promo',
+        category: 'Marketing',
+        language: 'en',
+        header_type: 'image',
+        header_media_url: '/api/media/chat-media/account-acc-1/inbound/promo.jpg',
+        body_text: 'x'.repeat(1100),
+        created_at: '2027-01-01T00:00:00Z',
+      },
+    })
+    expect(ctx.sock.sendMessage).toHaveBeenCalledTimes(2)
+    expect(result.providerMessageId).toBe('TPL-A')
+    expect(result.key?.id).toBe('TPL-A')
+    expect(result.parts).toEqual([
+      {
+        providerMessageId: 'TPL-A',
+        key: { remoteJid: '15551230000@s.whatsapp.net', id: 'TPL-A', fromMe: true },
+        timestamp: 1_700_000_200,
+      },
+      {
+        providerMessageId: 'TPL-B',
+        key: { remoteJid: '15551230000@s.whatsapp.net', id: 'TPL-B', fromMe: true },
+        timestamp: 1_700_000_201,
+      },
+    ])
+  })
+
   it('marks a multi-part template failure after the first part as partial and non-retryable', async () => {
     ctx.sock.sendMessage
       .mockResolvedValueOnce({

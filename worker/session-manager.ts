@@ -29,7 +29,10 @@ import {
 } from '../src/lib/whatsapp/worker-protocol'
 import { isLidJid, isPnJid, normalizeJid, parseJid } from '../src/lib/whatsapp/jid'
 import { normalizeProvider } from '../src/lib/whatsapp/provider'
-import { storedInteractivePayload } from '../src/lib/whatsapp/message-keys'
+import {
+  messagePartForProviderId,
+  storedInteractivePayload,
+} from '../src/lib/whatsapp/message-keys'
 import { normalizePhone, phoneFromJid } from '../src/lib/whatsapp/phone-utils'
 import { resolveTemplateRow } from '../src/lib/whatsapp/template-body'
 import { resolveBaileysSendTarget } from '../src/lib/whatsapp/wa-identity'
@@ -297,9 +300,22 @@ export class SessionManager {
       .eq('conversations.account_id', accountId)
       .limit(1)
       .maybeSingle()
-    if (byKey.error || !byKey.data) return null
+    if (byKey.error) return null
+    if (byKey.data) {
+      return storedInteractivePayload(
+        byKey.data as { interactive_payload?: unknown }
+      )
+    }
+    const byPart = await this.supabase
+      .from('messages')
+      .select(select)
+      .contains('whatsapp_message_parts', [{ providerMessageId: providerId }])
+      .eq('conversations.account_id', accountId)
+      .limit(1)
+      .maybeSingle()
+    if (byPart.error || !byPart.data) return null
     return storedInteractivePayload(
-      byKey.data as { interactive_payload?: unknown }
+      byPart.data as { interactive_payload?: unknown }
     )
   }
 
@@ -674,7 +690,8 @@ export class SessionManager {
     accountId: string,
     providerMessageId: string
   ) {
-    const select = 'whatsapp_message_key, conversations!inner(account_id)'
+    const select =
+      'whatsapp_message_key, whatsapp_message_parts, conversations!inner(account_id)'
     const { data, error } = await this.supabase
       .from('messages')
       .select(select)
@@ -683,10 +700,17 @@ export class SessionManager {
       .limit(1)
       .maybeSingle()
     if (!error && data) {
-      const parsed = parseStoredMessageKey(
-        (data as { whatsapp_message_key?: unknown }).whatsapp_message_key
-      )
+      const row = data as {
+        whatsapp_message_key?: unknown
+        whatsapp_message_parts?: unknown
+      }
+      const parsed = parseStoredMessageKey(row.whatsapp_message_key)
       if (parsed) return parsed
+      const part = messagePartForProviderId(
+        row.whatsapp_message_parts,
+        providerMessageId
+      )
+      if (part?.key) return part.key
     }
     const byKey = await this.supabase
       .from('messages')
@@ -695,9 +719,27 @@ export class SessionManager {
       .eq('conversations.account_id', accountId)
       .limit(1)
       .maybeSingle()
-    if (byKey.error || !byKey.data) return null
-    return parseStoredMessageKey(
-      (byKey.data as { whatsapp_message_key?: unknown }).whatsapp_message_key
+    if (!byKey.error && byKey.data) {
+      const parsed = parseStoredMessageKey(
+        (byKey.data as { whatsapp_message_key?: unknown }).whatsapp_message_key
+      )
+      if (parsed) return parsed
+    }
+    const byPart = await this.supabase
+      .from('messages')
+      .select(select)
+      .contains('whatsapp_message_parts', [{ providerMessageId }])
+      .eq('conversations.account_id', accountId)
+      .limit(1)
+      .maybeSingle()
+    if (byPart.error || !byPart.data) return null
+    const row = byPart.data as {
+      whatsapp_message_key?: unknown
+      whatsapp_message_parts?: unknown
+    }
+    return (
+      messagePartForProviderId(row.whatsapp_message_parts, providerMessageId)?.key ??
+      parseStoredMessageKey(row.whatsapp_message_key)
     )
   }
 

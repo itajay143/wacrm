@@ -43,9 +43,10 @@ async function findAccountMessages(
   accountId: string,
   wamid: string,
 ): Promise<AccountMessage[] | null> {
+  const columns = 'id, conversation_id, status, conversations!inner(account_id)'
   const { data, error } = await db
     .from('messages')
-    .select('id, conversation_id, status, conversations!inner(account_id)')
+    .select(columns)
     .eq('message_id', wamid)
     .eq('conversations.account_id', accountId)
 
@@ -53,7 +54,24 @@ async function findAccountMessages(
     console.error('[message-status] message lookup failed:', error.message)
     return null
   }
-  return (data ?? []) as AccountMessage[]
+  if (data && data.length > 0) return data as AccountMessage[]
+
+  // Multi-part template sends persist every part's result on the
+  // message row; a later part's receipt maps back to the same row.
+  const { data: partRows, error: partError } = await db
+    .from('messages')
+    .select(columns)
+    .contains('whatsapp_message_parts', [{ providerMessageId: wamid }])
+    .eq('conversations.account_id', accountId)
+
+  if (partError) {
+    console.error(
+      '[message-status] multi-part message lookup failed:',
+      partError.message,
+    )
+    return null
+  }
+  return (partRows ?? []) as AccountMessage[]
 }
 
 async function advanceMessages(

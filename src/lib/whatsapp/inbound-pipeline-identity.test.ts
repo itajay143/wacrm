@@ -156,12 +156,30 @@ function makeDb(): SupabaseClient {
                   }
                   return builder
                 },
+                contains: (col: string, val: unknown) => {
+                  filters.push([col, val])
+                  return builder
+                },
                 maybeSingle: async () => {
                   const match = h.state.messages.find((row) => {
                     return filters.every(([col, val]) => {
                       if (col === 'whatsapp_message_key->>id') {
                         const key = row.whatsapp_message_key as { id?: string } | null
                         return key?.id === val
+                      }
+                      if (col === 'whatsapp_message_parts') {
+                        const parts = row.whatsapp_message_parts as
+                          | Array<{ providerMessageId?: string }>
+                          | undefined
+                        const wanted = Array.isArray(val)
+                          ? (val as Array<{ providerMessageId?: string }>)
+                          : []
+                        return wanted.every((needle) =>
+                          parts?.some(
+                            (part) =>
+                              part.providerMessageId === needle.providerMessageId
+                          )
+                        )
                       }
                       return row[col] === val
                     })
@@ -552,6 +570,78 @@ describe('inbound pipeline — message key lookup for reactions and quotes', () 
     expect(h.state.messageUpserts[0].row).toMatchObject({
       message_id: '3EB0REPLY',
       reply_to_message_id: 'msg-quoted',
+    })
+  })
+
+  it('resolves a reaction on a later template part through whatsapp_message_parts', async () => {
+    h.state.contacts = [
+      { id: 'contact-1', account_id: 'acc-1', phone: '15551230000', wa_jid: PN, name: 'Ada' },
+    ]
+    h.state.messages = [
+      {
+        id: 'msg-template',
+        conversation_id: 'conv-1',
+        message_id: 'PART-1',
+        whatsapp_message_parts: [
+          { providerMessageId: 'PART-1', key: { remoteJid: PN, id: 'PART-1', fromMe: true } },
+          { providerMessageId: 'PART-2', key: { remoteJid: PN, id: 'PART-2', fromMe: true } },
+        ],
+      },
+    ]
+    const event = normalizeBaileysReaction(
+      {
+        key: { remoteJid: PN, id: 'PART-2', fromMe: true },
+        reaction: {
+          key: { remoteJid: PN, id: '3EB0PARTREACT', fromMe: false },
+          text: '🔥',
+          senderTimestampMs: 1700000000000,
+        },
+      },
+      ctx
+    )!
+
+    await processInboundEvent(makeDb(), event)
+
+    expect(h.state.reactionUpserts[0].row).toMatchObject({
+      message_id: 'msg-template',
+      emoji: '🔥',
+    })
+  })
+
+  it('maps a quote of a later template part to the persisted message row', async () => {
+    h.state.contacts = [
+      { id: 'contact-1', account_id: 'acc-1', phone: '15551230000', wa_jid: PN, name: 'Ada' },
+    ]
+    h.state.messages = [
+      {
+        id: 'msg-template',
+        conversation_id: 'conv-1',
+        message_id: 'PART-1',
+        whatsapp_message_parts: [
+          { providerMessageId: 'PART-1', key: { remoteJid: PN, id: 'PART-1', fromMe: true } },
+          { providerMessageId: 'PART-2', key: { remoteJid: PN, id: 'PART-2', fromMe: true } },
+        ],
+      },
+    ]
+    const event = normalizeBaileysMessage(
+      {
+        key: { remoteJid: PN, id: '3EB0PARTREPLY', fromMe: false },
+        message: {
+          extendedTextMessage: {
+            text: 'Got it',
+            contextInfo: { stanzaId: 'PART-2', participant: PN },
+          },
+        },
+        pushName: 'Ada',
+      },
+      ctx
+    ) as NormalizedInboundMessageEvent
+
+    await processInboundEvent(makeDb(), event)
+
+    expect(h.state.messageUpserts[0].row).toMatchObject({
+      message_id: '3EB0PARTREPLY',
+      reply_to_message_id: 'msg-template',
     })
   })
 

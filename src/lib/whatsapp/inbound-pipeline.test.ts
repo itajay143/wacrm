@@ -141,16 +141,17 @@ function makeDb(): SupabaseClient {
           }
         case 'messages':
           return {
-            select: () => ({
-              eq: () => ({
-                eq: () => ({
-                  maybeSingle: async () => ({
-                    data: h.state.lookupMessage,
-                    error: null,
-                  }),
+            select: () => {
+              const chain = {
+                eq: () => chain,
+                contains: () => chain,
+                maybeSingle: async () => ({
+                  data: h.state.lookupMessage,
+                  error: null,
                 }),
-              }),
-            }),
+              }
+              return chain
+            },
             upsert: (row: Record<string, unknown>, options: unknown) => {
               h.state.upserts.push({ row, options })
               return {

@@ -48,6 +48,26 @@ function fakeDb(tables: Record<string, Row[]>) {
         filters.push((row) => values.includes(row[columnOf(column)]))
         return builder
       },
+      contains(column: string, value: unknown) {
+        filters.push((row) => {
+          const actual = row[columnOf(column)]
+          if (!Array.isArray(actual)) return false
+          const wanted = Array.isArray(value) ? value : [value]
+          return wanted.every((needle) =>
+            actual.some((item) => {
+              if (typeof needle === 'object' && needle !== null) {
+                if (typeof item !== 'object' || item === null) return false
+                return Object.entries(needle as Record<string, unknown>).every(
+                  ([key, expected]) =>
+                    (item as Record<string, unknown>)[key] === expected,
+                )
+              }
+              return item === needle
+            }),
+          )
+        })
+        return builder
+      },
       lt(column: string, value: string) {
         filters.push((row) => String(row[column]) < value)
         return builder
@@ -132,6 +152,27 @@ describe('applyMessageStatus', () => {
     await applyMessageStatus(fakeDb(tables), 'acc-1', status({ status: 'read' }))
     expect(tables.messages[0].status).toBe('read')
     expect(tables.messages[1].status).toBe('sent')
+  })
+
+  it('advances the message row when a receipt arrives for a later template part', async () => {
+    const tables = {
+      messages: [
+        message({
+          message_id: 'PART-1',
+          whatsapp_message_parts: [
+            { providerMessageId: 'PART-1' },
+            { providerMessageId: 'PART-2' },
+          ],
+        }),
+      ],
+    }
+    const advanced = await applyMessageStatus(
+      fakeDb(tables),
+      'acc-1',
+      status({ wamid: 'PART-2', status: 'read' }),
+    )
+    expect(advanced).toEqual([expect.objectContaining({ id: 'm1' })])
+    expect(tables.messages[0].status).toBe('read')
   })
 
   it('parks a status whose message row does not exist yet', async () => {

@@ -129,23 +129,27 @@ vi.mock('@supabase/supabase-js', () => ({
           }
         case 'broadcast_recipients':
           return {
-            select: () => ({
-              eq: () => ({
-                eq: () => ({
-                  order: () => ({
-                    limit: () =>
-                      Promise.resolve({ data: [], error: null }),
-                  }),
-                  then: (resolve: (r: unknown) => unknown) =>
-                    resolve({
-                      data: h.state.broadcastRecipient
+            select: () => {
+              let containsLookup = false
+              const chain = {
+                eq: () => chain,
+                contains: () => {
+                  containsLookup = true
+                  return chain
+                },
+                order: () => chain,
+                limit: () => Promise.resolve({ data: [], error: null }),
+                then: (resolve: (r: unknown) => unknown) =>
+                  resolve({
+                    data:
+                      !containsLookup && h.state.broadcastRecipient
                         ? [{ id: h.state.broadcastRecipient.id }]
                         : [],
-                      error: null,
-                    }),
-                }),
-              }),
-            }),
+                    error: null,
+                  }),
+              }
+              return chain
+            },
             update: (patch: Record<string, unknown>) => ({
               in: () => ({
                 in: (_column: string, allowed: string[]) => ({
@@ -209,18 +213,20 @@ vi.mock('@supabase/supabase-js', () => ({
           }
         case 'messages':
           return {
-            // lookupInternalIdByMetaId: select('id').eq().eq().maybeSingle()
-            select: () => ({
-              eq: () => ({
-                eq: () => ({
-                  maybeSingle: () =>
-                    Promise.resolve({
-                      data: h.state.replyContextParent,
-                      error: null,
-                    }),
-                }),
-              }),
-            }),
+            // lookupMessageByProviderId: select(...).eq(...).eq(...).maybeSingle()
+            // or .contains('whatsapp_message_parts', ...).eq(...).maybeSingle()
+            select: () => {
+              const chain = {
+                eq: () => chain,
+                contains: () => chain,
+                maybeSingle: () =>
+                  Promise.resolve({
+                    data: h.state.replyContextParent,
+                    error: null,
+                  }),
+              }
+              return chain
+            },
             // Idempotent insert: upsert(...).select('id')
             upsert: (row: Record<string, unknown>, options: unknown) => {
               h.state.upsertCalls.push({ row, options })

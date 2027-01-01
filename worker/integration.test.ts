@@ -207,8 +207,16 @@ async function createHarness(options: HarnessOptions = {}) {
         if (recipient && args.p_recipient_status === 'sent') {
           recipient.status = 'sent'
           recipient.sent_at = '2023-11-14T22:13:20.000Z'
-          const result = args.p_result as { providerMessageId?: string } | null
+          const result = args.p_result as {
+            providerMessageId?: string
+            parts?: Array<{ providerMessageId?: string }>
+          } | null
           recipient.whatsapp_message_id = result?.providerMessageId ?? null
+          if (Array.isArray(result?.parts) && result.parts.length > 1) {
+            recipient.whatsapp_message_ids = result.parts
+              .map((part) => part.providerMessageId)
+              .filter(Boolean)
+          }
           recipient.error_message = null
         } else if (recipient && args.p_recipient_status === 'failed') {
           recipient.status = 'failed'

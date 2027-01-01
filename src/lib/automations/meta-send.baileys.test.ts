@@ -165,6 +165,47 @@ describe('automation engine sends — Baileys', () => {
     });
   });
 
+  it('persists every part key/id for a multi-part template send', async () => {
+    h.templates = [TEMPLATE_ROW];
+    const part1 = {
+      remoteJid: '123456789012345@lid',
+      id: 'PART-1',
+      fromMe: true,
+    };
+    const part2 = {
+      remoteJid: '123456789012345@lid',
+      id: 'PART-2',
+      fromMe: true,
+    };
+    h.transport.sendTemplate = vi.fn(async (args: Record<string, unknown>) => {
+      h.sent.push({ method: 'sendTemplate', args });
+      return {
+        providerMessageId: 'PART-1',
+        key: part1,
+        parts: [
+          { providerMessageId: 'PART-1', key: part1, timestamp: 1_700_000_200 },
+          { providerMessageId: 'PART-2', key: part2, timestamp: 1_700_000_201 },
+        ],
+      };
+    });
+
+    await engineSendTemplate({
+      ...ARGS,
+      templateName: 'order_update',
+      language: 'en_US',
+      params: ['Ada'],
+    });
+
+    expect(h.inserted[0]).toMatchObject({
+      message_id: 'PART-1',
+      whatsapp_message_key: part1,
+      whatsapp_message_parts: [
+        { providerMessageId: 'PART-1', key: part1, timestamp: 1_700_000_200 },
+        { providerMessageId: 'PART-2', key: part2, timestamp: 1_700_000_201 },
+      ],
+    });
+  });
+
   it('persists the template quick-reply interactive payload on Baileys sends', async () => {
     h.templates = [
       {

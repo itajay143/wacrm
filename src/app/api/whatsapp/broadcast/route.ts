@@ -4,6 +4,7 @@ import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { getTransport, normalizeProvider } from '@/lib/whatsapp/transport'
 import type { SendTimeParams } from '@/lib/whatsapp/template-send-builder'
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body'
+import { storedMessagePartIds } from '@/lib/whatsapp/message-keys'
 import {
   enqueueBroadcastRecipients,
   sanitizeTemplateMessageParams,
@@ -338,6 +339,7 @@ export async function POST(request: Request) {
       // that differ only in a trunk-prefix 0 still reach recipients.
       const variants = phoneVariants(sanitized)
       let sentMessageId: string | null = null
+      let sentMessageIds: string[] | null = null
       let lastError: string | null = null
 
       for (const variant of variants) {
@@ -352,6 +354,7 @@ export async function POST(request: Request) {
             params: recipient.params ?? [],
           })
           sentMessageId = result.providerMessageId
+          sentMessageIds = storedMessagePartIds(result.parts)
           lastError = null
           break
         } catch (error) {
@@ -367,6 +370,13 @@ export async function POST(request: Request) {
       }
 
       if (sentMessageId) {
+        if (broadcast_id && recipient.recipient_id && sentMessageIds) {
+          await supabase
+            .from('broadcast_recipients')
+            .update({ whatsapp_message_ids: sentMessageIds })
+            .eq('id', recipient.recipient_id)
+            .eq('broadcast_id', broadcast_id)
+        }
         results.push({
           phone: recipient.phone,
           status: 'sent',

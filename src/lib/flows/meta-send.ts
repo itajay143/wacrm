@@ -4,6 +4,7 @@ import type {
   InteractiveMessagePayload,
 } from '@/lib/whatsapp/interactive'
 import { decrypt } from '@/lib/whatsapp/encryption'
+import { storedMessageParts } from '@/lib/whatsapp/message-keys';
 import {
   getTransport,
   normalizeProvider,
@@ -118,6 +119,7 @@ async function engineSendBase(
     async (phone) => send(transport, phone),
   )
   const waMessageId = outcome.whatsappMessageId
+  const messageParts = storedMessageParts(outcome.parts)
 
   const persisted = message(waMessageId)
 
@@ -130,6 +132,7 @@ async function engineSendBase(
       // Baileys rows keep their provider key so later quotes/reactions
       // address the exact chat (PN vs LID) the message went out on.
       ...(outcome.key ? { whatsapp_message_key: outcome.key } : {}),
+      ...(messageParts ? { whatsapp_message_parts: messageParts } : {}),
     },
     lastMessageText: persisted.lastMessageText,
   })

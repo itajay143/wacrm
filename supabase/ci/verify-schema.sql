@@ -1011,6 +1011,36 @@ BEGIN
       'whatsapp inbound reliability RPC grants/definer settings are wrong — migration 088';
   END IF;
 
+  -- 086: multi-part template key/id persistence.
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'messages'
+      AND column_name = 'whatsapp_message_parts'
+      AND data_type = 'jsonb'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'broadcast_recipients'
+      AND column_name = 'whatsapp_message_ids'
+      AND data_type = 'jsonb'
+  ) THEN
+    RAISE EXCEPTION
+      'messages.whatsapp_message_parts / broadcast_recipients.whatsapp_message_ids missing — migration 086 did not apply';
+  END IF;
+  IF to_regclass('public.idx_messages_whatsapp_message_parts') IS NULL
+     OR to_regclass('public.idx_broadcast_recipients_message_ids') IS NULL THEN
+    RAISE EXCEPTION
+      'multi-part message key indexes missing — migration 086 did not apply';
+  END IF;
+  IF coalesce(
+       pg_get_functiondef(
+         'public.complete_whatsapp_outbound_queue_broadcast(uuid,text,text,jsonb,text,timestamptz,uuid,uuid,uuid,text)'::regprocedure
+       ),
+       ''
+     ) NOT LIKE '%whatsapp_message_ids%' THEN
+    RAISE EXCEPTION
+      'complete_whatsapp_outbound_queue_broadcast does not persist all part ids — migration 086 did not apply';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

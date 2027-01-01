@@ -16,6 +16,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ProviderMessageKey } from './events'
+import type { ProviderSendPartResult } from './send-result'
 import type { InteractiveMessagePayload } from './interactive'
 import { normalizeJid } from './jid'
 
@@ -104,11 +105,73 @@ export function providerKeyFromContextInfo(
   }
 }
 
+/**
+ * Normalize persisted multi-part template results (`messages.whatsapp_message_parts`)
+ * into provider results with canonical keys. Invalid entries are dropped.
+ */
+export function normalizeMessageParts(value: unknown): ProviderSendPartResult[] {
+  if (!Array.isArray(value)) return []
+  const parts: ProviderSendPartResult[] = []
+  for (const item of value) {
+    const record = asRecord(item)
+    if (!record) continue
+    const providerMessageId = trimmed(record.providerMessageId)
+    if (!providerMessageId) continue
+    const part: ProviderSendPartResult = { providerMessageId }
+    const key = normalizeProviderMessageKey(record.key)
+    if (key) part.key = key
+    if (typeof record.timestamp === 'number' && Number.isFinite(record.timestamp)) {
+      part.timestamp = record.timestamp
+    }
+    parts.push(part)
+  }
+  return parts
+}
+
+/**
+ * Value for `messages.whatsapp_message_parts`: only multi-part sends need
+ * the extra mapping (single-part sends already store their id/key in the
+ * primary columns).
+ */
+export function storedMessageParts(value: unknown): ProviderSendPartResult[] | null {
+  const parts = normalizeMessageParts(value)
+  return parts.length > 1 ? parts : null
+}
+
+/** Provider ids for a multi-part send, or null for single-part/no parts. */
+export function storedMessagePartIds(value: unknown): string[] | null {
+  const parts = normalizeMessageParts(value)
+  return parts.length > 1 ? parts.map((part) => part.providerMessageId) : null
+}
+
+export function messagePartForProviderId(
+  value: unknown,
+  providerMessageId: string
+): ProviderSendPartResult | null {
+  const id = trimmed(providerMessageId)
+  if (!id) return null
+  return (
+    normalizeMessageParts(value).find((part) => part.providerMessageId === id) ?? null
+  )
+}
+
+/** Provider message ids stored on a multi-part broadcast recipient row. */
+export function normalizeProviderMessageIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const ids: string[] = []
+  for (const item of value) {
+    const id = trimmed(item)
+    if (id && !ids.includes(id)) ids.push(id)
+  }
+  return ids
+}
+
 export interface ProviderKeyMessageRow {
   id?: string
   message_id?: string | null
   sender_type?: string | null
   whatsapp_message_key?: unknown
+  whatsapp_message_parts?: unknown
   interactive_payload?: unknown
 }
 
@@ -142,16 +205,18 @@ export interface ProviderKeyLookupResult {
   message_id?: string | null
   sender_type?: string | null
   whatsapp_message_key?: unknown
+  whatsapp_message_parts?: unknown
   interactive_payload?: unknown
 }
 
 const LOOKUP_COLUMNS =
-  'id, message_id, sender_type, whatsapp_message_key, interactive_payload'
+  'id, message_id, sender_type, whatsapp_message_key, whatsapp_message_parts, interactive_payload'
 
 /**
  * Resolve a provider message id to the stored message row in one
  * conversation. Tries `message_id` first (both providers store the
- * provider id there), then the Baileys key column (`whatsapp_message_key->>id`).
+ * provider id there), then the Baileys key column (`whatsapp_message_key->>id`),
+ * then `whatsapp_message_parts` containment for later template parts.
  * Returns null when the target was never received/stored.
  */
 export async function lookupMessageByProviderId(
@@ -188,7 +253,23 @@ export async function lookupMessageByProviderId(
     )
     return null
   }
-  return (byKey as ProviderKeyLookupResult | null) ?? null
+  if (byKey) return byKey as ProviderKeyLookupResult
+
+  const { data: byPart, error: partError } = await db
+    .from('messages')
+    .select(LOOKUP_COLUMNS)
+    .contains('whatsapp_message_parts', [{ providerMessageId: providerId }])
+    .eq('conversation_id', args.conversationId)
+    .maybeSingle()
+
+  if (partError) {
+    console.error(
+      '[message-keys] lookup by whatsapp_message_parts failed:',
+      partError.message
+    )
+    return null
+  }
+  return (byPart as ProviderKeyLookupResult | null) ?? null
 }
 
 /** Narrow a stored `messages.interactive_payload` JSONB back to the payload shape. */

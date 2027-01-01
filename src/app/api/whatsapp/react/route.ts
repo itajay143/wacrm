@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 import { requireRole, toErrorResponse } from '@/lib/auth/account';
 import { getTransport } from '@/lib/whatsapp/transport';
-import { BaileysTransportError } from '@/lib/whatsapp/transport-baileys';
+import { BaileysTransportError } from '@/lib/whatsapp/transport-baileys'
+import { localizeWorkerError } from '@/lib/whatsapp/worker-error-messages';
 import { resolveContactSendTarget } from '@/lib/whatsapp/wa-identity';
 import {
   checkRateLimit,
@@ -178,7 +179,10 @@ export async function POST(request: Request) {
           status = 503;
         else if (err.code === 'bad_request' || err.code === 'not_configured')
           status = 400;
-        return NextResponse.json({ error: err.message }, { status });
+        return NextResponse.json(
+          { error: localizeWorkerError(err) },
+          { status },
+        );
       }
       const message =
         err instanceof Error ? err.message : t('react.unknownMetaError');

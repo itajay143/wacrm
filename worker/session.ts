@@ -59,8 +59,13 @@ import {
   numberedOptionsForPayload,
 } from '../src/lib/whatsapp/baileys-interactive'
 import { isLidJid, isPnJid, normalizeJid, parseJid } from '../src/lib/whatsapp/jid'
+import { normalizePhone } from '../src/lib/whatsapp/phone-utils'
 import { normalizeProviderMessageKey } from '../src/lib/whatsapp/message-keys'
-import { renderTemplate, type RenderTemplateInput } from '../src/lib/whatsapp/template-render'
+import {
+  renderTemplate,
+  TemplateRenderError,
+  type RenderTemplateInput,
+} from '../src/lib/whatsapp/template-render'
 import type { OpenedAuthState, WorkerAuthStore } from './auth-store'
 import { sendFailureError, WorkerError } from './errors'
 import {
@@ -177,7 +182,7 @@ export function resolveRecipientJid(to: string): string {
   if (!/^\+?[\d\s().-]+$/.test(trimmed)) {
     throw new WorkerError('bad_request', 'Recipient phone number is invalid')
   }
-  const digits = trimmed.replace(/[^\d]/g, '')
+  const digits = normalizePhone(trimmed)
   if (digits.length < 5 || digits.length > 20) {
     throw new WorkerError('bad_request', 'Recipient phone number is invalid')
   }
@@ -1680,6 +1685,12 @@ export class BaileysSession {
         messageParams: input.messageParams,
       })
     } catch (err) {
+      if (err instanceof TemplateRenderError) {
+        throw new WorkerError('bad_request', err.message, 400, {
+          reason: err.key,
+          reasonValues: err.values,
+        })
+      }
       throw new WorkerError(
         'bad_request',
         err instanceof Error ? err.message : 'Template rendering failed'

@@ -23,7 +23,6 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import {
   getTransport,
-  TransportUnavailableError,
   WhatsAppNotConfiguredError,
   type ProviderMessageKey,
   type ProviderSendResult,
@@ -31,6 +30,7 @@ import {
   type WhatsAppTransport,
 } from '@/lib/whatsapp/transport';
 import { BaileysTransportError } from '@/lib/whatsapp/transport-baileys';
+import { localizeWorkerError } from '@/lib/whatsapp/worker-error-messages';
 import {
   validateInteractivePayload,
   interactivePayloadPreviewText,
@@ -289,9 +289,6 @@ export async function sendMessageToConversation(
   try {
     transport = await getTransport(accountId, { config });
   } catch (err) {
-    if (err instanceof TransportUnavailableError) {
-      throw new SendMessageError('whatsapp_provider_unavailable', err.message, 503);
-    }
     if (err instanceof WhatsAppNotConfiguredError) {
       throw new SendMessageError('whatsapp_not_configured', err.message, 400);
     }
@@ -514,19 +511,20 @@ export async function sendMessageToConversation(
   } catch (err) {
     if (err instanceof BaileysTransportError) {
       console.error('[send-message] WhatsApp Web send failed:', err.code, err.message);
+      const localized = localizeWorkerError(err);
       if (err.code === 'baileys_unsupported') {
-        throw new SendMessageError('baileys_unsupported', err.message, 501);
+        throw new SendMessageError('baileys_unsupported', localized, 501);
       }
       if (err.code === 'not_connected') {
-        throw new SendMessageError('whatsapp_not_connected', err.message, 503);
+        throw new SendMessageError('whatsapp_not_connected', localized, 503);
       }
       if (err.code === 'worker_unavailable') {
-        throw new SendMessageError('whatsapp_provider_unavailable', err.message, 503);
+        throw new SendMessageError('whatsapp_provider_unavailable', localized, 503);
       }
       if (err.code === 'bad_request' || err.code === 'not_configured') {
-        throw new SendMessageError('baileys_error', err.message, 400);
+        throw new SendMessageError('baileys_error', localized, 400);
       }
-      throw new SendMessageError('baileys_error', err.message, err.httpStatus || 502);
+      throw new SendMessageError('baileys_error', localized, err.httpStatus || 502);
     }
     const message =
       err instanceof Error ? err.message : 'Unknown Meta API error';

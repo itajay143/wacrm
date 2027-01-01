@@ -23,6 +23,7 @@ import {
   enqueueAndDispatchSessionCommand,
   loadAccountProvider,
 } from './session-commands'
+import { localizeWorkerError } from './worker-error-messages'
 import type { SessionCommandType } from './worker-protocol'
 
 const t = getT('Api')
@@ -72,7 +73,10 @@ export async function handleSessionCommand(
       )
     }
     return NextResponse.json(
-      { error: result.message, code: result.code },
+      {
+        error: localizeWorkerError({ code: result.code, message: result.message }),
+        code: result.code,
+      },
       { status: result.httpStatus }
     )
   } catch (err) {

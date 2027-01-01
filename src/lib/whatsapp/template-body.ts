@@ -17,7 +17,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { isMessageTemplate } from '@/lib/whatsapp/template-row-guard';
-import { extractTemplateVariables } from '@/lib/whatsapp/template-validators';
+import { extractTemplateVariables } from '@/lib/whatsapp/template-variables';
 import type { MessageTemplate } from '@/types';
 
 /**

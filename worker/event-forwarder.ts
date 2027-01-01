@@ -17,7 +17,6 @@ import type { WorkerLogger } from './logger'
 
 export interface EventSink {
   enqueue(events: NormalizedInboundEvent[]): void
-  flush(): Promise<void>
   /** Flush queued events (bounded by the sink's stop deadline), then stop. */
   stop(): Promise<void> | void
 }
@@ -258,8 +257,6 @@ export function createHttpEventSink(options: HttpEventSinkOptions): EventSink {
       void ensureDrain()
     },
 
-    flush,
-
     async stop() {
       accepting = false
       if (queue.length === 0) return
@@ -312,9 +309,6 @@ export function createDirectEventSink(options: DirectEventSinkOptions): EventSin
             })
           })
       }
-    },
-    async flush() {
-      await chain
     },
     async stop() {
       stopped = true

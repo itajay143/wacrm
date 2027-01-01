@@ -27,13 +27,56 @@
 
 import type { MessageTemplate } from '@/types';
 import { renderTemplateBody, templateBodyParams } from './template-body';
-import { extractTemplateVariables } from './template-validators';
+import { extractTemplateVariables } from './template-variables';
 import type { SendTimeParams } from './template-send-builder';
-import { getT } from '@/lib/i18n/translate';
 import { INTERACTIVE_LIMITS } from './interactive-limits';
 import type { InteractiveMessagePayload } from './interactive';
 
-const t = getT('Validation.templates');
+export type TemplateRenderErrorKey =
+  | 'headerTextValueRequired'
+  | 'mediaHeaderSendSource'
+  | 'urlButtonParamRequired'
+
+/**
+ * English fallback text for render-time validation failures. The worker
+ * returns `key` + `values` as a structured `reason` over the internal
+ * protocol and the app renders the localized message from
+ * `Validation.templates` in `messages/*.json`; this fallback keeps
+ * worker logs, tests and non-localized callers readable without pulling
+ * the catalogue into the worker bundle.
+ */
+const TEMPLATE_RENDER_FALLBACK: Record<TemplateRenderErrorKey, string> = {
+  headerTextValueRequired:
+    'Header text variable {var} requires a value — pass headerText.',
+  mediaHeaderSendSource:
+    '{type} header requires a media link or id at send time — set header_media_url on the template or pass headerMediaUrl/headerMediaId.',
+  urlButtonParamRequired:
+    'URL button #{n} uses {var} — requires a buttonParams[{index}] value.',
+}
+
+function formatFallback(
+  template: string,
+  values: Record<string, string | number>,
+): string {
+  return template.replace(/\{(\w+)\}/g, (match, key: string) =>
+    key in values ? String(values[key]) : match,
+  );
+}
+
+export class TemplateRenderError extends Error {
+  readonly key: TemplateRenderErrorKey
+  readonly values: Record<string, string | number>
+
+  constructor(
+    key: TemplateRenderErrorKey,
+    values: Record<string, string | number> = {},
+  ) {
+    super(formatFallback(TEMPLATE_RENDER_FALLBACK[key], values))
+    this.name = 'TemplateRenderError'
+    this.key = key
+    this.values = values
+  }
+}
 
 /** WhatsApp media captions are capped at 1024 characters. */
 export const TEMPLATE_CAPTION_MAX_LENGTH = 1024;
@@ -128,7 +171,9 @@ function resolveHeader(
     if (keys.length === 0) return { type: 'text', text: content };
     const value = messageParams?.headerText;
     if (!value || !value.trim()) {
-      throw new Error(t('headerTextValueRequired', { var: `{{${keys[0]}}}` }));
+      throw new TemplateRenderError('headerTextValueRequired', {
+        var: `{{${keys[0]}}}`,
+      });
     }
     return { type: 'text', text: renderTemplateBody(content, [value.trim()]) };
   }
@@ -136,7 +181,7 @@ function resolveHeader(
   const link =
     messageParams?.headerMediaUrl?.trim() || template.header_media_url?.trim();
   if (!link) {
-    throw new Error(t('mediaHeaderSendSource', { type: headerType }));
+    throw new TemplateRenderError('mediaHeaderSendSource', { type: headerType });
   }
   return { type: headerType, link };
 }
@@ -164,13 +209,11 @@ function resolveButtons(
         if (/\{\{\s*\d+\s*\}\}/.test(url)) {
           const override = messageParams?.buttonParams?.[index]?.trim();
           if (!override) {
-            throw new Error(
-              t('urlButtonParamRequired', {
-                n: index + 1,
-                var: '{{1}}',
-                index,
-              }),
-            );
+            throw new TemplateRenderError('urlButtonParamRequired', {
+              n: index + 1,
+              var: '{{1}}',
+              index,
+            });
           }
           url = url.replace(/\{\{\s*1\s*\}\}/g, override);
         }

@@ -3,8 +3,10 @@ import type { MessageTemplate } from '@/types';
 import {
   renderTemplate,
   renderedTemplateContentText,
+  TemplateRenderError,
   TEMPLATE_CAPTION_MAX_LENGTH,
 } from './template-render';
+import en from '../../../messages/en.json';
 
 function tpl(overrides: Partial<MessageTemplate> = {}): MessageTemplate {
   return {
@@ -380,5 +382,52 @@ describe('renderedTemplateContentText', () => {
       template: tpl({ body_text: '', header_type: 'text', header_content: 'Hi' }),
     });
     expect(renderedTemplateContentText(out)).toBe('Hi');
+  });
+});
+
+describe('TemplateRenderError', () => {
+  it('carries the structured Validation.templates key and values', () => {
+    let caught: unknown;
+    try {
+      renderTemplate({
+        template: tpl({
+          header_type: 'text',
+          header_content: 'Hi {{1}}',
+          body_text: 'Body',
+        }),
+        messageParams: {},
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(TemplateRenderError);
+    const error = caught as TemplateRenderError;
+    expect(error.key).toBe('headerTextValueRequired');
+    expect(error.values).toEqual({ var: '{{1}}' });
+    expect(error.message).toBe(
+      en.Validation.templates.headerTextValueRequired.replace('{var}', '{{1}}'),
+    );
+  });
+
+  it('carries the URL button param key and index', () => {
+    let caught: unknown;
+    try {
+      renderTemplate({
+        template: tpl({
+          body_text: 'Body',
+          buttons: [{ type: 'URL', text: 'Open', url: 'https://x.test/{{1}}' }],
+        }),
+        messageParams: {},
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(TemplateRenderError);
+    expect((caught as TemplateRenderError).key).toBe('urlButtonParamRequired');
+    expect((caught as TemplateRenderError).values).toEqual({
+      n: 1,
+      var: '{{1}}',
+      index: 0,
+    });
   });
 });

@@ -108,6 +108,8 @@ function sendError(
   if (extra.failure) error.failure = extra.failure
   if (extra.action) error.action = extra.action
   if (typeof extra.retryable === 'boolean') error.retryable = extra.retryable
+  if (extra.reason) error.reason = extra.reason
+  if (extra.reasonValues) error.reasonValues = extra.reasonValues
   sendJson(res, httpStatus, { ok: false, error })
 }
 
@@ -280,6 +282,8 @@ export function createInternalServer(deps: InternalServerDeps): InternalServer {
         failure: info.failure,
         action: info.action,
         retryable: info.retryable,
+        reason: info.reason,
+        reasonValues: info.reasonValues,
       })
     }
   }

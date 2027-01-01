@@ -21,13 +21,11 @@ import type { BaileysEventMap, WAMessage } from 'baileys'
 
 import type {
   NormalizedInboundEvent,
-  NormalizedInboundMessageEvent,
   NormalizedInboundReactionEvent,
   NormalizedStatusEvent,
 } from '../src/lib/whatsapp/events'
 import type { InteractiveMessagePayload } from '../src/lib/whatsapp/interactive'
 import {
-  normalizeBaileysMessage as normalizeInboundMessage,
   normalizeBaileysReactionBatch,
   normalizeBaileysStatusEvents,
   normalizeBaileysUpsert,
@@ -83,21 +81,6 @@ function toEventContext(context: NormalizeContext): BaileysEventContext {
     interactivePayloadByMessageId: context.interactivePayloadByMessageId,
     includeAppend: context.includeAppend,
   }
-}
-
-/**
- * Normalize one Baileys message. Returns null when the message is out of
- * scope for the CRM (fromMe echo, group/status/newsletter, missing key,
- * protocol edit/revoke, reaction message).
- */
-export function normalizeBaileysMessage(
-  message: WAMessage,
-  context: NormalizeContext
-): NormalizedInboundMessageEvent | null {
-  return normalizeInboundMessage(
-    message as unknown as BaileysMessageLike,
-    toEventContext(context)
-  )
 }
 
 /**

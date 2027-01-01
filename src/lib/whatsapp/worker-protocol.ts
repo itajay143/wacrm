@@ -130,17 +130,20 @@ export interface WorkerSendResult {
   timestamp?: number
 }
 
-export type WorkerErrorCode =
-  | 'unauthorized'
-  | 'bad_request'
-  | 'not_found'
-  | 'not_connected'
-  | 'locked'
-  | 'unsupported'
-  | 'send_failed'
-  | 'internal'
-  | 'worker_unavailable'
-  | 'not_configured'
+export const WORKER_ERROR_CODES = [
+  'unauthorized',
+  'bad_request',
+  'not_found',
+  'not_connected',
+  'locked',
+  'unsupported',
+  'send_failed',
+  'internal',
+  'worker_unavailable',
+  'not_configured',
+] as const
+
+export type WorkerErrorCode = (typeof WORKER_ERROR_CODES)[number]
 
 /** `{ code, title, details }` failure shape stored on messages/recipients
  *  (migration 042), mapped from Baileys errors by `baileys-errors.ts`. */
@@ -158,6 +161,15 @@ export interface WorkerErrorBody {
   /** Recommended action from `baileys-errors.ts` (`retry`, `reconnect`, …). */
   action?: string | null
   retryable?: boolean | null
+  /**
+   * Structured message key for a localized reason (for example a
+   * `Validation.templates` key thrown while rendering a template). The
+   * app maps it through `messages/*.json`; `message` stays the English
+   * worker fallback/log text.
+   */
+  reason?: string | null
+  /** ICU values for `reason`, when it takes placeholders. */
+  reasonValues?: Record<string, string | number> | null
 }
 
 export type WorkerApiResponse<T> =

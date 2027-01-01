@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { allowedPredecessors, isRecipientStatus } from '@/lib/broadcast-status';
+import { localizeWorkerFailure } from '@/lib/whatsapp/worker-error-messages';
 
 export const BROADCAST_REPLY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -20,9 +21,10 @@ export interface RecipientStatusEvent {
 export type RecipientStatusOutcome = 'updated' | 'skipped' | 'error';
 
 function failureMessage(failure: RecipientStatusFailure): string {
+  const localized = localizeWorkerFailure(failure) ?? failure;
   return (
-    `[${failure.code}] ${failure.title}` +
-    (failure.details ? `: ${failure.details}` : '')
+    `[${localized.code}] ${localized.title}` +
+    (localized.details ? `: ${localized.details}` : '')
   );
 }
 

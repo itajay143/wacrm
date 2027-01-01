@@ -2846,6 +2846,91 @@
       "noContactForConversation": "cannot resolve conversation: no contact",
       "noConversation": "cannot send: contact has no existing conversation",
       "tagAddedNoConversation": "tag_added automation cannot send: contact has no existing conversation"
+    },
+    "worker": {
+      "notConfigured": "WhatsApp worker is not configured",
+      "errors": {
+        "unauthorized": "The WhatsApp worker rejected the request.",
+        "bad_request": "The request to the WhatsApp worker was invalid.",
+        "not_found": "The requested WhatsApp item was not found.",
+        "not_connected": "WhatsApp session is disconnected; connect the number first",
+        "locked": "The WhatsApp session is busy. Try again in a moment.",
+        "unsupported": "This action is not supported over WhatsApp Web yet.",
+        "send_failed": "WhatsApp could not send the message.",
+        "internal": "The WhatsApp worker failed to process the request.",
+        "worker_unavailable": "WhatsApp worker is not reachable. Check that the worker service is running.",
+        "not_configured": "WhatsApp is not configured for this account."
+      },
+      "failures": {
+        "400": {
+          "title": "Invalid request",
+          "details": "WhatsApp rejected the message parameters."
+        },
+        "401": {
+          "title": "WhatsApp session logged out",
+          "details": "This device was unlinked from WhatsApp. Scan the QR code again to reconnect."
+        },
+        "403": {
+          "title": "WhatsApp account restricted",
+          "details": "WhatsApp refused this account (banned or blocked). Reconnecting will not help; check the number in the WhatsApp app."
+        },
+        "404": {
+          "title": "Recipient not found",
+          "details": "The contact is not on WhatsApp or the number is invalid."
+        },
+        "408": {
+          "title": "WhatsApp connection timed out",
+          "details": "The connection to WhatsApp timed out. Reconnecting with the same credentials."
+        },
+        "409": {
+          "title": "Duplicate send",
+          "details": "A message with this ID is already awaiting acknowledgement. Retry with a fresh message id."
+        },
+        "411": {
+          "title": "Multi-device mismatch",
+          "details": "WhatsApp rejected the session because of a multi-device protocol mismatch. Update the WhatsApp Web client (Baileys) and pair again."
+        },
+        "413": {
+          "title": "Message too large",
+          "details": "The attachment exceeds the size WhatsApp accepts."
+        },
+        "415": {
+          "title": "Unsupported media type",
+          "details": "The attachment type is not supported by WhatsApp."
+        },
+        "428": {
+          "title": "WhatsApp connection closed",
+          "details": "The WhatsApp Web socket closed. Reconnecting with the same credentials."
+        },
+        "429": {
+          "title": "Rate limited by WhatsApp",
+          "details": "WhatsApp is throttling this number. Slow down sending and try again later."
+        },
+        "440": {
+          "title": "Session replaced by another device",
+          "details": "Another WhatsApp Web session connected with the same account. Only one worker can hold a session — stop the other instance, then reconnect."
+        },
+        "463": {
+          "title": "New chats restricted",
+          "details": "WhatsApp restricted this account from starting new chats (reachout timelock). Existing conversations still work; avoid messaging new contacts for now."
+        },
+        "479": {
+          "title": "Message rejected by server",
+          "details": "WhatsApp rejected the message (stale device session or malformed addressing). Restart the session and try again."
+        },
+        "500": {
+          "title": "WhatsApp server error",
+          "details": "WhatsApp reported an internal error. The session will reconnect with backoff."
+        },
+        "503": {
+          "title": "WhatsApp service unavailable",
+          "details": "WhatsApp is temporarily unavailable. Try again shortly."
+        },
+        "515": {
+          "title": "Reconnect required after pairing",
+          "details": "WhatsApp asked for a new connection. Reconnect with the same credentials."
+        }
+      }
     }
   },
   "Validation": {

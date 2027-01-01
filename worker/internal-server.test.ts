@@ -582,6 +582,31 @@ describe('internal server /internal/send Phase 3/4 kinds', () => {
     expect(manager.send).not.toHaveBeenCalled()
   })
 
+  it('includes structured reason fields for localized validation errors', async () => {
+    const { base, manager } = await startServer()
+    manager.send.mockRejectedValueOnce(
+      new WorkerError('bad_request', 'Header text variable {{1}} requires a value — pass headerText.', 400, {
+        reason: 'headerTextValueRequired',
+        reasonValues: { var: '{{1}}' },
+      })
+    )
+    const res = await call(base, '/internal/send', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${SECRET}` },
+      body: { accountId: 'acc-1', kind: 'text', to: '1555', text: 'hi' },
+    })
+    expect(res.status).toBe(400)
+    expect(res.json).toEqual({
+      ok: false,
+      error: {
+        code: 'bad_request',
+        message: 'Header text variable {{1}} requires a value — pass headerText.',
+        reason: 'headerTextValueRequired',
+        reasonValues: { var: '{{1}}' },
+      },
+    })
+  })
+
   it('includes mapped failure metadata in error responses', async () => {
     const { base, manager } = await startServer()
     manager.send.mockRejectedValueOnce(

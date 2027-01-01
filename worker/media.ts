@@ -42,12 +42,15 @@ import {
   toFiniteNumber,
   unwrapBaileysContent,
   type BaileysMediaFailureReason,
-  type BaileysMediaInfo,
   type BaileysMediaPlaceholder,
 } from '../src/lib/whatsapp/baileys-media'
 import { isIgnoredInboundChatJid } from '../src/lib/whatsapp/jid'
 import type { BaileysMediaResolution } from '../src/lib/whatsapp/baileys-events'
-import { parseMediaUrl } from '../src/lib/storage/media-ref'
+import {
+  mediaOwnerMatchesAccount,
+  parseMediaUrl,
+  resolveMediaOwnerAccount,
+} from '../src/lib/storage/media-ref'
 import { pinnedFetch } from '../src/lib/webhooks/pinned-fetch'
 import { explainBaileysErrorCode } from '../src/lib/whatsapp/baileys-errors'
 import { WorkerError } from './errors'
@@ -256,13 +259,6 @@ export async function persistBaileysInboundMedia(
   }
 }
 
-/** Media metadata for a message without downloading (used by normalizer/tests). */
-export function inspectBaileysMedia(
-  message: Pick<WAMessage, 'message'>
-): BaileysMediaInfo | null {
-  return mediaInfoFromContent(unwrapBaileysContent(message?.message))
-}
-
 // ============================================================
 // Outbound media (Baileys send paths)
 // ============================================================
@@ -420,14 +416,11 @@ export async function loadOutboundMedia(
 
   const ref = parseMediaUrl(link)
   if (ref) {
-    const ownerAccount =
-      ref.owner.kind === 'account'
-        ? ref.owner.id
-        : ((await args.lookupAccountForUser?.(ref.owner.id)) ?? null)
-    if (
-      !ownerAccount ||
-      ownerAccount.toLowerCase() !== accountId.toLowerCase()
-    ) {
+    const ownerAccount = await resolveMediaOwnerAccount(
+      ref.owner,
+      args.lookupAccountForUser ?? (async () => null)
+    )
+    if (!mediaOwnerMatchesAccount(ownerAccount, accountId)) {
       throw invalidMediaError(
         'Media object belongs to another account',
         'stored media ownership mismatch'

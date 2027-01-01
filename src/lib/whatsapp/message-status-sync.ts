@@ -5,6 +5,7 @@ import {
   isMessageStatus,
   statusesAdvanceableTo,
 } from './message-status'
+import { localizeWorkerFailure } from './worker-error-messages'
 
 export interface MessageStatusFailure {
   code: number
@@ -68,9 +69,10 @@ async function advanceMessages(
 
   const patch: Record<string, unknown> = { status }
   if (status === 'failed' && failure) {
-    patch.error_code = failure.code
-    patch.error_title = failure.title
-    patch.error_details = failure.details
+    const localized = localizeWorkerFailure(failure) ?? failure
+    patch.error_code = localized.code
+    patch.error_title = localized.title
+    patch.error_details = localized.details
   }
 
   const { data, error } = await db
@@ -92,14 +94,17 @@ async function storePendingStatus(
   accountId: string,
   incoming: IncomingMessageStatus,
 ): Promise<void> {
+  const localized = incoming.failure
+    ? (localizeWorkerFailure(incoming.failure) ?? incoming.failure)
+    : null
   const { error } = await db.from('pending_message_statuses').upsert(
     {
       account_id: accountId,
       wamid: incoming.wamid,
       status: incoming.status,
-      error_code: incoming.failure?.code ?? null,
-      error_title: incoming.failure?.title ?? null,
-      error_details: incoming.failure?.details ?? null,
+      error_code: localized?.code ?? null,
+      error_title: localized?.title ?? null,
+      error_details: localized?.details ?? null,
       status_at: incoming.statusAt,
     },
     { onConflict: 'account_id,wamid,status', ignoreDuplicates: true },

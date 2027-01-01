@@ -11,7 +11,6 @@ import type {
   WorkerApiResponse,
   WorkerErrorCode,
   WorkerFailure,
-  WorkerHealthResponse,
   WorkerSendRequest,
   WorkerSendResult,
   WorkerSessionSnapshot,
@@ -22,6 +21,8 @@ export interface WorkerClientErrorOptions {
   failure?: WorkerFailure | null
   action?: string | null
   retryable?: boolean | null
+  reason?: string | null
+  reasonValues?: Record<string, string | number> | null
 }
 
 export class WorkerClientError extends Error {
@@ -31,6 +32,9 @@ export class WorkerClientError extends Error {
   readonly failure: WorkerFailure | null
   readonly action: string | null
   readonly retryable: boolean | null
+  /** Structured message key for localized reasons (e.g. template render validation). */
+  readonly reason: string | null
+  readonly reasonValues: Record<string, string | number> | null
 
   constructor(
     code: WorkerErrorCode,
@@ -45,6 +49,8 @@ export class WorkerClientError extends Error {
     this.failure = options.failure ?? null
     this.action = options.action ?? null
     this.retryable = options.retryable ?? null
+    this.reason = options.reason ?? null
+    this.reasonValues = options.reasonValues ?? null
   }
 }
 
@@ -129,6 +135,8 @@ export async function workerRequest<T>(
       failure: error.failure ?? null,
       action: error.action ?? null,
       retryable: error.retryable ?? null,
+      reason: error.reason ?? null,
+      reasonValues: error.reasonValues ?? null,
     })
   }
   return payload as T
@@ -166,8 +174,4 @@ export async function workerSessionCommand(
     }
   )
   return response.session
-}
-
-export async function workerHealth(): Promise<WorkerHealthResponse> {
-  return workerRequest<WorkerHealthResponse>('/health', { timeoutMs: 5_000 })
 }

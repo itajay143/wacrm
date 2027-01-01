@@ -59,18 +59,27 @@ describe('MCP server tool contract', () => {
       'media_url:',
       'filename:',
       'template:',
+      'interactive_payload:',
       'reply_to_message_id:',
     ]) {
       expect(sendMessage, `send_message is missing ${field}`).toContain(field);
     }
-    // The template payload keeps name/language/params (positional array).
+    // The template payload keeps name/language/params (positional array or structured object).
     expect(sendMessage).toContain('templateSchema.optional()');
     expect(writeTool).toContain('name: z');
     expect(writeTool).toContain('language: z.string()');
     expect(writeTool).toContain('params: z');
-    expect(writeTool).toMatch(
-      /\.enum\(\['text', 'template', 'image', 'video', 'document', 'audio'\]\)/
+    expect(writeTool).toContain(
+      ".enum(['text', 'template', 'image', 'video', 'document', 'audio', 'interactive'])"
     );
+  });
+
+  it('send_message supports interactive buttons and list payloads', () => {
+    expect(writeTool).toContain('interactivePayloadSchema');
+    expect(writeTool).toContain("kind: z.literal('buttons')");
+    expect(writeTool).toContain("kind: z.literal('list')");
+    expect(writeTool).toContain('button_label: z');
+    expect(writeTool).toContain('interactive_payload: interactivePayloadSchema');
   });
 
   it('keeps the send_broadcast input schema and confirm gate unchanged', () => {
@@ -147,6 +156,15 @@ describe('MCP server provider-neutral wording', () => {
     expect(publicApiDocs).toContain('whatsapp_provider_unavailable');
     expect(publicApiDocs).toMatch(/24-hour guardrail/i);
     expect(publicApiDocs).toMatch(/locally stored/i);
+  });
+
+  it('documents the broadcasts:read scope and interactive/structured params', () => {
+    expect(publicApiDocs).toContain('`broadcasts:read`');
+    expect(mcpReadme).toContain('`broadcasts:read`');
+    expect(mcpReadme).toContain('interactive');
+    expect(publicApiDocs).toContain('interactive_payload');
+    expect(publicApiDocs).toContain('headerText');
+    expect(publicApiDocs).toContain('buttonParams');
   });
 
   it('docs no longer describe the completed Phase 3-4 wiring as pending', () => {

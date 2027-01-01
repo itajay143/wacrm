@@ -18,6 +18,7 @@ import { NextResponse } from "next/server";
 import type { PostgrestError } from "@supabase/supabase-js";
 
 import { requireRole, toErrorResponse } from "@/lib/auth/account";
+import { isUuid } from "@/lib/api/v1/pagination";
 import { isAccountRole } from "@/lib/auth/roles";
 import {
   checkRateLimit,
@@ -59,6 +60,12 @@ export async function PATCH(
     if (!limit.success) return rateLimitResponse(limit);
 
     const { userId } = await params;
+    if (!isUuid(userId)) {
+      return NextResponse.json(
+        { error: t('common.notFound') },
+        { status: 404 },
+      );
+    }
 
     const body = (await request.json().catch(() => null)) as
       | { role?: unknown }
@@ -111,6 +118,12 @@ export async function DELETE(
     if (!limit.success) return rateLimitResponse(limit);
 
     const { userId } = await params;
+    if (!isUuid(userId)) {
+      return NextResponse.json(
+        { error: t('common.notFound') },
+        { status: 404 },
+      );
+    }
 
     const { data, error } = await ctx.supabase.rpc("remove_account_member", {
       p_user_id: userId,

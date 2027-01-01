@@ -35,6 +35,7 @@ import { after } from 'next/server';
 
 import { requireApiKey } from '@/lib/auth/api-context';
 import { ok, fail, toApiErrorResponse } from '@/lib/api/v1/respond';
+import { isUuid } from '@/lib/api/v1/pagination';
 import { resolveConversationByPhone } from '@/lib/whatsapp/resolve-conversation';
 import {
   sendMessageToConversation,
@@ -98,6 +99,24 @@ export async function POST(request: Request) {
       interactivePayload,
     });
 
+    // Validate the reply target's id shape before find-or-create, so a
+    // malformed id 400s without leaving an orphan contact/conversation
+    // (and a spurious conversation.created event) behind.
+    const rawReplyTo = body.reply_to_message_id;
+    if (
+      rawReplyTo !== undefined &&
+      rawReplyTo !== null &&
+      (typeof rawReplyTo !== 'string' || !isUuid(rawReplyTo))
+    ) {
+      return fail(
+        'bad_request',
+        "'reply_to_message_id' must be a message id (UUID)",
+        400
+      );
+    }
+    const replyToMessageId =
+      typeof rawReplyTo === 'string' ? rawReplyTo : null;
+
     // Find-or-create the conversation for this phone, then send. Both
     // steps share `SendMessageError`, so one catch maps the whole
     // pipeline to the envelope.
@@ -132,10 +151,7 @@ export async function POST(request: Request) {
         templateParams,
         templateMessageParams,
         interactivePayload,
-        replyToMessageId:
-          typeof body.reply_to_message_id === 'string'
-            ? body.reply_to_message_id
-            : null,
+        replyToMessageId,
       }
     );
 

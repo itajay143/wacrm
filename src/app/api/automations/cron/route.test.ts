@@ -76,6 +76,13 @@ describe('GET /api/automations/cron', () => {
     expect(h.loadDueExecutions).not.toHaveBeenCalled();
   });
 
+  it('trims whitespace around the configured secret', async () => {
+    process.env.AUTOMATION_CRON_SECRET = '  cron-secret  ';
+    const res = await call('cron-secret');
+    expect(res.status).toBe(200);
+    expect(h.loadDueExecutions).toHaveBeenCalledTimes(1);
+  });
+
   it('sweeps expired waits and stalled claims, then reports zero due rows', async () => {
     h.expireAwaitingReplies.mockResolvedValue(2);
     h.requeueStalledExecutions.mockResolvedValue(1);
@@ -154,6 +161,32 @@ describe('GET /api/automations/cron', () => {
       expect(h.resumePendingExecution).toHaveBeenCalledTimes(2);
     } finally {
       errorSpy.mockRestore();
+    }
+  });
+
+  it('stops claiming new rows once the batch time budget is spent', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const nowSpy = vi.spyOn(Date, 'now');
+    let now = 1_000_000;
+    nowSpy.mockImplementation(() => now);
+    try {
+      h.loadDueExecutions.mockResolvedValue({
+        data: [dueRow({ id: 'pe-1' }), dueRow({ id: 'pe-2' })],
+        error: null,
+      });
+      h.resumePendingExecution.mockImplementation(async () => {
+        now += 50_000;
+      });
+
+      const res = await call();
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ processed: 1, expired: 0, requeued: 0 });
+      expect(h.claimPendingExecution).toHaveBeenCalledTimes(1);
+      expect(h.claimPendingExecution).toHaveBeenCalledWith('pe-1');
+      expect(h.resumePendingExecution).toHaveBeenCalledTimes(1);
+    } finally {
+      nowSpy.mockRestore();
+      warnSpy.mockRestore();
     }
   });
 

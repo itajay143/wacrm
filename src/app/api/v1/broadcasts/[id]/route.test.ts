@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   result: { data: null as Record<string, unknown> | null, error: null as { message: string } | null },
   filters: [] as [string, unknown][],
+  scopeArgs: [] as unknown[],
 }));
 
 function fakeSupabase() {
@@ -18,10 +19,13 @@ function fakeSupabase() {
 }
 
 vi.mock('@/lib/auth/api-context', () => ({
-  requireApiKey: vi.fn(async () => ({
-    supabase: fakeSupabase(),
-    accountId: 'account-1',
-  })),
+  requireApiKey: vi.fn(async (_request: Request, scopes?: unknown) => {
+    mocks.scopeArgs.push(scopes);
+    return {
+      supabase: fakeSupabase(),
+      accountId: 'account-1',
+    };
+  }),
 }));
 
 import { GET } from './route';
@@ -31,6 +35,7 @@ const ID = '3f2b8c1e-9a4d-4e2f-b6a1-0c9d8e7f6a5b';
 beforeEach(() => {
   mocks.result = { data: null, error: null };
   mocks.filters = [];
+  mocks.scopeArgs = [];
 });
 
 describe('GET /api/v1/broadcasts/{id}', () => {
@@ -60,6 +65,8 @@ describe('GET /api/v1/broadcasts/{id}', () => {
       ['id', ID],
       ['account_id', 'account-1'],
     ]);
+    // Read-only keys can poll status without the send scope.
+    expect(mocks.scopeArgs).toEqual([['broadcasts:read', 'broadcasts:send']]);
   });
 
   it('returns 404 for a missing or foreign broadcast', async () => {

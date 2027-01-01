@@ -312,6 +312,67 @@ describe('MCP write tools', () => {
     });
   });
 
+  it('send_message supports interactive buttons and lists', async () => {
+    const tools = setup();
+    responder = () =>
+      jsonResponse(201, {
+        data: { message_id: 'm2', whatsapp_message_id: '3EB0INT', conversation_id: 'cv1', contact_id: 'c1', contact_created: false },
+      });
+    const result = await call(tools, 'send_message', {
+      to: '+14155550123',
+      type: 'interactive',
+      interactive_payload: {
+        kind: 'buttons',
+        body: 'Confirm your order?',
+        buttons: [
+          { id: 'yes', title: 'Yes' },
+          { id: 'no', title: 'No' },
+        ],
+      },
+    });
+    expect(result.isError).toBeUndefined();
+    expect(calls[0].body).toMatchObject({
+      type: 'interactive',
+      interactive_payload: {
+        kind: 'buttons',
+        body: 'Confirm your order?',
+        buttons: [
+          { id: 'yes', title: 'Yes' },
+          { id: 'no', title: 'No' },
+        ],
+      },
+    });
+
+    const schema = tools.get('send_message')!.config.inputSchema;
+    expect(
+      schema.interactive_payload.safeParse({
+        kind: 'list',
+        body: 'Pick a plan',
+        button_label: 'Plans',
+        sections: [{ rows: [{ id: 'pro', title: 'Pro' }] }],
+      }).success,
+    ).toBe(true);
+    expect(
+      schema.interactive_payload.safeParse({
+        kind: 'buttons',
+        body: 'Too many',
+        buttons: [1, 2, 3, 4].map((n) => ({ id: String(n), title: `B${n}` })),
+      }).success,
+    ).toBe(false);
+    expect(
+      schema.interactive_payload.safeParse({
+        kind: 'list',
+        body: 'Too many rows',
+        button_label: 'Plans',
+        sections: [
+          {
+            rows: Array.from({ length: 11 }, (_, i) => ({ id: `r${i}`, title: `R${i}` })),
+          },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+
   it('create_contact posts to /api/v1/contacts', async () => {
     await call(setup(), 'create_contact', {
       phone: '+14155550123',
@@ -441,6 +502,15 @@ describe('MCP API error handling', () => {
     expect(err).toBeInstanceOf(WacrmApiError);
     expect((err as WacrmApiError).code).toBe('network_error');
   });
+
+  it('refuses plain http base URLs except loopback', () => {
+    expect(() => new WacrmClient({ ...config, baseUrl: 'http://crm.example.test' })).toThrow(
+      /https:\/\//,
+    );
+    expect(() => new WacrmClient({ ...config, baseUrl: 'http://localhost:3000' })).not.toThrow();
+    expect(() => new WacrmClient({ ...config, baseUrl: 'http://127.0.0.1:3000' })).not.toThrow();
+    expect(() => new WacrmClient({ ...config, baseUrl: 'https://crm.example.test' })).not.toThrow();
+  });
 });
 
 describe('MCP config', () => {
@@ -463,5 +533,13 @@ describe('MCP config', () => {
       enableWrites: true,
       enableBroadcasts: true,
     });
+  });
+
+  it('rejects a plain http base URL except for localhost', () => {
+    vi.stubEnv('WACRM_API_KEY', 'wacrm_live_x');
+    vi.stubEnv('WACRM_BASE_URL', 'http://crm.example.test');
+    expect(() => loadConfig()).toThrow(/https:\/\//);
+    vi.stubEnv('WACRM_BASE_URL', 'http://localhost:3000');
+    expect(loadConfig().baseUrl).toBe('http://localhost:3000');
   });
 });

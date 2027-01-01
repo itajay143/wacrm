@@ -154,4 +154,54 @@ describe('POST /api/v1/messages', () => {
     expect(mocks.resolveConversationByPhone).not.toHaveBeenCalled();
     expect(mocks.sendMessageToConversation).not.toHaveBeenCalled();
   });
+
+  it('rejects a malformed reply_to_message_id before creating a contact or conversation', async () => {
+    for (const reply of ['not-a-uuid', 42]) {
+      const res = await POST(
+        new Request('https://x.test/api/v1/messages', {
+          method: 'POST',
+          body: JSON.stringify({
+            to: '+14155550123',
+            type: 'text',
+            text: 'Hi',
+            reply_to_message_id: reply,
+          }),
+        })
+      );
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.error.code).toBe('bad_request');
+      expect(body.error.message).toContain('reply_to_message_id');
+    }
+    expect(mocks.resolveConversationByPhone).not.toHaveBeenCalled();
+    expect(mocks.sendMessageToConversation).not.toHaveBeenCalled();
+    expect(mocks.afterCallbacks).toHaveLength(0);
+  });
+
+  it('forwards a valid reply_to_message_id UUID to the send core', async () => {
+    const parentId = '3f2b8c1e-9a4d-4e2f-b6a1-0c9d8e7f6a5b';
+    mocks.resolveConversationByPhone.mockResolvedValue({
+      conversationId: 'cv1',
+      contactId: 'c1',
+      contactCreated: false,
+      conversationCreated: false,
+    });
+    const res = await POST(
+      new Request('https://x.test/api/v1/messages', {
+        method: 'POST',
+        body: JSON.stringify({
+          to: '+14155550123',
+          type: 'text',
+          text: 'Replying',
+          reply_to_message_id: parentId,
+        }),
+      })
+    );
+    expect(res.status).toBe(201);
+    expect(mocks.sendMessageToConversation).toHaveBeenCalledWith(
+      mocks.supabase,
+      'account-1',
+      expect.objectContaining({ replyToMessageId: parentId })
+    );
+  });
 });

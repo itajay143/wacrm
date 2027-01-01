@@ -36,7 +36,7 @@ interface TimedOutRunRow {
  * tenants.
  */
 export async function GET(request: Request) {
-  const expected = process.env.AUTOMATION_CRON_SECRET
+  const expected = process.env.AUTOMATION_CRON_SECRET?.trim()
   if (!expected) {
     return NextResponse.json({ error: 'cron not configured' }, { status: 503 })
   }

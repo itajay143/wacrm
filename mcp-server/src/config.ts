@@ -40,9 +40,25 @@ export function loadConfig(): Config {
 
   // Normalise: strip a trailing slash so path joins are predictable.
   const baseUrl = baseUrlRaw!.replace(/\/+$/, '');
-  if (!/^https?:\/\//.test(baseUrl)) {
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(baseUrl);
+  } catch {
     throw new Error(
-      `WACRM_BASE_URL must start with http:// or https:// (got "${baseUrl}").`,
+      `WACRM_BASE_URL must be a valid URL (got "${baseUrl}").`,
+    );
+  }
+  const isLoopback =
+    parsedUrl.hostname === 'localhost' ||
+    parsedUrl.hostname === '127.0.0.1' ||
+    parsedUrl.hostname === '::1' ||
+    parsedUrl.hostname === '[::1]';
+  if (
+    parsedUrl.protocol !== 'https:' &&
+    !(parsedUrl.protocol === 'http:' && isLoopback)
+  ) {
+    throw new Error(
+      `WACRM_BASE_URL must use https:// (http:// is only allowed for localhost); got "${baseUrl}".`,
     );
   }
 

@@ -34,7 +34,7 @@ import { findActiveKeyByHash, touchLastUsed } from '@/lib/api-keys/store';
 import { hashApiKey, looksLikeApiKey } from '@/lib/api-keys/keys';
 import { hasScope, type ApiScope } from '@/lib/api-keys/scopes';
 import { forbidden, rateLimited, unauthorized } from '@/lib/api/v1/respond';
-import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
+import { checkRateLimit, getClientIp, RATE_LIMITS } from '@/lib/rate-limit';
 
 export interface ApiKeyContext {
   /** Discriminant — lets shared logic tell key auth from cookie auth. */
@@ -70,15 +70,30 @@ function extractKey(request: Request): string | null {
  *
  *   401 unauthorized — no key, malformed, unknown, revoked, expired
  *   403 forbidden    — valid key without the required scope
- *   429 rate_limited — per-key budget exhausted
+ *   429 rate_limited — per-IP pre-auth or per-key budget exhausted
+ *
+ * `scope` may be a single scope or a list (any one of them grants
+ * access — e.g. reading a broadcast with `broadcasts:read` or
+ * `broadcasts:send`).
  *
  * On success, bumps `last_used_at` (fire-and-forget) and returns the
  * account context.
  */
 export async function requireApiKey(
   request: Request,
-  scope?: ApiScope
+  scope?: ApiScope | readonly ApiScope[]
 ): Promise<ApiKeyContext> {
+  // Throttle by caller IP before touching the key store: invalid or
+  // unknown keys would otherwise hit the service-role DB lookup
+  // unthrottled. The per-key budget below still applies to valid keys.
+  const preAuth = checkRateLimit(
+    `apikey-ip:${getClientIp(request)}`,
+    RATE_LIMITS.publicApiPreAuth
+  );
+  if (!preAuth.success) {
+    throw rateLimited(preAuth);
+  }
+
   const presented = extractKey(request);
   if (!presented || !looksLikeApiKey(presented)) {
     throw unauthorized();
@@ -99,8 +114,18 @@ export async function requireApiKey(
     throw rateLimited(limit);
   }
 
-  if (scope && !hasScope(row.scopes, scope)) {
-    throw forbidden(`This API key is missing the '${scope}' scope`);
+  if (scope) {
+    const required: readonly ApiScope[] =
+      typeof scope === 'string' ? [scope] : scope;
+    if (!required.some((s) => hasScope(row.scopes, s))) {
+      const message =
+        required.length === 1
+          ? `This API key is missing the '${required[0]}' scope`
+          : `This API key is missing one of the required scopes: ${required
+              .map((s) => `'${s}'`)
+              .join(', ')}`;
+      throw forbidden(message);
+    }
   }
 
   touchLastUsed(row.id, row.account_id);

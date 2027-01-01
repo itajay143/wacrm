@@ -16,6 +16,7 @@
 import { NextResponse } from "next/server";
 
 import { requireRole, toErrorResponse } from "@/lib/auth/account";
+import { isUuid } from "@/lib/api/v1/pagination";
 import {
   checkRateLimit,
   rateLimitResponse,
@@ -39,6 +40,12 @@ export async function DELETE(
     if (!limit.success) return rateLimitResponse(limit);
 
     const { id } = await params;
+    if (!isUuid(id)) {
+      return NextResponse.json(
+        { error: t('account.invitations.notFound') },
+        { status: 404 },
+      );
+    }
 
     // No `eq('account_id', ctx.accountId)` — the RLS policy
     // (`is_account_member(account_id, 'admin')`) already scopes

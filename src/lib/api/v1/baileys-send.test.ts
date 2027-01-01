@@ -309,6 +309,89 @@ describe('API v1 send path against a Baileys transport', () => {
     expect(result.whatsappMessageId).toBe('3EB0TEXT');
   });
 
+  it('sends through the real Baileys transport over a stubbed worker RPC', async () => {
+    const actualTransport = await vi.importActual<
+      typeof import('@/lib/whatsapp/transport')
+    >('@/lib/whatsapp/transport');
+    h.getTransport.mockImplementation((accountId: string, options: unknown) =>
+      actualTransport.getTransport(accountId, options as never)
+    );
+    vi.stubEnv('WHATSAPP_WORKER_URL', 'http://worker.internal:3100');
+    vi.stubEnv('WHATSAPP_WORKER_SECRET', 'worker-secret');
+    const rpcCalls: Array<{ url: string; body: unknown }> = [];
+    const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      rpcCalls.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          result: { providerMessageId: '3EB0RPC', key: baileysKey('3EB0RPC') },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const result = await sendMessageToConversation(fakeDb(), 'acct-1', {
+        conversationId: 'cv-1',
+        messageType: 'text',
+        contentText: 'via worker RPC',
+      });
+      expect(result.whatsappMessageId).toBe('3EB0RPC');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(rpcCalls[0].url).toBe('http://worker.internal:3100/internal/send');
+      expect(rpcCalls[0].body).toMatchObject({
+        accountId: 'acct-1',
+        kind: 'text',
+        to: '15551234567',
+        text: 'via worker RPC',
+      });
+      expect(h.captured.message).toMatchObject({
+        message_id: '3EB0RPC',
+        provider: 'baileys',
+        whatsapp_message_key: baileysKey('3EB0RPC'),
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('maps a worker RPC not_connected failure to whatsapp_not_connected', async () => {
+    const actualTransport = await vi.importActual<
+      typeof import('@/lib/whatsapp/transport')
+    >('@/lib/whatsapp/transport');
+    h.getTransport.mockImplementation((accountId: string, options: unknown) =>
+      actualTransport.getTransport(accountId, options as never)
+    );
+    vi.stubEnv('WHATSAPP_WORKER_URL', 'http://worker.internal:3100');
+    vi.stubEnv('WHATSAPP_WORKER_SECRET', 'worker-secret');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            ok: false,
+            error: { code: 'not_connected', message: 'WhatsApp session is disconnected' },
+          }),
+          { status: 503, headers: { 'content-type': 'application/json' } }
+        )
+      )
+    );
+    try {
+      const err = await sendMessageToConversation(fakeDb(), 'acct-1', {
+        conversationId: 'cv-1',
+        messageType: 'text',
+        contentText: 'Hi',
+      }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(SendMessageError);
+      expect(err).toMatchObject({ code: 'whatsapp_not_connected', status: 503 });
+      expect(h.captured.message).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it.each([
     ['not_connected', 503, 'whatsapp_not_connected', 503],
     ['worker_unavailable', 503, 'whatsapp_provider_unavailable', 503],

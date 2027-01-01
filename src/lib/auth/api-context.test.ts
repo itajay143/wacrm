@@ -137,12 +137,75 @@ describe("requireApiKey", () => {
     expect(ctx.accountId).toBe("acct-1");
   });
 
+  it("passes when the key has any one of the listed scopes", async () => {
+    findActiveKeyByHash.mockResolvedValue(row({ scopes: ["broadcasts:read"] }));
+    const ctx = await requireApiKey(reqWith(`Bearer ${KEY}`), [
+      "broadcasts:read",
+      "broadcasts:send",
+    ]);
+    expect(ctx.accountId).toBe("acct-1");
+  });
+
+  it("403s naming every scope when none of the listed scopes is granted", async () => {
+    findActiveKeyByHash.mockResolvedValue(row({ scopes: ["contacts:read"] }));
+    await expectApiError(
+      requireApiKey(reqWith(`Bearer ${KEY}`), [
+        "broadcasts:read",
+        "broadcasts:send",
+      ]),
+      "forbidden",
+      403,
+    );
+    await requireApiKey(reqWith(`Bearer ${KEY}`), [
+      "broadcasts:read",
+      "broadcasts:send",
+    ]).catch((e: unknown) => {
+      expect((e as ApiError).message).toContain("'broadcasts:read'");
+      expect((e as ApiError).message).toContain("'broadcasts:send'");
+    });
+  });
+
   it("429s once the per-key budget is exhausted", async () => {
     findActiveKeyByHash.mockResolvedValue(row());
     // Burn the whole window.
     for (let i = 0; i < RATE_LIMITS.publicApi.limit; i++) {
       await requireApiKey(reqWith(`Bearer ${KEY}`));
     }
+    await expectApiError(
+      requireApiKey(reqWith(`Bearer ${KEY}`)),
+      "rate_limited",
+      429,
+    );
+  });
+
+  it("throttles invalid key probes per IP before hitting the key store", async () => {
+    findActiveKeyByHash.mockResolvedValue(null);
+    const limit = RATE_LIMITS.publicApiPreAuth.limit;
+    for (let i = 0; i < limit; i++) {
+      await expectApiError(
+        requireApiKey(reqWith(`Bearer ${KEY}`)),
+        "unauthorized",
+        401,
+      );
+    }
+    expect(findActiveKeyByHash).toHaveBeenCalledTimes(limit);
+
+    await expectApiError(
+      requireApiKey(reqWith(`Bearer ${KEY}`)),
+      "rate_limited",
+      429,
+    );
+    expect(findActiveKeyByHash).toHaveBeenCalledTimes(limit);
+  });
+
+  it("applies the pre-auth IP budget even to requests without a usable key", async () => {
+    const limit = RATE_LIMITS.publicApiPreAuth.limit;
+    for (let i = 0; i < limit; i++) {
+      await expectApiError(requireApiKey(reqWith("Bearer not-a-key")), "unauthorized", 401);
+    }
+    expect(findActiveKeyByHash).not.toHaveBeenCalled();
+
+    findActiveKeyByHash.mockResolvedValue(row());
     await expectApiError(
       requireApiKey(reqWith(`Bearer ${KEY}`)),
       "rate_limited",

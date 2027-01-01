@@ -61,3 +61,10 @@ describe('SCOPE_DESCRIPTIONS', () => {
     }
   });
 });
+
+describe('broadcasts:read', () => {
+  it('is a known scope so read-only keys can poll broadcast status', () => {
+    expect(isApiScope('broadcasts:read')).toBe(true);
+    expect(SCOPE_DESCRIPTIONS['broadcasts:read']).toBeTruthy();
+  });
+});

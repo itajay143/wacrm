@@ -163,8 +163,3 @@ export function phoneFromJid(jid: string | null | undefined): string {
   const match = /^(\d+)(?::\d+)?@(s\.whatsapp\.net|c\.us|hosted)$/i.exec(jid.trim())
   return match ? match[1] : ''
 }
-
-/** True when `value` is a phone-number JID (PN address), with or without a device suffix. */
-export function isPhoneJid(value: string | null | undefined): boolean {
-  return phoneFromJid(value) !== ''
-}

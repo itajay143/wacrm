@@ -81,10 +81,6 @@ export async function startEmbeddedWorker(): Promise<WorkerRuntime> {
   }
 }
 
-export function getEmbeddedWorker(): WorkerRuntime | null {
-  return globalStore.__wacrmEmbeddedWorker ?? null
-}
-
 /**
  * Gracefully stop the embedded runtime: close sockets, release session
  * leases and close the internal server / auth store. Safe to call when

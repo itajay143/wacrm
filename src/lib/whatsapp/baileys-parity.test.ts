@@ -13,7 +13,9 @@ const h = vi.hoisted(() => ({
     provider: 'baileys',
     sendText: vi.fn(async () => ({ providerMessageId: 'B-1' })),
     sendMedia: vi.fn(async () => ({ providerMessageId: 'B-2' })),
-    sendTemplate: vi.fn(async (_input: SendTemplateInput) => ({
+    sendTemplate: vi.fn<
+      (input: SendTemplateInput) => Promise<{ providerMessageId: string }>
+    >(async () => ({
       providerMessageId: 'B-3',
     })),
     sendInteractiveButtons: vi.fn(async () => ({ providerMessageId: 'B-4' })),

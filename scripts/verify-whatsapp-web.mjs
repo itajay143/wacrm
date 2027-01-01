@@ -37,10 +37,10 @@ export const EXIT_USAGE = 2;
 
 export const APP_HEALTH_PATH = '/api/health';
 export const WORKER_HEALTH_PATH = '/health';
-// Shared-secret header for Next <-> worker internal calls, matching
-// WORKER_SECRET_HEADER in src/lib/whatsapp/worker-protocol.ts (sent
-// as `Authorization: Bearer <WHATSAPP_WORKER_SECRET>`). The worker
-// also accepts an `x-worker-secret` header.
+// Shared-secret header for Next <-> worker internal calls (sent as
+// `Authorization: Bearer <WHATSAPP_WORKER_SECRET>`, matching
+// worker/internal-server.ts). The worker also accepts an
+// `x-worker-secret` header.
 export const WORKER_SECRET_HEADER = 'authorization';
 
 export const REQUIRED_TABLES = [

@@ -1,0 +1,267 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { fireEvent, jsonResponse, renderWithIntl, screen, waitFor } from '@/test/dom'
+import { createSupabaseMock } from '@/test/supabase-mock'
+import type { Contact, Conversation } from '@/types'
+import { ConversationList } from './conversation-list'
+
+const mocks = vi.hoisted(() => ({
+  createClient: vi.fn(),
+}))
+
+vi.mock('@/lib/supabase/client', () => ({ createClient: mocks.createClient }))
+vi.mock('@/hooks/use-can', () => ({ useCan: () => true }))
+
+function makeContact(overrides: Partial<Contact> = {}): Contact {
+  return {
+    id: 'contact-1',
+    user_id: 'user-1',
+    account_id: 'acct-1',
+    phone: '+15551234567',
+    name: 'Ada Lovelace',
+    created_at: '2027-01-01T10:00:00.000Z',
+    updated_at: '2027-01-01T10:00:00.000Z',
+    ...overrides,
+  }
+}
+
+function makeConversation(overrides: Partial<Conversation> = {}): Conversation {
+  return {
+    id: 'conv-1',
+    user_id: 'user-1',
+    contact_id: 'contact-1',
+    status: 'open',
+    unread_count: 0,
+    last_message_text: 'See you soon',
+    last_message_at: new Date().toISOString(),
+    created_at: '2027-01-01T10:00:00.000Z',
+    updated_at: '2027-01-01T10:00:00.000Z',
+    contact: makeContact(),
+    ...overrides,
+  }
+}
+
+function setup(options: {
+  conversations?: Conversation[]
+  enforced?: boolean
+  queryError?: unknown
+  queryPending?: boolean
+} = {}) {
+  const supabase = createSupabaseMock({
+    resolve: (call) => {
+      if (call.table === 'conversations') {
+        if (options.queryError) return { data: null, error: options.queryError }
+        return { data: options.conversations ?? [], error: null }
+      }
+      if (call.table === 'tags') return { data: [], error: null }
+      return { data: null, error: null }
+    },
+  })
+  if (options.queryPending) {
+    supabase.client.from = vi.fn(() => ({
+      select: () => ({
+        order: () => new Promise(() => {}),
+      }),
+    })) as never
+  }
+  mocks.createClient.mockReturnValue(supabase.client)
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/whatsapp/provider') {
+        return jsonResponse({
+          provider: 'baileys',
+          local_templates: true,
+          enforce_24h_window: options.enforced !== false,
+        })
+      }
+      return jsonResponse({})
+    }),
+  )
+  return { supabase }
+}
+
+function renderList(props: Partial<Parameters<typeof ConversationList>[0]> = {}) {
+  const onSelect = vi.fn()
+  const onConversationsLoaded = vi.fn()
+  const view = renderWithIntl(
+    <ConversationList
+      activeConversationId={null}
+      onSelect={onSelect}
+      conversations={props.conversations ?? [makeConversation()]}
+      onConversationsLoaded={onConversationsLoaded}
+      {...props}
+    />,
+  )
+  return { view, onSelect, onConversationsLoaded }
+}
+
+beforeEach(() => {
+  mocks.createClient.mockReset()
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('ConversationList', () => {
+  it('renders display names through the contact display chain and hides raw LID names', async () => {
+    const conversations = [
+      makeConversation({
+        id: 'conv-lid',
+        contact: makeContact({
+          id: 'c-lid',
+          name: '123456789012345@lid',
+          phone: '',
+          wa_lid: '123456789012345@lid',
+          wa_username: 'sweta_wa',
+        }),
+      }),
+      makeConversation({
+        id: 'conv-bsuid',
+        contact: makeContact({
+          id: 'c-bsuid',
+          name: null,
+          phone: '',
+          wa_user_id: 'US.1349120865',
+        }),
+      }),
+      makeConversation({
+        id: 'conv-unknown',
+        contact: makeContact({ id: 'c-unknown', name: null, phone: '' }),
+        unread_count: 4,
+      }),
+    ]
+    setup({ conversations })
+    const { view, onSelect } = renderList({ conversations })
+
+    await waitFor(() => expect(screen.getByText('@sweta_wa')).toBeTruthy())
+    expect(screen.getByText('US.1349120865')).toBeTruthy()
+    expect(screen.getByText('Unknown')).toBeTruthy()
+    expect(screen.queryByText(/@lid/)).toBeNull()
+    expect(screen.getByText('4')).toBeTruthy()
+
+    fireEvent.click(screen.getByText('@sweta_wa'))
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'conv-lid' }))
+    expect(view.container).toBeTruthy()
+  })
+
+  it('searches by name, handle, username and last message', async () => {
+    const conversations = [
+      makeConversation({
+        id: 'conv-ada',
+        contact: makeContact({ name: 'Ada Lovelace', phone: '+15551234567', wa_username: 'ada_wa' }),
+        last_message_text: 'Order shipped',
+      }),
+      makeConversation({
+        id: 'conv-other',
+        contact: makeContact({ id: 'c2', name: 'Grace Hopper', phone: '+15559998888' }),
+        last_message_text: 'Compiler ready',
+      }),
+    ]
+    setup({ conversations })
+    renderList({ conversations })
+    await screen.findByText('Ada Lovelace')
+
+    const search = screen.getByPlaceholderText('Search conversations...')
+    fireEvent.change(search, { target: { value: 'ada_wa' } })
+    expect(screen.getByText('Ada Lovelace')).toBeTruthy()
+    expect(screen.queryByText('Grace Hopper')).toBeNull()
+
+    fireEvent.change(search, { target: { value: '9998888' } })
+    expect(screen.getByText('Grace Hopper')).toBeTruthy()
+    expect(screen.queryByText('Ada Lovelace')).toBeNull()
+
+    fireEvent.change(search, { target: { value: 'shipped' } })
+    expect(screen.getByText('Ada Lovelace')).toBeTruthy()
+
+    fireEvent.change(search, { target: { value: 'nobody-here' } })
+    expect(screen.getByText('No conversations found')).toBeTruthy()
+  })
+
+  it('hides the expiring filter and matches nothing when the guardrail is off', async () => {
+    const lastInboundAt = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+    const conversations = [
+      makeConversation({
+        id: 'conv-expiring',
+        last_inbound_at: lastInboundAt,
+        last_reply_at: null,
+      }),
+    ]
+    setup({ conversations, enforced: false })
+    renderList({ conversations, initialFilter: 'expiring' })
+
+    await waitFor(() =>
+      expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/whatsapp/provider', {
+        cache: 'no-store',
+      }),
+    )
+    await waitFor(() => expect(screen.getByText('No conversations found')).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: /All/ }))
+    await screen.findByRole('menuitem', { name: 'Unread' })
+    expect(screen.queryByRole('menuitem', { name: 'Reply window closing' })).toBeNull()
+  })
+
+  it('shows the expiring filter and closing conversations when the guardrail is enforced', async () => {
+    const lastInboundAt = new Date(Date.now() - 23 * 60 * 60 * 1000).toISOString()
+    const conversations = [
+      makeConversation({
+        id: 'conv-expiring',
+        contact: makeContact({ name: 'Closing Soon' }),
+        last_inbound_at: lastInboundAt,
+        last_reply_at: null,
+      }),
+      makeConversation({
+        id: 'conv-fresh',
+        contact: makeContact({ id: 'c2', name: 'Just Replied' }),
+        last_inbound_at: lastInboundAt,
+        last_reply_at: new Date().toISOString(),
+      }),
+    ]
+    setup({ conversations, enforced: true })
+    renderList({ conversations, initialFilter: 'expiring' })
+
+    await waitFor(() => expect(screen.getByText('Closing Soon')).toBeTruthy())
+    expect(screen.queryByText('Just Replied')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /Reply window closing/ }))
+    expect(await screen.findByRole('menuitem', { name: 'Reply window closing' })).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: 'All' })).toBeTruthy()
+  })
+
+  it('shows a loading spinner while conversations load', async () => {
+    setup({ queryPending: true })
+    const { view } = renderList({ conversations: [] })
+
+    expect(screen.queryByText('No conversations found')).toBeNull()
+    expect(view.container.querySelector('.animate-spin')).toBeTruthy()
+  })
+
+  it('calls onConversationsLoaded with normalized rows and stops loading on fetch error', async () => {
+    const conversations = [makeConversation()]
+    const first = setup({ conversations })
+    const loaded = renderList({ conversations: [] })
+    await waitFor(() =>
+      expect(loaded.onConversationsLoaded).toHaveBeenCalledWith(
+        expect.arrayContaining([expect.objectContaining({ id: 'conv-1' })]),
+      ),
+    )
+    expect(first.supabase.calls.some((call) => call.table === 'conversations')).toBe(true)
+    loaded.view.unmount()
+
+    setup({ queryError: { message: 'boom', details: '', hint: '', code: 'PGRST' } })
+    renderList({ conversations: [] })
+    await waitFor(() => expect(screen.getByText('No conversations found')).toBeTruthy())
+  })
+
+  it('invokes onNewConversation from the new-message button', async () => {
+    setup({ conversations: [] })
+    const onNewConversation = vi.fn()
+    renderList({ conversations: [], onNewConversation })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'New message' }))
+    expect(onNewConversation).toHaveBeenCalled()
+  })
+})

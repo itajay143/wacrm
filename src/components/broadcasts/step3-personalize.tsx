@@ -335,8 +335,7 @@ export function Step3Personalize({
           </div>
           {sendRequirements.buttonParams.map((field) => {
             const value = buttonParams[field.index] ?? '';
-            const missing =
-              field.required && !value.trim() && field.type === 'URL';
+            const missing = field.required && !value.trim();
             return (
               <div key={`${field.type}-${field.index}`}>
                 <label className="mb-1.5 block text-xs font-medium text-muted-foreground">

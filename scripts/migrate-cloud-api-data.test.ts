@@ -104,6 +104,24 @@ describe('planTemplates', () => {
     expect(plan.mediaHeaderMissingUrl.map((r) => r.id)).toEqual(['tpl-4'])
   })
 
+  it('flags converted templates whose media header is a legacy Meta media URL', () => {
+    const plan = planTemplates([
+      {
+        ...BASE_ROW,
+        id: 'tpl-6',
+        header_type: 'image',
+        header_media_url: '/api/whatsapp/media/123456',
+      },
+      {
+        ...BASE_ROW,
+        id: 'tpl-7',
+        header_type: 'image',
+        header_media_url: 'https://cdn.example.com/a.png',
+      },
+    ])
+    expect(plan.legacyMediaHeaderUrl.map((r) => r.id)).toEqual(['tpl-6'])
+  })
+
   it('does not flag a text header or a media header with a URL', () => {
     expect(isMediaHeaderMissingUrl({ header_type: 'text', header_media_url: null })).toBe(false)
     expect(
@@ -174,10 +192,50 @@ describe('summarizeReport', () => {
         convert: 1,
         converted: 0,
         archive: 1,
-        archived: 0,
+        archivedCount: 0,
         mediaHeaderMissingUrl: [
           { id: 'tpl-4', account_id: 'acct-1', name: 'promo', header_type: 'image' },
         ],
+        legacyMediaHeaderUrl: [
+          {
+            id: 'tpl-6',
+            account_id: 'acct-1',
+            name: 'promo_img',
+            header_media_url: '/api/whatsapp/media/123456',
+          },
+        ],
+        archived: [
+          {
+            id: 'tpl-2',
+            account_id: 'acct-1',
+            name: 'old_promo',
+            language: 'en_US',
+            status: 'PENDING',
+          },
+        ],
+      },
+      archivedTemplateRefs: {
+        automationSteps: [
+          {
+            step_id: 'step-1',
+            automation_id: 'auto-1',
+            template_name: 'old_promo',
+          },
+        ],
+        broadcasts: [],
+      },
+      inventory: {
+        messages: { total: 10, cloud_api: 8, baileys: 2, legacy_media: 3 },
+        contacts: {
+          total: 5,
+          with_bsuid: 2,
+          bsuid_only: 1,
+          with_wa_jid: 3,
+          with_wa_lid: 1,
+          with_phone: 4,
+        },
+        broadcasts: { total: 2, sending: 1, pending_recipients: 4 },
+        pending_statuses: { total: 1, with_wamid: 1 },
       },
       flowEvents: { planned: 2, updated: 0 },
       bsuidContacts: { total: 0, withCandidateMatch: 0, rows: [] },
@@ -204,6 +262,15 @@ describe('summarizeReport', () => {
     expect(text).toContain('whatsapp_config.provider → baileys: 1 row(s)')
     expect(text).toContain('media-header templates converted without header_media_url')
     expect(text).toContain('tpl-4 (acct-1) promo [image]')
+    expect(text).toContain('legacy Meta media pointer (1)')
+    expect(text).toContain('tpl-6 (acct-1) promo_img')
+    expect(text).toContain('Archived non-APPROVED legacy templates (1)')
+    expect(text).toContain('automation step step-1 (automation auto-1) uses archived template old_promo')
+    expect(text).toContain('Historical data inventory (read-only)')
+    expect(text).toContain('messages: 10 total (8 cloud_api, 2 baileys, 3 legacy media rows)')
+    expect(text).toContain('contacts: 5 total')
+    expect(text).toContain('broadcasts: 2 total (1 sending), 4 pending recipient(s)')
+    expect(text).toContain('pending_message_statuses: 1 row(s) (1 with a provider id)')
     expect(text).toContain('Dry run: nothing was written')
   })
 })

@@ -23,6 +23,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 import type {
+  WorkerQueueStats,
   WorkerSendRequest,
   WorkerSendResult,
 } from '../src/lib/whatsapp/worker-protocol'
@@ -586,6 +587,59 @@ export class OutboundQueueConsumer {
       }
     }
     return processed
+  }
+
+  /**
+   * Outbound queue counts for the worker /health endpoint. Returns null
+   * (after logging) when the database cannot be read, so a health probe
+   * still answers with the session state.
+   */
+  async stats(): Promise<WorkerQueueStats | null> {
+    try {
+      const countWhere = async (status: string): Promise<number> => {
+        const { count, error } = await this.supabase
+          .from('whatsapp_outbound_queue')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', status)
+        if (error) throw new Error(error.message)
+        return count ?? 0
+      }
+      const oldestQueuedAt = async (): Promise<string | null> => {
+        const { data, error } = await this.supabase
+          .from('whatsapp_outbound_queue')
+          .select('created_at')
+          .eq('status', 'queued')
+          .order('created_at', { ascending: true })
+          .limit(1)
+          .maybeSingle()
+        if (error) throw new Error(error.message)
+        const createdAt =
+          data && typeof data === 'object'
+            ? (data as { created_at?: unknown }).created_at
+            : null
+        return typeof createdAt === 'string' ? createdAt : null
+      }
+      const [queued, processing, failed, oldestAt] = await Promise.all([
+        countWhere('queued'),
+        countWhere('processing'),
+        countWhere('failed'),
+        oldestQueuedAt(),
+      ])
+      const parsed = oldestAt ? Date.parse(oldestAt) : NaN
+      return {
+        queued,
+        processing,
+        failed,
+        oldestQueuedAgeMs: Number.isFinite(parsed)
+          ? Math.max(0, this.now() - parsed)
+          : null,
+      }
+    } catch (err) {
+      this.logger.warn('reading outbound queue stats failed', {
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return null
+    }
   }
 
   start(): void {

@@ -7,6 +7,7 @@ import type { WorkerAuthStore } from './auth-store'
 import {
   createFakeSession,
   createFakeSupabase,
+  makeSnapshot,
   makeTestConfig,
   testLogger,
   type Row,
@@ -147,6 +148,34 @@ describe('snapshotFromRow', () => {
       updatedAt: '2027-01-01T00:01:00.000Z',
       qr: null,
     })
+  })
+})
+
+describe('SessionManager.sessionSummaries', () => {
+  it('returns a safe summary per in-memory session for /health', async () => {
+    const ctx = setup({
+      onSession: (session) => {
+        session.snapshot.mockReturnValue(
+          makeSnapshot('acc-1', 'connected', {
+            phoneE164: '+15551230000',
+            pushName: 'Shop',
+            lastDisconnectCode: 408,
+            lastError: 'timeout',
+          })
+        )
+      },
+    })
+    await ctx.manager.connect('acc-1')
+    expect(ctx.manager.sessionSummaries()).toEqual([
+      {
+        accountId: 'acc-1',
+        status: 'connected',
+        phoneE164: '+15551230000',
+        pushName: 'Shop',
+        lastDisconnectCode: 408,
+        lastError: 'timeout',
+      },
+    ])
   })
 })
 

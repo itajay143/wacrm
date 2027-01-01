@@ -123,6 +123,7 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps): WorkerRuntime {
     host: config.host,
     port: config.port,
     now: deps.now,
+    queueStats: () => outboundQueue.stats(),
   })
 
   let stopped = false

@@ -202,44 +202,31 @@ function InboxPageInner() {
     }
   }, []);
 
-  // Check WhatsApp connection status on mount
+  // Check WhatsApp connection status on mount. The provider-aware health
+  // endpoint resolves connectivity from the worker session for WhatsApp
+  // Web accounts and from Meta credentials for Cloud API accounts —
+  // `whatsapp_config.status` alone is stale after a provider switch or an
+  // unpaired/logged-out Baileys session.
   useEffect(() => {
+    let cancelled = false;
     const checkConnection = async () => {
-      const supabase = createClient();
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const user = session?.user;
-
-      if (!user) return;
-
-      // whatsapp_config is one-row-per-account post-multi-user, so
-      // the previous `.eq('user_id', user.id)` would miss the row
-      // for any teammate who didn't personally save the config —
-      // the "WhatsApp not connected" banner would show in the
-      // shared inbox even though the admin had it configured.
-      // Resolve account_id via the profile and query by that.
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("account_id")
-        .eq("user_id", user.id)
-        .maybeSingle();
-      const accountId = profile?.account_id as string | undefined;
-      if (!accountId) {
-        setWhatsappConnected(false);
-        return;
+      try {
+        const res = await fetch("/api/whatsapp/health", { cache: "no-store" });
+        if (!res.ok) {
+          if (!cancelled) setWhatsappConnected(false);
+          return;
+        }
+        const body = (await res.json()) as { state?: string };
+        if (!cancelled) setWhatsappConnected(body.state === "connected");
+      } catch {
+        if (!cancelled) setWhatsappConnected(false);
       }
-
-      const { data } = await supabase
-        .from("whatsapp_config")
-        .select("status")
-        .eq("account_id", accountId)
-        .maybeSingle();
-
-      setWhatsappConnected(data?.status === "connected");
     };
 
     checkConnection();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Handle realtime message events

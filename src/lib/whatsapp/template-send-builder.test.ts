@@ -143,10 +143,10 @@ describe('buildSendComponents — header', () => {
     });
   });
 
-  it('throws on media header with no link OR id available', () => {
+  it('throws on media header with no link available', () => {
     expect(() =>
       buildSendComponents(row({ header_type: 'image' })),
-    ).toThrow(/requires a media link or id/);
+    ).toThrow(/requires a media link/);
   });
 });
 

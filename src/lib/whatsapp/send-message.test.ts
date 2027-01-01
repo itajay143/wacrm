@@ -460,6 +460,34 @@ describe('sendMessageToConversation — template persistence (#483)', () => {
     );
   });
 
+  it('stores the resolved text header so the Inbox bubble has no raw {{1}}', async () => {
+    const captured: CapturedWrites = {};
+    await sendMessageToConversation(
+      sendPathDb(
+        [
+          {
+            ...TEMPLATE_ROW,
+            header_type: 'text',
+            header_content: 'Order {{1}} update',
+          },
+        ],
+        captured
+      ),
+      'acct-1',
+      {
+        conversationId: 'cv-1',
+        messageType: 'template',
+        templateName: 'order_update',
+        templateMessageParams: {
+          body: ['A123', 'Friday'],
+          headerText: 'A123',
+        },
+      }
+    );
+    expect(captured.message?.template_header_text).toBe('Order A123 update');
+    expect(captured.message?.media_url).toBeNull();
+  });
+
   it('stores no media for a template without a media header', async () => {
     const captured: CapturedWrites = {};
     await sendMessageToConversation(sendPathDb([TEMPLATE_ROW], captured), 'acct-1', {

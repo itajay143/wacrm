@@ -55,6 +55,7 @@ import {
   templateBodyParams,
   templateContentText,
   templateHeaderMediaUrl,
+  templateHeaderText,
 } from '@/lib/whatsapp/template-body';
 import { templateInteractivePayloadForSend } from '@/lib/whatsapp/template-render';
 import {
@@ -598,6 +599,10 @@ export async function sendMessageToConversation(
         messageType === 'template'
           ? templateHeaderMediaUrl(templateRow, templateMessageParams)
           : mediaUrl || null,
+      template_header_text:
+        messageType === 'template'
+          ? templateHeaderText(templateRow, templateMessageParams)
+          : null,
       template_name: templateName || null,
       interactive_payload: persistedInteractivePayload,
       message_id: waMessageId,

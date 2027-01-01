@@ -53,8 +53,6 @@ export interface SendTimeParams {
   headerText?: string;
   /** Override the template's static media URL for this send. */
   headerMediaUrl?: string;
-  /** Alternative: send the media by Meta media id (from prior upload). */
-  headerMediaId?: string;
   /**
    * Per-button overrides keyed by the button's index in the
    * template's `buttons` array. Used for URL buttons with a {{1}}
@@ -62,6 +60,17 @@ export interface SendTimeParams {
    * override at send time.
    */
   buttonParams?: Record<number, string>;
+}
+
+/**
+ * Meta Cloud API only: send the header media by a Meta /media upload
+ * id. WhatsApp Web (Baileys) renders templates locally and only
+ * accepts `headerMediaUrl`, so this field is deliberately not part of
+ * the provider-neutral `SendTimeParams` contract.
+ */
+export interface MetaSendTimeParams extends SendTimeParams {
+  /** Alternative: send the media by Meta media id (from prior upload). */
+  headerMediaId?: string;
 }
 
 export type MetaSendComponent =
@@ -84,7 +93,7 @@ type MetaSendParameter =
 
 function buildHeaderComponent(
   template: MessageTemplate,
-  params: SendTimeParams,
+  params: MetaSendTimeParams,
 ): MetaSendComponent | null {
   const headerType = template.header_type;
   if (!headerType) return null;
@@ -115,7 +124,8 @@ function buildHeaderComponent(
   // Resumable-Upload handle that's only valid as the *creation-time*
   // sample (`example.header_handle`); it is NOT a reusable send-time
   // media id, and passing it as `{ id }` makes Meta reject the send. Only
-  // an explicit `headerMediaId` (a real /media upload id) is honored.
+  // an explicit `headerMediaId` (a real Meta /media upload id, Cloud API
+  // only) is honored.
   const link = params.headerMediaUrl ?? template.header_media_url;
   const id = params.headerMediaId;
   if (!link && !id) {
@@ -239,7 +249,7 @@ function buildButtonComponent(
  */
 export function buildSendComponents(
   template: MessageTemplate,
-  params: SendTimeParams = {},
+  params: MetaSendTimeParams = {},
 ): MetaSendComponent[] {
   const out: MetaSendComponent[] = [];
   const header = buildHeaderComponent(template, params);

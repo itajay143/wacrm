@@ -149,6 +149,18 @@ export const MIGRATION_EXPECTATIONS = [
     requirement: 'required',
     description: 'all-part template keys and ids',
   },
+  {
+    version: '092',
+    file: '092_dashboard_overview_cancelled_and_setup.sql',
+    requirement: 'required',
+    description: 'dashboard cancelled KPIs + provider-aware setup connectivity',
+  },
+  {
+    version: '093',
+    file: '093_message_template_header_text.sql',
+    requirement: 'required',
+    description: 'resolved template text header on messages',
+  },
 ];
 
 // Schema objects the deployed app/worker code relies on beyond the
@@ -363,6 +375,14 @@ export const FEATURE_SCHEMA_PROBES = [
     name: 'enforce_whatsapp_outbound_queue_links',
     migration: '087_whatsapp_outbound_queue_links_kinds.sql',
     description: 'trigger enforcing same-account queue links',
+  },
+  {
+    key: 'column.messages.template_header_text',
+    kind: 'column',
+    table: 'messages',
+    column: 'template_header_text',
+    migration: '093_message_template_header_text.sql',
+    description: 'resolved template text header on message rows',
   },
 ];
 

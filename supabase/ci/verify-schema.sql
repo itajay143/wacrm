@@ -1041,6 +1041,30 @@ BEGIN
       'complete_whatsapp_outbound_queue_broadcast does not persist all part ids — migration 089 did not apply';
   END IF;
 
+  -- 092: dashboard_overview counts cancelled broadcasts in the
+  -- delivered/read KPIs and derives setup connectivity per provider.
+  IF pg_get_functiondef('public.dashboard_overview(integer,text)'::regprocedure)
+       NOT LIKE '%status IN (''sending'', ''sent'', ''cancelled'')%' THEN
+    RAISE EXCEPTION
+      'dashboard_overview broadcast KPIs do not include cancelled — migration 092 did not apply';
+  END IF;
+  IF pg_get_functiondef('public.dashboard_overview(integer,text)'::regprocedure)
+       NOT LIKE '%whatsapp_sessions%' THEN
+    RAISE EXCEPTION
+      'dashboard_overview setup connectivity is not provider-aware — migration 092 did not apply';
+  END IF;
+
+  -- 093: resolved template text-header persistence.
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'messages'
+      AND column_name = 'template_header_text'
+      AND data_type = 'text'
+  ) THEN
+    RAISE EXCEPTION
+      'messages.template_header_text is missing — migration 093 did not apply';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

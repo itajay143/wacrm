@@ -95,6 +95,8 @@ const ALL_MIGRATION_VERSIONS = [
   '087',
   '088',
   '089',
+  '092',
+  '093',
 ];
 
 function makeDbProbe(overrides: Record<string, unknown> = {}) {
@@ -404,6 +406,8 @@ describe('pure helpers', () => {
       '087',
       '088',
       '089',
+      '092',
+      '093',
     ]);
     expect(
       findMissingMigrations(['075', '076', '078', '080']).filter(
@@ -421,6 +425,8 @@ describe('pure helpers', () => {
       '087',
       '088',
       '089',
+      '092',
+      '093',
     ]);
     expect(
       findMissingMigrations(['075'], [
@@ -428,7 +434,7 @@ describe('pure helpers', () => {
         { version: '076', file: '076_x.sql', requirement: 'expected', description: '' },
       ]).map((m) => `${m.version}:${m.requirement}`)
     ).toEqual(['076:expected']);
-    expect(migrationRangeLabel()).toBe('075–089');
+    expect(migrationRangeLabel()).toBe('075–093');
   });
 
   it('evaluates endpoint guard responses and recovery snapshots', () => {

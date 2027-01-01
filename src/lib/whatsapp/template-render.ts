@@ -50,7 +50,7 @@ const TEMPLATE_RENDER_FALLBACK: Record<TemplateRenderErrorKey, string> = {
   headerTextValueRequired:
     'Header text variable {var} requires a value — pass headerText.',
   mediaHeaderSendSource:
-    '{type} header requires a media link or id at send time — set header_media_url on the template or pass headerMediaUrl/headerMediaId.',
+    '{type} header requires a media link at send time — set header_media_url on the template or pass headerMediaUrl.',
   urlButtonParamRequired:
     'URL button #{n} uses {var} — requires a buttonParams[{index}] value.',
 }

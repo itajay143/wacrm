@@ -554,12 +554,12 @@ export async function sendMediaMessage(
 import type { MessageTemplate } from '@/types'
 import {
   buildSendComponents,
-  type SendTimeParams,
+  type MetaSendTimeParams,
 } from './template-send-builder'
 
 async function resolveTemplateHeaderLink(
   template: MessageTemplate,
-  messageParams: SendTimeParams | undefined,
+  messageParams: MetaSendTimeParams | undefined,
   accountId: string,
 ): Promise<string | undefined> {
   const link = messageParams?.headerMediaUrl ?? template.header_media_url ?? undefined
@@ -593,10 +593,10 @@ export interface SendTemplateMessageArgs {
   /**
    * Structured per-send values. Body variables go in `body`; header
    * text variables in `headerText`; media overrides in
-   * `headerMediaUrl` / `headerMediaId`; URL/COPY_CODE button values
-   * in `buttonParams` keyed by index.
+   * `headerMediaUrl` (or the Meta-only `headerMediaId`); URL/COPY_CODE
+   * button values in `buttonParams` keyed by index.
    */
-  messageParams?: SendTimeParams
+  messageParams?: MetaSendTimeParams
   /** Meta's message_id of the message being replied to. */
   contextMessageId?: string
 }

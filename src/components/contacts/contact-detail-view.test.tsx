@@ -232,7 +232,7 @@ describe('ContactDetailView', () => {
   it('copies the display handle and toasts update failures', async () => {
     setup({
       contact: makeContact({
-        name: null,
+        name: undefined,
         phone: '',
         wa_lid: '123@lid',
         wa_username: 'sweta_wa',

@@ -179,7 +179,7 @@ function makeMessage(overrides: Partial<Message> = {}): Message {
     sender_type: 'customer',
     content_type: 'text',
     content_text: 'Hello!',
-    status: 'received',
+    status: 'sent',
     created_at: '2027-01-01T10:00:00.000Z',
     ...overrides,
   }
@@ -275,8 +275,8 @@ function renderThread(options: HarnessOptions = {}, propOverrides: Partial<Param
     messages: options.messages ?? [],
     onMessagesLoaded: vi.fn(),
     onOlderMessagesLoaded: vi.fn(),
-    onNewMessage: vi.fn(),
-    onUpdateMessage: vi.fn(),
+    onNewMessage: vi.fn<(message: Message) => void>(),
+    onUpdateMessage: vi.fn<(id: string, updates: Partial<Message>) => void>(),
     onStatusChange: vi.fn(),
     onAssignChange: vi.fn(),
     ...propOverrides,
@@ -312,7 +312,7 @@ describe('MessageThread identity display', () => {
 
   it('shows a BSUID handle for a contact without name, phone or username', () => {
     const contact = makeContact({
-      name: null,
+      name: undefined,
       phone: '',
       wa_user_id: 'US.1349120865',
     })
@@ -322,7 +322,7 @@ describe('MessageThread identity display', () => {
   })
 
   it('falls back to the generic Customer label when no identity exists', () => {
-    const contact = makeContact({ name: null, phone: '', wa_username: null, wa_user_id: null })
+    const contact = makeContact({ name: undefined, phone: '', wa_username: null, wa_user_id: null })
     renderThread({ contact })
 
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Customer')
@@ -431,7 +431,7 @@ describe('MessageThread outbound wiring', () => {
     })
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/whatsapp/send')).toBe(true))
 
-    const optimistic = props.onNewMessage.mock.calls[0][0] as Message
+    const optimistic = vi.mocked(props.onNewMessage).mock.calls[0][0] as Message
     expect(optimistic.id.startsWith('temp-')).toBe(true)
     expect(optimistic).toMatchObject({
       conversation_id: 'conv-1',
@@ -475,7 +475,7 @@ describe('MessageThread outbound wiring', () => {
       content_text: 'Reply text',
       reply_to_message_id: 'msg-1',
     })
-    const optimistic = props.onNewMessage.mock.calls[0][0] as Message
+    const optimistic = vi.mocked(props.onNewMessage).mock.calls[0][0] as Message
     expect(props.onUpdateMessage).toHaveBeenCalledWith(optimistic.id, { status: 'failed' })
   })
 
@@ -524,7 +524,7 @@ describe('MessageThread outbound wiring', () => {
       },
       content_text: 'Hello Ada',
     })
-    const optimistic = props.onNewMessage.mock.calls[0][0] as Message
+    const optimistic = vi.mocked(props.onNewMessage).mock.calls[0][0] as Message
     expect(optimistic).toMatchObject({
       content_type: 'template',
       template_name: 'welcome',
@@ -547,7 +547,7 @@ describe('MessageThread outbound wiring', () => {
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith('Failed to send template: template_not_found'),
     )
-    const optimistic = props.onNewMessage.mock.calls[0][0] as Message
+    const optimistic = vi.mocked(props.onNewMessage).mock.calls[0][0] as Message
     expect(props.onUpdateMessage).toHaveBeenCalledWith(optimistic.id, { status: 'failed' })
   })
 

@@ -25,8 +25,8 @@ function log(overrides: Partial<AutomationLog> = {}): AutomationLog {
     contact_id: 'c1',
     trigger_event: 'keyword_match',
     steps_executed: [
-      { step_type: 'send_message', status: 'success', detail: 'sent' },
-      { step_type: 'wait', status: 'failed', detail: 'timeout' },
+      { step_id: 's1', step_type: 'send_message', status: 'success', detail: 'sent' },
+      { step_id: 's2', step_type: 'wait', status: 'failed', detail: 'timeout' },
     ],
     status: 'success',
     error_message: null,
@@ -108,7 +108,7 @@ describe('AutomationLogsPage', () => {
           id: 'log-3',
           status: 'partial',
           trigger_event: 'tag_added',
-          steps_executed: [{ step_type: 'add_tag', status: 'success' }],
+          steps_executed: [{ step_id: 's3', step_type: 'add_tag', status: 'success' }],
           created_at: new Date(Date.now() - 2 * 86400_000).toISOString(),
           contact: {
             id: 'c3',

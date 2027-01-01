@@ -60,16 +60,16 @@ function template(overrides: Partial<MessageTemplate> = {}): MessageTemplate {
     updated_at: '2027-01-01T10:00:00.000Z',
     user_id: 'user-1',
     ...overrides,
-  } as MessageTemplate
+  } as unknown as MessageTemplate
 }
 
 const promo = template({
   id: 'tpl-2',
   name: 'promo',
   body_text: 'Buy {{1}} now',
-  header_type: null,
-  header_content: null,
-  buttons: null,
+  header_type: undefined,
+  header_content: undefined,
+  buttons: undefined,
 })
 
 const resources = {
@@ -206,7 +206,7 @@ describe('automation builder serialization helpers', () => {
       step_type: 'send_message',
       step_config: { text: 'Hi' },
     })
-    expect(api[0].cid).toBeUndefined()
+    expect('cid' in api[0]).toBe(false)
     expect(api[1].branches?.yes).toEqual([
       { id: 's3', step_type: 'add_tag', step_config: { tag_id: 't1' }, branches: undefined },
     ])

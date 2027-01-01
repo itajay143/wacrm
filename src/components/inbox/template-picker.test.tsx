@@ -8,7 +8,7 @@ import {
   type QueryCall,
 } from '@/test/supabase-mock'
 import type { MessageTemplate } from '@/types'
-import { TemplatePicker } from './template-picker'
+import { TemplatePicker, type TemplateSendValues } from './template-picker'
 
 const mocks = vi.hoisted(() => ({
   createClient: vi.fn(),
@@ -93,11 +93,12 @@ function setup(options: SetupOptions = {}) {
 }
 
 function renderPicker(props: {
-  onSelect?: ReturnType<typeof vi.fn>
-  onOpenChange?: ReturnType<typeof vi.fn>
+  onSelect?: (template: MessageTemplate, values: TemplateSendValues) => void
+  onOpenChange?: (open: boolean) => void
 } = {}) {
-  const onSelect = props.onSelect ?? vi.fn()
-  const onOpenChange = props.onOpenChange ?? vi.fn()
+  const onSelect =
+    props.onSelect ?? vi.fn<(template: MessageTemplate, values: TemplateSendValues) => void>()
+  const onOpenChange = props.onOpenChange ?? vi.fn<(open: boolean) => void>()
   const view = renderWithIntl(
     <TemplatePicker open onOpenChange={onOpenChange} onSelect={onSelect} />,
   )

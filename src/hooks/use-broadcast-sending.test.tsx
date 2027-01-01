@@ -103,6 +103,7 @@ function queuePoll(overrides: {
 }
 
 interface HookSetup {
+  broadcastStatus?: string
   contacts?: Contact[]
   contactInsertResult?: Contact[]
   recipients?: BroadcastRecipient[]
@@ -120,6 +121,9 @@ interface HookSetup {
 }
 
 function setup(options: HookSetup = {}) {
+  const state = {
+    broadcastStatus: options.broadcastStatus ?? 'sending',
+  }
   const supabase = createSupabaseMock({
     session: options.session === undefined ? { user: { id: 'user-1' } } : options.session,
     resolve: (call: QueryCall) => {
@@ -134,6 +138,9 @@ function setup(options: HookSetup = {}) {
       if (call.table === 'broadcasts') {
         if (hasOp(call, 'insert')) {
           return options.broadcastInsert ?? { data: { id: 'bc-1' }, error: null }
+        }
+        if (hasOp(call, 'select')) {
+          return { data: { status: state.broadcastStatus }, error: null }
         }
         return { data: null, error: null }
       }
@@ -179,7 +186,7 @@ function setup(options: HookSetup = {}) {
     })
   })
   vi.stubGlobal('fetch', fetchMock)
-  return { supabase, fetchMock }
+  return { supabase, fetchMock, state }
 }
 
 function payload(
@@ -400,7 +407,7 @@ describe('useBroadcastSending', () => {
     act(() => {
       promise = result.current.createAndSendBroadcast(
         payload({
-          template: template({ header_type: 'image', header_media_url: null }),
+          template: template({ header_type: 'image', header_media_url: undefined }),
           headerMediaUrl: ' https://cdn.test/pic.png ',
         }),
       )
@@ -482,7 +489,7 @@ describe('useBroadcastSending', () => {
       status: 'pending',
       template_params: ['Ada'],
       contact: { id: 'c1', phone: '+15550001111', name: 'Ada Lovelace' },
-    } as BroadcastRecipient
+    } as unknown as BroadcastRecipient
     const { supabase } = setup({
       provider: 'cloud_api',
       contacts: [contact()],
@@ -558,6 +565,7 @@ describe('useBroadcastSending', () => {
     })
     expect(hasOp(finalize!, 'eq', 'id', 'bc-1')).toBe(true)
     expect(hasOp(finalize!, 'eq', 'delivery_lease_until', 'lease-1')).toBe(true)
+    expect(hasOp(finalize!, 'neq', 'status', 'cancelled')).toBe(true)
 
     const rpcCalls = supabase.rpcCalls.filter(
       (call) => call.fn === 'acquire_broadcast_delivery_lease',
@@ -629,6 +637,9 @@ describe('useBroadcastSending', () => {
       }),
       id: 'r2',
     })
+    for (const update of updates) {
+      expect(hasOp(update, 'neq', 'status', 'cancelled')).toBe(true)
+    }
 
     const finalize = supabase.calls.find(
       (call) => call.table === 'broadcasts' && hasOp(call, 'update'),
@@ -637,6 +648,7 @@ describe('useBroadcastSending', () => {
       status: 'failed',
       delivery_lease_until: null,
     })
+    expect(hasOp(finalize!, 'neq', 'status', 'cancelled')).toBe(true)
   })
 
   it('stops without sending when the delivery lease is lost', async () => {
@@ -647,7 +659,7 @@ describe('useBroadcastSending', () => {
       status: 'pending',
       template_params: ['Ada'],
       contact: { id: 'c1', phone: '+15550001111', name: 'Ada' },
-    } as BroadcastRecipient
+    } as unknown as BroadcastRecipient
     const { supabase } = setup({
       provider: 'cloud_api',
       contacts: [contact()],
@@ -688,7 +700,7 @@ describe('useBroadcastSending', () => {
       status: 'pending',
       template_params: [],
       contact: { id: 'c1', phone: '+15550001111', name: 'Ada' },
-    } as BroadcastRecipient
+    } as unknown as BroadcastRecipient
     const { supabase } = setup({
       provider: 'cloud_api',
       contacts: [contact()],
@@ -720,7 +732,7 @@ describe('useBroadcastSending', () => {
       status: 'pending',
       template_params: ['Ada'],
       contact: { id: 'c1', phone: '+15550001111', name: 'Ada' },
-    } as BroadcastRecipient
+    } as unknown as BroadcastRecipient
     const { supabase } = setup({
       provider: 'cloud_api',
       contacts: [contact()],
@@ -780,7 +792,7 @@ describe('useBroadcastSending', () => {
       status: 'pending',
       template_params: [],
       contact: { id: 'c1', phone: '+15550001111', name: 'Ada' },
-    } as BroadcastRecipient
+    } as unknown as BroadcastRecipient
     const { supabase } = setup({
       provider: 'cloud_api',
       contacts: [contact()],
@@ -811,10 +823,12 @@ describe('useBroadcastSending', () => {
       status: 'failed',
       error_message: 'upstream exploded',
     })
+    expect(hasOp(recipientUpdate!, 'neq', 'status', 'cancelled')).toBe(true)
     const finalize = supabase.calls.find(
       (call) => call.table === 'broadcasts' && hasOp(call, 'update'),
     )
     expect(findOp(finalize!, 'update')!.args[0]).toMatchObject({ status: 'failed' })
+    expect(hasOp(finalize!, 'neq', 'status', 'cancelled')).toBe(true)
   })
 
   it('rejects when the provider lookup keeps failing', async () => {
@@ -827,6 +841,7 @@ describe('useBroadcastSending', () => {
     let promise!: Promise<BroadcastSendOutcome>
     act(() => {
       promise = result.current.createAndSendBroadcast(payload())
+      promise.catch(() => {})
     })
     await advance(400)
     await advance(400)
@@ -945,6 +960,151 @@ describe('useBroadcastSending', () => {
     await expect(settle(second)).rejects.toThrow(
       'Your profile is not linked to an account.',
     )
+    expect(result.current.isProcessing).toBe(false)
+  })
+
+  it('returns a cancelled interruption when the Baileys queue reports cancellation', async () => {
+    setup({
+      provider: 'baileys',
+      contacts: [contact()],
+      fetchHandler: (url, _init, method) => {
+        if (url === '/api/whatsapp/broadcast/bc-1/queue' && method === 'POST') {
+          return new Response(JSON.stringify({ queued: 1 }), { status: 200 })
+        }
+        if (url === '/api/whatsapp/broadcast/bc-1/queue' && method === 'GET') {
+          return new Response(
+            JSON.stringify(
+              queuePoll({
+                status: 'cancelled',
+                total: 1,
+                queueTotal: 1,
+                pending: 0,
+                done: true,
+              }),
+            ),
+            { status: 200 },
+          )
+        }
+        return undefined as never
+      },
+    })
+    const { result } = renderHook(() => useBroadcastSending())
+
+    let promise!: Promise<BroadcastSendOutcome>
+    act(() => {
+      promise = result.current.createAndSendBroadcast(payload())
+    })
+    await advance(2000)
+    const outcome = await settle(promise)
+    expect(outcome).toEqual({ broadcastId: 'bc-1', interruption: 'cancelled' })
+    expect(result.current.progress).toBe(100)
+    expect(result.current.isProcessing).toBe(false)
+  })
+
+  it('stops Cloud API sending before the first batch when the broadcast was cancelled', async () => {
+    const recipient = {
+      id: 'r1',
+      broadcast_id: 'bc-1',
+      contact_id: 'c1',
+      status: 'pending',
+      template_params: [],
+      contact: { id: 'c1', phone: '+15550001111', name: 'Ada' },
+    } as unknown as BroadcastRecipient
+    const { supabase } = setup({
+      provider: 'cloud_api',
+      broadcastStatus: 'cancelled',
+      contacts: [contact()],
+      recipients: [recipient],
+      rpc: () => ({ data: 'lease-1', error: null }),
+    })
+    const { result } = renderHook(() => useBroadcastSending())
+
+    let promise!: Promise<BroadcastSendOutcome>
+    act(() => {
+      promise = result.current.createAndSendBroadcast(payload())
+    })
+    const outcome = await settle(promise)
+    expect(outcome).toEqual({ broadcastId: 'bc-1', interruption: 'cancelled' })
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.find(([url]) => String(url) === '/api/whatsapp/broadcast'),
+    ).toBeUndefined()
+    expect(supabase.rpcCalls).toHaveLength(0)
+    expect(
+      supabase.calls.find(
+        (call) => call.table === 'broadcasts' && hasOp(call, 'update'),
+      ),
+    ).toBeUndefined()
+    expect(result.current.isProcessing).toBe(false)
+  })
+
+  it('stops Cloud API sending between batches once cancelled', async () => {
+    const contacts = Array.from({ length: 11 }, (_, i) =>
+      contact({ id: `c${i}`, phone: `+155500000${String(i).padStart(2, '0')}`, name: `Person ${i}` }),
+    )
+    const recipients = contacts.map((c, i) => ({
+      id: `r${i}`,
+      broadcast_id: 'bc-1',
+      contact_id: c.id,
+      status: 'pending',
+      template_params: [],
+      contact: { id: c.id, phone: c.phone, name: c.name },
+    })) as unknown as BroadcastRecipient[]
+    const { supabase, state } = setup({
+      provider: 'cloud_api',
+      contacts,
+      recipients,
+      rpc: () => ({ data: 'lease-1', error: null }),
+      fetchHandler: (url, init, method) => {
+        if (url === '/api/whatsapp/broadcast' && method === 'POST') {
+          const body = JSON.parse(String(init?.body)) as {
+            recipients: { phone: string }[]
+          }
+          state.broadcastStatus = 'cancelled'
+          return new Response(
+            JSON.stringify({
+              results: body.recipients.map((r) => ({
+                phone: r.phone,
+                status: 'sent',
+                whatsapp_message_id: `w-${r.phone}`,
+              })),
+            }),
+            { status: 200 },
+          )
+        }
+        return undefined as never
+      },
+    })
+    const { result } = renderHook(() => useBroadcastSending())
+
+    let promise!: Promise<BroadcastSendOutcome>
+    act(() => {
+      promise = result.current.createAndSendBroadcast(payload())
+    })
+    await advance(1000)
+    const outcome = await settle(promise)
+    expect(outcome).toEqual({ broadcastId: 'bc-1', interruption: 'cancelled' })
+
+    const sends = vi
+      .mocked(fetch)
+      .mock.calls.filter(
+        ([url, init]) =>
+          String(url) === '/api/whatsapp/broadcast' && (init?.method ?? 'GET') === 'POST',
+      )
+    expect(sends).toHaveLength(1)
+    const sentUpdates = supabase.calls.filter(
+      (call) =>
+        call.table === 'broadcast_recipients' &&
+        hasOp(call, 'update') &&
+        (findOp(call, 'update')!.args[0] as { status?: string }).status === 'sent',
+    )
+    expect(sentUpdates).toHaveLength(10)
+    expect(
+      supabase.calls.find(
+        (call) => call.table === 'broadcasts' && hasOp(call, 'update'),
+      ),
+    ).toBeUndefined()
     expect(result.current.isProcessing).toBe(false)
   })
 })

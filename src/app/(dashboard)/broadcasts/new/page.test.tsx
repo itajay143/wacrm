@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
   toastWarning: vi.fn(),
+  toastInfo: vi.fn(),
 }))
 
 vi.mock('@/lib/supabase/client', () => ({ createClient: mocks.createClient }))
@@ -40,6 +41,7 @@ vi.mock('sonner', () => ({
     success: mocks.toastSuccess,
     error: mocks.toastError,
     warning: mocks.toastWarning,
+    info: mocks.toastInfo,
   },
 }))
 
@@ -256,6 +258,7 @@ beforeEach(() => {
   mocks.toastSuccess.mockReset()
   mocks.toastError.mockReset()
   mocks.toastWarning.mockReset()
+  mocks.toastInfo.mockReset()
   consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -396,6 +399,17 @@ describe('NewBroadcastPage', () => {
     await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/broadcasts/bc-2'))
     expect(mocks.toastError).toHaveBeenCalledWith(
       'Sending stopped because the connection to the server dropped. Open the broadcast and select Resume sending to reach the remaining recipients. The button appears within 5 minutes.',
+    )
+
+    mocks.push.mockReset()
+    mocks.sendBroadcast.mockResolvedValueOnce({
+      broadcastId: 'bc-3',
+      interruption: 'cancelled',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'send' }))
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/broadcasts/bc-3'))
+    expect(mocks.toastInfo).toHaveBeenCalledWith(
+      'Broadcast cancelled — sending stopped.',
     )
 
     mocks.sendBroadcast.mockRejectedValueOnce(new Error('No contacts found for this audience.'))

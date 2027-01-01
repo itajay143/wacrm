@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { act, jsonResponse, renderWithIntl, screen, waitFor } from '@/test/dom'
+import { jsonResponse, renderWithIntl, screen, waitFor } from '@/test/dom'
 import {
   createSupabaseMock,
   findOp,

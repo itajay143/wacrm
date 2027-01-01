@@ -76,13 +76,13 @@ function setup(options: {
 
 function renderStep(props: {
   selectedTemplate?: MessageTemplate | null
-  onSelect?: ReturnType<typeof vi.fn>
-  onNext?: ReturnType<typeof vi.fn>
-  onBack?: ReturnType<typeof vi.fn>
+  onSelect?: (template: MessageTemplate) => void
+  onNext?: () => void
+  onBack?: () => void
 } = {}) {
-  const onSelect = props.onSelect ?? vi.fn()
-  const onNext = props.onNext ?? vi.fn()
-  const onBack = props.onBack ?? vi.fn()
+  const onSelect = props.onSelect ?? vi.fn<(template: MessageTemplate) => void>()
+  const onNext = props.onNext ?? vi.fn<() => void>()
+  const onBack = props.onBack ?? vi.fn<() => void>()
   renderWithIntl(
     <Step1ChooseTemplate
       selectedTemplate={props.selectedTemplate ?? null}

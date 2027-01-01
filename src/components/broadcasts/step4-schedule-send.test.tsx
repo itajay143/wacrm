@@ -33,7 +33,7 @@ function template(): MessageTemplate {
     created_at: '2027-01-01T10:00:00.000Z',
     updated_at: '2027-01-01T10:00:00.000Z',
     user_id: 'user-1',
-  } as MessageTemplate
+  } as unknown as MessageTemplate
 }
 
 function setup(options: { provider?: string; reachCount?: number } = {}) {
@@ -66,18 +66,18 @@ function setup(options: { provider?: string; reachCount?: number } = {}) {
 
 function renderStep(props: {
   name?: string
-  onNameChange?: ReturnType<typeof vi.fn>
+  onNameChange?: (name: string) => void
   audience?: Parameters<typeof Step4ScheduleSend>[0]['audience']
-  onSend?: ReturnType<typeof vi.fn>
-  onSaveDraft?: ReturnType<typeof vi.fn>
-  onBack?: ReturnType<typeof vi.fn>
+  onSend?: () => void
+  onSaveDraft?: () => void
+  onBack?: () => void
   isProcessing?: boolean
   progress?: number
 } = {}) {
-  const onNameChange = props.onNameChange ?? vi.fn()
-  const onSend = props.onSend ?? vi.fn()
-  const onSaveDraft = props.onSaveDraft ?? vi.fn()
-  const onBack = props.onBack ?? vi.fn()
+  const onNameChange = props.onNameChange ?? vi.fn<(name: string) => void>()
+  const onSend = props.onSend ?? vi.fn<() => void>()
+  const onSaveDraft = props.onSaveDraft ?? vi.fn<() => void>()
+  const onBack = props.onBack ?? vi.fn<() => void>()
   renderWithIntl(
     <Step4ScheduleSend
       name={props.name ?? 'Summer blast'}
@@ -193,15 +193,13 @@ describe('Step4ScheduleSend', () => {
 
   it('renders audience labels for tags, CSV and custom-field audiences', async () => {
     setup()
-    const first = renderStep({ audience: { type: 'tags', tagIds: ['t1'] } })
+    renderStep({ audience: { type: 'tags', tagIds: ['t1'] } })
     expect(await screen.findByText('Filtered by tags')).toBeTruthy()
-    first.onSend.mockClear()
 
-    const second = renderStep({
+    renderStep({
       audience: { type: 'field', fieldId: 'f1', operator: 'equals', value: 'v' } as never,
     })
     expect(await screen.findAllByText('Filtered by custom field')).toBeTruthy()
-    second.onSend.mockClear()
 
     renderStep({ audience: { type: 'csv', rows: [{ phone: '+1555' }] } as never })
     expect(await screen.findAllByText('CSV upload')).toBeTruthy()

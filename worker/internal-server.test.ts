@@ -6,6 +6,7 @@ import {
   verifyWorkerSecret,
   type InternalServerDeps,
 } from './internal-server'
+import type { WorkerSessionSummary } from '../src/lib/whatsapp/worker-protocol'
 import type { SessionCommandConsumer } from './command-consumer'
 import type { SessionManager } from './session-manager'
 import { makeSnapshot, testLogger } from './test-helpers'
@@ -24,6 +25,7 @@ afterEach(async () => {
 async function startServer(overrides: Partial<InternalServerDeps> = {}) {
   const manager = {
     sessionCount: vi.fn(() => 2),
+    sessionSummaries: vi.fn((): WorkerSessionSummary[] => []),
     status: vi.fn(async (accountId: string) =>
       makeSnapshot(accountId, 'connected', { meJid: '1555@s.whatsapp.net' })
     ),
@@ -153,6 +155,8 @@ describe('internal server endpoints', () => {
       authStore: 'postgres',
       embedded: false,
       sessions: 2,
+      sessionSummaries: [],
+      queue: null,
       uptimeSeconds: 60,
     })
     expect(res.headers.get('cache-control')).toBe('no-store')
@@ -161,6 +165,62 @@ describe('internal server endpoints', () => {
       headers: { authorization: `Bearer ${SECRET}` },
     })
     expect(wrongMethod.status).toBe(405)
+  })
+
+  it('exposes per-account session summaries and outbound queue counts on /health', async () => {
+    const { base, manager } = await startServer({
+      queueStats: async () => ({
+        queued: 3,
+        processing: 1,
+        failed: 2,
+        oldestQueuedAgeMs: 45_000,
+      }),
+    })
+    manager.sessionSummaries.mockReturnValue([
+      {
+        accountId: 'acc-1',
+        status: 'connected',
+        phoneE164: '+15551230000',
+        pushName: 'Shop',
+        lastDisconnectCode: null,
+        lastError: null,
+      },
+    ])
+    const res = await call(base, '/health', {
+      headers: { authorization: `Bearer ${SECRET}` },
+    })
+    expect(res.status).toBe(200)
+    expect(res.json).toMatchObject({
+      ok: true,
+      sessions: 2,
+      sessionSummaries: [
+        {
+          accountId: 'acc-1',
+          status: 'connected',
+          phoneE164: '+15551230000',
+          pushName: 'Shop',
+        },
+      ],
+      queue: {
+        queued: 3,
+        processing: 1,
+        failed: 2,
+        oldestQueuedAgeMs: 45_000,
+      },
+    })
+  })
+
+  it('keeps /health answering when queue stats fail', async () => {
+    const { base } = await startServer({
+      queueStats: async () => {
+        throw new Error('db down')
+      },
+    })
+    const res = await call(base, '/health', {
+      headers: { authorization: `Bearer ${SECRET}` },
+    })
+    expect(res.status).toBe(200)
+    expect(res.json).toMatchObject({ ok: true, sessions: 2, queue: null })
   })
 
   it('serves GET /internal/session/status', async () => {

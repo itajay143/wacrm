@@ -794,3 +794,44 @@ describe('OutboundQueueConsumer template rows (broadcast queue)', () => {
     expect(ctx.db.tables.broadcast_recipients[0].status).toBe('cancelled')
   })
 })
+
+describe('OutboundQueueConsumer.stats', () => {
+  it('counts queued, processing and failed rows and the oldest queued age', async () => {
+    const ctx = setup({
+      now: () => 1_700_000_000_000,
+      tables: {
+        whatsapp_outbound_queue: [
+          { id: 'q1', status: 'queued', created_at: '2023-11-14T22:13:00.000Z' },
+          { id: 'q2', status: 'queued', created_at: '2023-11-14T22:13:10.000Z' },
+          { id: 'p1', status: 'processing', created_at: '2023-11-14T22:13:05.000Z' },
+          { id: 'f1', status: 'failed', created_at: '2023-11-14T22:12:00.000Z' },
+          { id: 's1', status: 'sent', created_at: '2023-11-14T22:11:00.000Z' },
+        ],
+      },
+    })
+    const stats = await ctx.consumer.stats()
+    expect(stats).toEqual({
+      queued: 2,
+      processing: 1,
+      failed: 1,
+      oldestQueuedAgeMs: 20_000,
+    })
+  })
+
+  it('returns null when the queue cannot be read', async () => {
+    const { logger } = testLogger('queue-stats')
+    const consumer = new OutboundQueueConsumer({
+      supabase: {
+        from: () => {
+          throw new Error('db down')
+        },
+      } as never,
+      manager: {} as SessionManager,
+      logger,
+      workerId: 'worker-test',
+      pollIntervalMs: 1000,
+      pacer: new TokenBucketPacer({ ratePerSec: 10, burst: 10 }),
+    })
+    await expect(consumer.stats()).resolves.toBeNull()
+  })
+})

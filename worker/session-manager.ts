@@ -21,6 +21,7 @@ import type {
   WorkerSendRequest,
   WorkerSendResult,
   WorkerSessionSnapshot,
+  WorkerSessionSummary,
 } from '../src/lib/whatsapp/worker-protocol'
 import {
   isSessionStatus,
@@ -330,6 +331,21 @@ export class SessionManager {
 
   sessionCount(): number {
     return this.sessions.size
+  }
+
+  /** Per-account summaries of the sessions held in memory (for /health). */
+  sessionSummaries(): WorkerSessionSummary[] {
+    return [...this.sessions.values()]
+      .map((session) => session.snapshot())
+      .map((snapshot) => ({
+        accountId: snapshot.accountId,
+        status: snapshot.status,
+        phoneE164: snapshot.phoneE164,
+        pushName: snapshot.pushName,
+        lastDisconnectCode: snapshot.lastDisconnectCode,
+        lastError: snapshot.lastError,
+      }))
+      .sort((a, b) => a.accountId.localeCompare(b.accountId))
   }
 
   getWorkerId(): string {

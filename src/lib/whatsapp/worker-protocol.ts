@@ -176,12 +176,35 @@ export type WorkerApiResponse<T> =
   | ({ ok: true } & T)
   | { ok: false; error: WorkerErrorBody }
 
+/** Per-account session summary exposed by the worker's /health. */
+export interface WorkerSessionSummary {
+  accountId: string
+  status: SessionStatus
+  phoneE164: string | null
+  pushName: string | null
+  lastDisconnectCode: number | null
+  lastError: string | null
+}
+
+/** Outbound queue counts across all accounts, for worker /health. */
+export interface WorkerQueueStats {
+  queued: number
+  processing: number
+  failed: number
+  oldestQueuedAgeMs: number | null
+}
+
 export interface WorkerHealthResponse {
   ok: true
   workerId: string
   authStore: 'postgres' | 'supabase-encrypted'
   embedded: boolean
+  /** Number of sessions held in memory by this worker. */
   sessions: number
+  /** Per-account session summaries held in memory by this worker. */
+  sessionSummaries: WorkerSessionSummary[]
+  /** Outbound queue counts, or null when the database could not be read. */
+  queue: WorkerQueueStats | null
   uptimeSeconds: number
 }
 

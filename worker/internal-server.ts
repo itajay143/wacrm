@@ -25,6 +25,7 @@ import type {
   WorkerErrorBody,
   WorkerErrorCode,
   WorkerMediaKind,
+  WorkerQueueStats,
   WorkerSendRequest,
 } from '../src/lib/whatsapp/worker-protocol'
 import { isSessionCommandType } from '../src/lib/whatsapp/worker-protocol'
@@ -125,6 +126,8 @@ export interface InternalServerDeps {
   port: number
   startedAtMs?: number
   now?: () => number
+  /** Outbound queue counts for /health (null when unavailable). */
+  queueStats?: () => Promise<WorkerQueueStats | null>
 }
 
 export interface InternalServer {
@@ -171,12 +174,28 @@ export function createInternalServer(deps: InternalServerDeps): InternalServer {
           sendError(res, 405, 'bad_request', 'Method not allowed')
           return
         }
+        let queue: WorkerQueueStats | null = null
+        if (deps.queueStats) {
+          try {
+            queue = await deps.queueStats()
+          } catch (err) {
+            logger.warn('reading worker queue stats failed', {
+              error: err instanceof Error ? err.message : String(err),
+            })
+          }
+        }
+        const sessionSummaries =
+          typeof manager.sessionSummaries === 'function'
+            ? manager.sessionSummaries()
+            : []
         sendJson(res, 200, {
           ok: true,
           workerId,
           authStore,
           embedded,
           sessions: manager.sessionCount(),
+          sessionSummaries,
+          queue,
           uptimeSeconds: Math.max(0, Math.floor((now() - startedAtMs) / 1000)),
         })
         return

@@ -8,9 +8,9 @@ const h = vi.hoisted(() => ({
   retrieveKnowledge: vi.fn(),
   generateReply: vi.fn(),
   engineSendText: vi.fn(),
-  loadAccountSendCredentials: vi.fn(),
   sendTypingIndicator: vi.fn(),
   runAutomationsForTrigger: vi.fn(),
+  getTransport: vi.fn(),
   state: {
     conv: null as Record<string, unknown> | null,
     autoResponders: [] as { id: string }[],
@@ -28,10 +28,9 @@ vi.mock('./knowledge', () => ({ retrieveKnowledge: h.retrieveKnowledge }))
 vi.mock('./generate', () => ({ generateReply: h.generateReply }))
 vi.mock('@/lib/flows/engine-send', () => ({
   engineSendText: h.engineSendText,
-  loadAccountSendCredentials: h.loadAccountSendCredentials,
 }))
-vi.mock('@/lib/whatsapp/meta-api', () => ({
-  sendTypingIndicator: h.sendTypingIndicator,
+vi.mock('@/lib/whatsapp/transport', () => ({
+  getTransport: h.getTransport,
 }))
 vi.mock('@/lib/automations/engine', () => ({
   runAutomationsForTrigger: h.runAutomationsForTrigger,
@@ -136,10 +135,12 @@ beforeEach(() => {
   h.retrieveKnowledge.mockResolvedValue([])
   h.generateReply.mockResolvedValue({ text: 'Hello!', handoff: false })
   h.engineSendText.mockResolvedValue({ whatsapp_message_id: 'm1' })
-  h.loadAccountSendCredentials.mockResolvedValue({
-    phoneNumberId: 'pn-1',
-    accessToken: 'tok',
+  h.getTransport.mockReset()
+  h.getTransport.mockResolvedValue({
+    provider: 'baileys',
+    sendTyping: h.sendTypingIndicator,
   })
+  h.sendTypingIndicator.mockReset()
   h.sendTypingIndicator.mockResolvedValue(undefined)
   h.runAutomationsForTrigger.mockReset()
 })
@@ -278,14 +279,11 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
 describe('dispatchInboundToAiReply — typing indicator (#527)', () => {
   it('shows "typing…" on the inbound wamid before calling the LLM', async () => {
     await dispatchInboundToAiReply(ARGS)
-    expect(h.loadAccountSendCredentials).toHaveBeenCalledWith(
-      expect.anything(),
-      'acct-1',
-    )
+    expect(h.getTransport).toHaveBeenCalledWith('acct-1', {
+      db: expect.anything(),
+    })
     expect(h.sendTypingIndicator).toHaveBeenCalledTimes(1)
     expect(h.sendTypingIndicator).toHaveBeenCalledWith({
-      phoneNumberId: 'pn-1',
-      accessToken: 'tok',
       messageId: 'wamid.inbound-1',
     })
     // Ordering: the indicator goes out while the customer waits on the
@@ -298,7 +296,7 @@ describe('dispatchInboundToAiReply — typing indicator (#527)', () => {
 
   it('still sends the reply when the indicator request fails', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    h.sendTypingIndicator.mockRejectedValue(new Error('Meta API error: 400'))
+    h.sendTypingIndicator.mockRejectedValue(new Error('worker unavailable'))
     await dispatchInboundToAiReply(ARGS)
     expect(h.generateReply).toHaveBeenCalledTimes(1)
     expect(h.engineSendText).toHaveBeenCalledWith(
@@ -311,9 +309,9 @@ describe('dispatchInboundToAiReply — typing indicator (#527)', () => {
     warn.mockRestore()
   })
 
-  it('still sends the reply when the WhatsApp credentials cannot be loaded', async () => {
+  it('still sends the reply when the transport cannot be resolved', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    h.loadAccountSendCredentials.mockRejectedValue(
+    h.getTransport.mockRejectedValue(
       new Error('WhatsApp not configured for this account'),
     )
     await dispatchInboundToAiReply(ARGS)
@@ -327,7 +325,7 @@ describe('dispatchInboundToAiReply — typing indicator (#527)', () => {
     void _omit
     await dispatchInboundToAiReply(legacyArgs)
     expect(h.sendTypingIndicator).not.toHaveBeenCalled()
-    expect(h.loadAccountSendCredentials).not.toHaveBeenCalled()
+    expect(h.getTransport).not.toHaveBeenCalled()
     expect(h.engineSendText).toHaveBeenCalledTimes(1)
   })
 
@@ -335,7 +333,7 @@ describe('dispatchInboundToAiReply — typing indicator (#527)', () => {
     h.loadAiConfig.mockResolvedValue(aiConfig({ autoReplyEnabled: false }))
     await dispatchInboundToAiReply(ARGS)
     expect(h.sendTypingIndicator).not.toHaveBeenCalled()
-    expect(h.loadAccountSendCredentials).not.toHaveBeenCalled()
+    expect(h.getTransport).not.toHaveBeenCalled()
   })
 })
 

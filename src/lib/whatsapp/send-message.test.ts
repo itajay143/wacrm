@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import {
@@ -6,14 +6,6 @@ import {
   SendMessageError,
   type SendMessageParams,
 } from './send-message';
-import { decrypt, isLegacyFormat } from './encryption';
-
-afterEach(() => {
-  adminConfig.provider = undefined;
-  adminConfig.enforce24hWindow = undefined;
-  vi.mocked(isLegacyFormat).mockReset().mockReturnValue(false);
-  vi.mocked(decrypt).mockReset().mockImplementation((v: string) => v);
-});
 
 // A db that explodes if touched — these tests cover the param
 // validation that MUST short-circuit before any query runs.
@@ -159,8 +151,8 @@ describe('sendMessageToConversation — param validation (pre-DB)', () => {
 
 describe('SendMessageError', () => {
   it('carries a machine code and an HTTP status', () => {
-    const e = new SendMessageError('meta_error', 'boom', 502);
-    expect(e.code).toBe('meta_error');
+    const e = new SendMessageError('baileys_error', 'boom', 502);
+    expect(e.code).toBe('baileys_error');
     expect(e.status).toBe(502);
     expect(e).toBeInstanceOf(Error);
   });
@@ -170,54 +162,22 @@ describe('SendMessageError', () => {
 // Full send path — what actually lands in `messages` (issue #483).
 // ============================================================
 
-const sendTemplateMessage = vi.fn(async () => ({ messageId: 'wamid.1' }));
-
-// Stub only the senders — the module also exports INTERACTIVE_LIMITS,
-// which `interactive.ts` needs for the payload validation covered above.
-vi.mock('@/lib/whatsapp/meta-api', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  sendTextMessage: vi.fn(async () => ({ messageId: 'wamid.text' })),
-  sendTemplateMessage: (...args: unknown[]) =>
-    (sendTemplateMessage as unknown as (...a: unknown[]) => unknown)(...args),
-  sendMediaMessage: vi.fn(async () => ({ messageId: 'wamid.media' })),
-  sendInteractiveButtons: vi.fn(async () => ({ messageId: 'wamid.btn' })),
-  sendInteractiveList: vi.fn(async () => ({ messageId: 'wamid.list' })),
+const h = vi.hoisted(() => ({
+  sendText: vi.fn(async () => ({ providerMessageId: 'wamid.text' })),
+  sendTemplate: vi.fn(async () => ({ providerMessageId: 'wamid.1' })),
+  sendMedia: vi.fn(async () => ({ providerMessageId: 'wamid.media' })),
+  sendInteractiveButtons: vi.fn(async () => ({ providerMessageId: 'wamid.btn' })),
+  sendInteractiveList: vi.fn(async () => ({ providerMessageId: 'wamid.list' })),
 }));
 
-vi.mock('@/lib/whatsapp/encryption', () => ({
-  decrypt: vi.fn((v: string) => v),
-  encrypt: vi.fn((v: string) => v),
-  isLegacyFormat: vi.fn(() => false),
-}));
+vi.mock('@/lib/whatsapp/transport', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./transport')>();
+  return {
+    ...actual,
+    getTransport: vi.fn(async () => ({ provider: 'baileys', ...h })),
+  };
+});
 
-const workerSendMock = vi.hoisted(() =>
-  vi.fn(async () => ({
-    providerMessageId: 'OUT-W',
-    key: { remoteJid: '15551234567@s.whatsapp.net', id: 'OUT-W', fromMe: true },
-    timestamp: 1_700_000_200,
-  }))
-);
-vi.mock('./worker-client', () => ({
-  workerSend: workerSendMock,
-  WorkerClientError: class WorkerClientError extends Error {
-    code: string;
-    httpStatus: number;
-    failure = null;
-    action = null;
-    retryable = null;
-    constructor(code: string, message: string, httpStatus: number) {
-      super(message);
-      this.code = code;
-      this.httpStatus = httpStatus;
-    }
-  },
-  WorkerUnavailableError: class WorkerUnavailableError extends Error {},
-}));
-
-const adminConfig = vi.hoisted(() => ({
-  provider: undefined as string | undefined,
-  enforce24hWindow: undefined as boolean | undefined,
-}));
 vi.mock('@/lib/flows/admin-client', () => ({
   supabaseAdmin: () => ({
     from: (table: string) => {
@@ -228,15 +188,7 @@ vi.mock('@/lib/flows/admin-client', () => ({
       b.single = async () =>
         table === 'whatsapp_config'
           ? {
-              data: {
-                id: 'cfg-1',
-                phone_number_id: 'pn-1',
-                access_token: 'token',
-                ...(adminConfig.provider ? { provider: adminConfig.provider } : {}),
-                ...(adminConfig.enforce24hWindow !== undefined
-                  ? { enforce_24h_window: adminConfig.enforce24hWindow }
-                  : {}),
-              },
+              data: { id: 'cfg-1', provider: 'baileys' },
               error: null,
             }
           : { data: null, error: null };
@@ -278,8 +230,7 @@ function sendPathDb(
   };
   const config = {
     id: 'cfg-1',
-    phone_number_id: 'pn-1',
-    access_token: 'token',
+    provider: 'baileys',
     ...configOverrides,
   };
 
@@ -404,7 +355,7 @@ describe('sendMessageToConversation — template persistence (#483)', () => {
   });
 
   it("sends the local row's language when the caller names none", async () => {
-    sendTemplateMessage.mockClear();
+    h.sendTemplate.mockClear();
     const captured: CapturedWrites = {};
     await sendMessageToConversation(sendPathDb([TEMPLATE_ROW], captured), 'acct-1', {
       conversationId: 'cv-1',
@@ -412,26 +363,24 @@ describe('sendMessageToConversation — template persistence (#483)', () => {
       templateName: 'order_update',
       templateParams: ['A123', 'Friday'],
     });
-    // Previously pinned to 'en_US', which matched no row and made Meta
-    // reject the send as a missing translation.
+    // Previously pinned to 'en_US', which matched no row.
     expect(
-      (sendTemplateMessage.mock.calls[0] as unknown as [{ language: string }])[0]
+      (h.sendTemplate.mock.calls[0] as unknown as [{ language: string }])[0]
         .language
     ).toBe('en');
   });
 
-  it('leaves content_text null when the account has no local template row', async () => {
+  it('rejects a template send when the account has no local template row', async () => {
     const captured: CapturedWrites = {};
-    await sendMessageToConversation(sendPathDb([], captured), 'acct-1', {
-      conversationId: 'cv-1',
-      messageType: 'template',
-      templateName: 'never_synced',
-      templateParams: ['A123'],
-    });
-    // Nothing to render from — the bubble falls back to the template
-    // name rather than inventing a body.
-    expect(captured.message?.content_text).toBeNull();
-    expect(captured.conversation?.last_message_text).toBe('[template]');
+    await expect(
+      sendMessageToConversation(sendPathDb([], captured), 'acct-1', {
+        conversationId: 'cv-1',
+        messageType: 'template',
+        templateName: 'never_synced',
+        templateParams: ['A123'],
+      })
+    ).rejects.toMatchObject({ code: 'template_not_found', status: 400 });
+    expect(captured.message).toBeUndefined();
   });
 
   it('stores the header image so the Inbox can render it (#655)', async () => {
@@ -502,38 +451,19 @@ describe('sendMessageToConversation — template persistence (#483)', () => {
 });
 
 // ============================================================
-// Business-scoped user IDs (issue #519)
+// Send target resolution (phone / WhatsApp Web JID / legacy BSUID)
 //
-// Meta withholds the phone number for a customer who has adopted a
-// WhatsApp username, so their contact row carries only `wa_user_id`.
-// The send path used to reject those outright with "Contact phone
-// number not found" — the business could receive their messages but
-// never answer them.
+// WhatsApp Web addresses contacts by phone number or JID/LID. A legacy
+// Meta BSUID is not an addressable target any more: a BSUID-only contact
+// fails with a clear 400 until the data migration resolves it.
 // ============================================================
 
 const BSUID = 'US.13491208655302741918';
 
-describe('sendMessageToConversation — BSUID recipients (#519)', () => {
-  it('sends to the BSUID when the contact has no phone number', async () => {
+describe('sendMessageToConversation — recipient resolution', () => {
+  it('sends to the phone number when the contact has one', async () => {
     const captured: CapturedWrites = {};
-    const { sendTextMessage } = await import('@/lib/whatsapp/meta-api');
-    vi.mocked(sendTextMessage).mockClear();
-
-    await sendMessageToConversation(
-      sendPathDb([], captured, { id: 'ct-1', phone: '', wa_user_id: BSUID }),
-      'acct-1',
-      { conversationId: 'cv-1', messageType: 'text', contentText: 'hi' }
-    );
-
-    expect(vi.mocked(sendTextMessage)).toHaveBeenCalledWith(
-      expect.objectContaining({ to: BSUID })
-    );
-  });
-
-  it('still prefers the phone number when the contact has both', async () => {
-    const captured: CapturedWrites = {};
-    const { sendTextMessage } = await import('@/lib/whatsapp/meta-api');
-    vi.mocked(sendTextMessage).mockClear();
+    h.sendText.mockClear();
 
     await sendMessageToConversation(
       sendPathDb([], captured, {
@@ -545,34 +475,62 @@ describe('sendMessageToConversation — BSUID recipients (#519)', () => {
       { conversationId: 'cv-1', messageType: 'text', contentText: 'hi' }
     );
 
-    // Only the phone path supports the trunk-prefix variant retry, so
-    // it wins whenever we have a usable number.
-    expect(vi.mocked(sendTextMessage)).toHaveBeenCalledWith(
+    expect(h.sendText).toHaveBeenCalledWith(
       expect.objectContaining({ to: '15551234567' })
     );
   });
 
-  it('falls back to the BSUID when the stored phone is unusable', async () => {
+  it('sends to the stored WhatsApp Web JID when the contact has no phone', async () => {
     const captured: CapturedWrites = {};
-    const { sendTextMessage } = await import('@/lib/whatsapp/meta-api');
-    vi.mocked(sendTextMessage).mockClear();
+    h.sendText.mockClear();
 
     await sendMessageToConversation(
       sendPathDb([], captured, {
         id: 'ct-1',
-        phone: 'not-a-number',
+        phone: '',
         wa_user_id: BSUID,
+        wa_jid: '15551234567@s.whatsapp.net',
       }),
       'acct-1',
       { conversationId: 'cv-1', messageType: 'text', contentText: 'hi' }
     );
 
-    expect(vi.mocked(sendTextMessage)).toHaveBeenCalledWith(
-      expect.objectContaining({ to: BSUID })
+    expect(h.sendText).toHaveBeenCalledWith(
+      expect.objectContaining({ to: '15551234567@s.whatsapp.net' })
     );
   });
 
-  it('400s when the contact has neither a usable phone nor a BSUID', async () => {
+  it('sends to the stored LID when the contact only has a LID', async () => {
+    const captured: CapturedWrites = {};
+    h.sendText.mockClear();
+
+    await sendMessageToConversation(
+      sendPathDb([], captured, {
+        id: 'ct-1',
+        phone: '',
+        wa_lid: '123456789012345@lid',
+      }),
+      'acct-1',
+      { conversationId: 'cv-1', messageType: 'text', contentText: 'hi' }
+    );
+
+    expect(h.sendText).toHaveBeenCalledWith(
+      expect.objectContaining({ to: '123456789012345@lid' })
+    );
+  });
+
+  it('400s for a BSUID-only contact with no phone or WhatsApp Web address', async () => {
+    const captured: CapturedWrites = {};
+    await expect(
+      sendMessageToConversation(
+        sendPathDb([], captured, { id: 'ct-1', phone: '', wa_user_id: BSUID }),
+        'acct-1',
+        { conversationId: 'cv-1', messageType: 'text', contentText: 'hi' }
+      )
+    ).rejects.toThrow(/no phone number or WhatsApp address/);
+  });
+
+  it('400s when the contact has neither a usable phone nor a JID', async () => {
     const captured: CapturedWrites = {};
     await expect(
       sendMessageToConversation(
@@ -580,27 +538,12 @@ describe('sendMessageToConversation — BSUID recipients (#519)', () => {
         'acct-1',
         { conversationId: 'cv-1', messageType: 'text', contentText: 'hi' }
       )
-    ).rejects.toThrow(/no phone number or WhatsApp user ID/);
-  });
-
-  it('ignores a wa_user_id that is not BSUID-shaped', async () => {
-    const captured: CapturedWrites = {};
-    await expect(
-      sendMessageToConversation(
-        sendPathDb([], captured, {
-          id: 'ct-1',
-          phone: '',
-          wa_user_id: 'garbage',
-        }),
-        'acct-1',
-        { conversationId: 'cv-1', messageType: 'text', contentText: 'hi' }
-      )
-    ).rejects.toThrow(/no phone number or WhatsApp user ID/);
+    ).rejects.toThrow(/no phone number or WhatsApp address/);
   });
 });
 
 describe('sendMessageToConversation — statuses that beat the insert', () => {
-  it('applies any status Meta delivered before the row existed', async () => {
+  it('applies any status delivered before the row existed', async () => {
     applyPendingMessageStatuses.mockClear();
 
     await sendMessageToConversation(
@@ -618,78 +561,11 @@ describe('sendMessageToConversation — statuses that beat the insert', () => {
   });
 });
 
-
-describe('sendMessageToConversation — Baileys provider and retained Meta token', () => {
-  it('never decrypts a retained Meta access token on a Baileys send', async () => {
-    adminConfig.provider = 'baileys';
-    vi.mocked(isLegacyFormat).mockReturnValueOnce(true);
-    vi.mocked(decrypt).mockClear();
-    workerSendMock.mockClear();
-    const captured: CapturedWrites = {};
-
-    const result = await sendMessageToConversation(
-      sendPathDb([], captured, { id: 'ct-1', phone: '+15551234567' }, { provider: 'baileys' }),
-      'acct-1',
-      { conversationId: 'cv-1', messageType: 'text', contentText: 'hello' }
-    );
-
-    expect(result.whatsappMessageId).toBe('OUT-W');
-    expect(workerSendMock).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'text', to: '15551234567', text: 'hello' })
-    );
-    expect(decrypt).not.toHaveBeenCalled();
-  });
-
-  it('swallows a legacy self-heal decrypt failure on Cloud API sends', async () => {
-    adminConfig.provider = 'cloud_api';
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    vi.mocked(isLegacyFormat).mockReturnValueOnce(true);
-    vi.mocked(decrypt)
-      .mockImplementationOnce((v: string) => v)
-      .mockImplementationOnce(() => {
-        throw new Error('keyring unavailable');
-      });
-    const captured: CapturedWrites = {};
-
-    const result = await sendMessageToConversation(
-      sendPathDb([], captured, { id: 'ct-1', phone: '+15551234567' }, { provider: 'cloud_api' }),
-      'acct-1',
-      { conversationId: 'cv-1', messageType: 'text', contentText: 'hello' }
-    );
-
-    expect(result.whatsappMessageId).toBe('wamid.text');
-    expect(warn).toHaveBeenCalledWith(
-      '[send-message] legacy access_token self-heal skipped:',
-      'keyring unavailable'
-    );
-    warn.mockRestore();
-  });
-
-  it('returns template_not_found when a Baileys template has no local row', async () => {
-    adminConfig.provider = 'baileys';
-    workerSendMock.mockClear();
-    const captured: CapturedWrites = {};
-    await expect(
-      sendMessageToConversation(
-        sendPathDb([], captured, { id: 'ct-1', phone: '+15551234567' }, { provider: 'baileys' }),
-        'acct-1',
-        {
-          conversationId: 'cv-1',
-          messageType: 'template',
-          templateName: 'missing_template',
-        }
-      )
-    ).rejects.toMatchObject({ code: 'template_not_found', status: 400 });
-    expect(workerSendMock).not.toHaveBeenCalled();
-  });
-});
-
 describe('sendMessageToConversation — server-side 24-hour guardrail', () => {
   const OLD = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
 
   it('rejects a free-form send outside the window with 403 window_expired', async () => {
-    const { sendTextMessage } = await import('@/lib/whatsapp/meta-api');
-    vi.mocked(sendTextMessage).mockClear();
+    h.sendText.mockClear();
     const captured: CapturedWrites = {};
     await expect(
       sendMessageToConversation(
@@ -702,7 +578,7 @@ describe('sendMessageToConversation — server-side 24-hour guardrail', () => {
       status: 403,
       message: expect.stringContaining('24-hour customer service window'),
     });
-    expect(vi.mocked(sendTextMessage)).not.toHaveBeenCalled();
+    expect(h.sendText).not.toHaveBeenCalled();
     expect(captured.message).toBeUndefined();
   });
 
@@ -732,23 +608,21 @@ describe('sendMessageToConversation — server-side 24-hour guardrail', () => {
     expect(result.whatsappMessageId).toBe('wamid.1');
   });
 
-  it('honours the Baileys per-account guardrail switch', async () => {
-    adminConfig.provider = 'baileys';
-    adminConfig.enforce24hWindow = false;
-    workerSendMock.mockClear();
+  it('honours the per-account guardrail switch', async () => {
+    h.sendText.mockClear();
     const captured: CapturedWrites = {};
     const result = await sendMessageToConversation(
       sendPathDb(
         [],
         captured,
         { id: 'ct-1', phone: '+15551234567' },
-        { provider: 'baileys', enforce_24h_window: false },
+        { enforce_24h_window: false },
         { last_inbound_at: OLD }
       ),
       'acct-1',
       { conversationId: 'cv-1', messageType: 'text', contentText: 'hello' }
     );
-    expect(result.whatsappMessageId).toBe('OUT-W');
-    expect(workerSendMock).toHaveBeenCalled();
+    expect(result.whatsappMessageId).toBe('wamid.text');
+    expect(h.sendText).toHaveBeenCalled();
   });
 });

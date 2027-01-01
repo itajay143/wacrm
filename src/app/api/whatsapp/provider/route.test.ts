@@ -135,12 +135,12 @@ describe('GET /api/whatsapp/provider', () => {
     expect((await res.json()).enforce_24h_window).toBe(false);
   });
 
-  it('falls back to Cloud API defaults when no config exists', async () => {
+  it('falls back to WhatsApp Web defaults when no config exists', async () => {
     configRow = null;
     const res = await GET();
     expect(await res.json()).toEqual({
-      provider: 'cloud_api',
-      local_templates: false,
+      provider: 'baileys',
+      local_templates: true,
       enforce_24h_window: true,
     });
   });

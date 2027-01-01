@@ -78,11 +78,11 @@ function createFakeDb(opts: {
 }
 
 describe('normalizeConfigProvider', () => {
-  it('only treats baileys as baileys', () => {
+  it('defaults missing or unknown providers to baileys and keeps explicit cloud_api labelled', () => {
     expect(normalizeConfigProvider('baileys')).toBe('baileys')
     expect(normalizeConfigProvider('cloud_api')).toBe('cloud_api')
-    expect(normalizeConfigProvider(undefined)).toBe('cloud_api')
-    expect(normalizeConfigProvider('BAILEYS')).toBe('cloud_api')
+    expect(normalizeConfigProvider(undefined)).toBe('baileys')
+    expect(normalizeConfigProvider('BAILEYS')).toBe('baileys')
   })
 })
 
@@ -97,17 +97,23 @@ describe('loadAccountProvider', () => {
     })
   })
 
-  it('defaults missing provider to cloud_api', async () => {
+  it('defaults missing provider to baileys', async () => {
     const { db } = createFakeDb({ config: { user_id: 'owner-1' } })
     await expect(loadAccountProvider(db, 'acc-1')).resolves.toEqual({
-      provider: 'cloud_api',
+      provider: 'baileys',
       ownerUserId: 'owner-1',
     })
   })
 
-  it('returns null when there is no config or the query errors', async () => {
+  it('returns an unowned baileys provider when there is no config row', async () => {
     const empty = createFakeDb({ config: null })
-    await expect(loadAccountProvider(empty.db, 'acc-1')).resolves.toBeNull()
+    await expect(loadAccountProvider(empty.db, 'acc-1')).resolves.toEqual({
+      provider: 'baileys',
+      ownerUserId: '',
+    })
+  })
+
+  it('returns null when the query errors', async () => {
     const failing = createFakeDb({ configError: { message: 'db down' } })
     await expect(loadAccountProvider(failing.db, 'acc-1')).resolves.toBeNull()
   })

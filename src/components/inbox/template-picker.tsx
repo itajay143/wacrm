@@ -64,8 +64,8 @@ function collectVariableSlots(template: MessageTemplate): {
   urlButtonSlots: UrlButtonSlot[];
 } {
   // Positional ({{1}}) or named ({{customer_name}}) — see
-  // extractTemplateVariables. Missing a named variable here means the
-  // send goes out with no parameters and Meta rejects it (#132000).
+  // extractTemplateVariables. Missing a named variable here would send
+  // the placeholder literally.
   const bodyVars = extractTemplateVariables(template.body_text);
   const headerVar =
     template.header_type === "text" && template.header_content
@@ -89,7 +89,6 @@ export function TemplatePicker({
 
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [loading, setLoading] = useState(true);
-  const [localMode, setLocalMode] = useState(false);
   const [selected, setSelected] = useState<MessageTemplate | null>(null);
   const [params, setParams] = useState<string[]>([]);
   const [headerText, setHeaderText] = useState<string>("");
@@ -114,15 +113,6 @@ export function TemplatePicker({
         return;
       }
 
-      // Provider first: WhatsApp Web (Baileys) accounts send local
-      // templates (`source='local'`), Cloud API accounts send Meta rows.
-      const view = await fetch("/api/whatsapp/provider", { cache: "no-store" })
-        .then((res) => (res.ok ? res.json() : null))
-        .catch(() => null);
-      if (cancelled) return;
-      const local = view?.local_templates === true;
-      setLocalMode(local);
-
       // Scope by RLS (message_templates_select → is_account_member), NOT by
       // user_id. Templates are account-owned, so filtering on the caller's
       // user_id hid templates that a teammate created — leaving them unable
@@ -131,7 +121,6 @@ export function TemplatePicker({
         .from("message_templates")
         .select("*")
         .eq("status", "APPROVED")
-        .eq("source", local ? "local" : "meta")
         .order("created_at", { ascending: false });
 
       if (cancelled) return;
@@ -214,9 +203,7 @@ export function TemplatePicker({
           </DialogTitle>
           <DialogDescription className="text-muted-foreground">
             {selected
-              ? localMode
-                ? t("fillPlaceholdersLocal")
-                : t("fillPlaceholders")
+              ? t("fillPlaceholdersLocal")
               : t("pickTemplate")}
           </DialogDescription>
         </DialogHeader>
@@ -230,14 +217,10 @@ export function TemplatePicker({
             ) : templates.length === 0 ? (
               <div className="rounded-md border border-border bg-background/50 p-6 text-center">
                 <p className="text-sm text-popover-foreground">
-                  {localMode
-                    ? t("noActiveTemplates")
-                    : t("noApprovedTemplates")}
+                  {t("noActiveTemplates")}
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {localMode
-                    ? t("noActiveTemplatesHint")
-                    : t("noApprovedTemplatesHint")}
+                  {t("noActiveTemplatesHint")}
                 </p>
               </div>
             ) : (

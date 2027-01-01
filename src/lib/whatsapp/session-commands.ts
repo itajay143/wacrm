@@ -52,10 +52,10 @@ export async function loadAccountProvider(
     .select('provider, user_id')
     .eq('account_id', accountId)
     .maybeSingle()
-  if (error || !data) return null
+  if (error) return null
   return {
-    provider: normalizeConfigProvider(data.provider),
-    ownerUserId: data.user_id as string,
+    provider: normalizeConfigProvider(data?.provider),
+    ownerUserId: (data?.user_id as string | undefined) ?? '',
   }
 }
 

@@ -1,13 +1,11 @@
 /**
- * Pure validators for message templates, run BEFORE the Meta submit
- * call so a misconfigured template fails at save time (with a specific
- * field-level error) rather than at the Meta API boundary (where the
- * error is a generic 400 + opaque rejection_reason hours later).
+ * Pure validators for local message templates (WhatsApp Web / Baileys).
  *
- * Every validator throws `Error(message)` — callers catch and surface
- * to the UI. Caps follow Meta's published limits for the Cloud API
- * template surface (v21.0):
- *   https://developers.facebook.com/docs/whatsapp/business-management-api/message-templates
+ * Templates are stored locally and rendered by `template-render.ts` —
+ * there is no Meta submission or approval lifecycle. The validators keep
+ * the product limits (body/header/footer/button caps and the placeholder
+ * rules the local renderer relies on) so a bad template fails at save
+ * time with a specific field-level error rather than at send time.
  *
  * Per-element button validation lives here rather than as a JSONB CHECK
  * because Postgres CHECK constraints can't contain subqueries, and
@@ -45,19 +43,6 @@ export interface TemplatePayload {
   footer_text?: string;
   buttons?: TemplateButton[];
   sample_values?: TemplateSampleValues;
-}
-
-/**
- * `meta` runs the full Meta submission validation (Cloud API accounts);
- * `local` keeps the same product limits but drops Meta-review-only
- * requirements (sample values for human review, URL-button example
- * suffixes, Resumable-Upload header handles) because local templates are
- * rendered by `template-render.ts` and never submitted to Meta.
- */
-export type TemplateValidationMode = 'meta' | 'local';
-
-export interface TemplateValidationOptions {
-  mode?: TemplateValidationMode;
 }
 
 export function validateTemplateName(name: string): void {
@@ -118,9 +103,8 @@ export function validateHeader(
     TemplatePayload,
     'header_type' | 'header_content' | 'header_media_url' | 'header_handle'
   >,
-  options: TemplateValidationOptions = {},
 ): HeaderValidationResult {
-  const { header_type, header_content, header_media_url, header_handle } = payload;
+  const { header_type, header_content, header_media_url } = payload;
   if (!header_type) return { variableCount: 0 };
 
   if (header_type === 'text') {
@@ -147,18 +131,10 @@ export function validateHeader(
     return { variableCount: indices.length };
   }
 
-  if (options.mode === 'local') {
-    // Local templates render the header from header_media_url at send
-    // time; a Meta Resumable-Upload handle is unusable without Meta.
-    if (!header_media_url) {
-      throw new Error(t('localMediaHeaderRequiresUrl', { type: header_type }));
-    }
-  } else if (!header_media_url && !header_handle) {
-    // image / video / document need either a public URL or a Resumable
-    // Upload handle. Either one — Meta accepts both example forms.
-    throw new Error(
-      t('mediaHeaderRequiresSource', { type: header_type }),
-    );
+  // Local templates render the header from header_media_url at send
+  // time; an upload handle is unusable without a media URL.
+  if (!header_media_url) {
+    throw new Error(t('localMediaHeaderRequiresUrl', { type: header_type }));
   }
   if (header_media_url && !parseMediaUrl(header_media_url)) {
     try {
@@ -186,10 +162,7 @@ function countButtonsByType(
   return counts;
 }
 
-export function validateButtons(
-  buttons: TemplateButton[] | undefined,
-  options: TemplateValidationOptions = {},
-): void {
+export function validateButtons(buttons: TemplateButton[] | undefined): void {
   if (!buttons || buttons.length === 0) return;
   if (buttons.length > TEMPLATE_LIMITS.maxButtonsTotal) {
     throw new Error(
@@ -220,9 +193,8 @@ export function validateButtons(
     );
   }
 
-  // Meta rule: QUICK_REPLY buttons must be contiguous — they can't be
-  // interleaved with CTA buttons. Easiest check: walk the array; once
-  // we leave the QUICK_REPLY block, we must not see another.
+  // QUICK_REPLY buttons must be contiguous — they can't be interleaved
+  // with CTA buttons.
   let sawNonQR = false;
   for (const b of buttons) {
     if (b.type === 'QUICK_REPLY') {
@@ -262,17 +234,10 @@ export function validateButtons(
             t('urlButtonTooManyVariables', { n: i + 1 }),
           );
         }
-        if (urlVars.length === 1) {
-          if (urlVars[0] !== 1) {
-            throw new Error(
-              t('urlButtonVariableMustBeFirst', { n: i + 1, var: '{{1}}' }),
-            );
-          }
-          if (options.mode !== 'local' && !b.example?.trim()) {
-            throw new Error(
-              t('urlButtonNeedsExample', { n: i + 1, var: '{{1}}' }),
-            );
-          }
+        if (urlVars.length === 1 && urlVars[0] !== 1) {
+          throw new Error(
+            t('urlButtonVariableMustBeFirst', { n: i + 1, var: '{{1}}' }),
+          );
         }
         break;
       }
@@ -295,53 +260,11 @@ export function validateButtons(
 }
 
 /**
- * Sample values must be supplied 1:1 with the variables in the body
- * (and header, if it has one). Meta uses these for human review.
- */
-export function validateSampleValues(
-  payload: TemplatePayload,
-  bodyVarCount: number,
-  headerVarCount: number,
-  options: TemplateValidationOptions = {},
-): void {
-  // Sample values only exist for Meta's human review; local templates
-  // are active as soon as they validate.
-  if (options.mode === 'local') return;
-  const samples = payload.sample_values ?? {};
-  const body = samples.body ?? [];
-  const header = samples.header ?? [];
-
-  if (body.length !== bodyVarCount) {
-    throw new Error(
-      t('bodySampleCountMismatch', { count: bodyVarCount, got: body.length }),
-    );
-  }
-  if (header.length !== headerVarCount) {
-    throw new Error(
-      t('headerSampleCountMismatch', { count: headerVarCount, got: header.length }),
-    );
-  }
-  for (let i = 0; i < body.length; i++) {
-    if (!body[i] || !body[i].trim()) {
-      throw new Error(t('bodySampleEmpty', { n: i + 1 }));
-    }
-  }
-  for (let i = 0; i < header.length; i++) {
-    if (!header[i] || !header[i].trim()) {
-      throw new Error(t('headerSampleEmpty', { n: i + 1 }));
-    }
-  }
-}
-
-/**
  * Run every validator. Throws on the first failure with a specific,
- * field-level message. Returns the variable counts so callers can
- * reuse them when building the Meta components payload.
+ * field-level message. Returns the variable counts so callers can reuse
+ * them when rendering the template.
  */
-export function validateTemplatePayload(
-  payload: TemplatePayload,
-  options: TemplateValidationOptions = {},
-): {
+export function validateTemplatePayload(payload: TemplatePayload): {
   bodyVarCount: number;
   headerVarCount: number;
 } {
@@ -351,19 +274,13 @@ export function validateTemplatePayload(
   }
   const bodyVars = validateBody(payload.body_text);
   validateFooter(payload.footer_text);
-  const headerResult = validateHeader(payload, options);
-  validateButtons(payload.buttons, options);
-  validateSampleValues(payload, bodyVars.length, headerResult.variableCount, options);
+  const headerResult = validateHeader(payload);
+  validateButtons(payload.buttons);
   return {
     bodyVarCount: bodyVars.length,
     headerVarCount: headerResult.variableCount,
   };
 }
 
-/** Validation for local (Baileys) templates — same limits, no Meta review gates. */
-export function validateLocalTemplatePayload(payload: TemplatePayload): {
-  bodyVarCount: number;
-  headerVarCount: number;
-} {
-  return validateTemplatePayload(payload, { mode: 'local' });
-}
+/** Alias kept for callers/tests that name the local validation path explicitly. */
+export const validateLocalTemplatePayload = validateTemplatePayload;

@@ -11,21 +11,6 @@ const writes: Write[] = [];
 let existingTemplate: Record<string, unknown> | null = null;
 let configRow: Record<string, unknown> = { provider: 'baileys' };
 
-const meta = vi.hoisted(() => ({
-  submitMessageTemplate: vi.fn(async () => ({ id: 'meta-1', status: 'PENDING' })),
-  editMessageTemplate: vi.fn(async () => ({})),
-  deleteMessageTemplate: vi.fn(async () => ({})),
-}));
-vi.mock('@/lib/whatsapp/meta-api', () => meta);
-
-vi.mock('@/lib/whatsapp/encryption', () => ({
-  decrypt: vi.fn(() => 'token'),
-}));
-
-vi.mock('@/lib/whatsapp/template-header-handle', () => ({
-  ensureMediaHeaderHandle: vi.fn(async () => undefined),
-}));
-
 function makeSupabaseMock() {
   function builder(table: string) {
     let write: Write | null = null;
@@ -95,7 +80,6 @@ vi.mock('@/lib/flows/admin-client', () => ({ supabaseAdmin: () => supabaseMock }
 
 import { POST as submitTemplate } from './submit/route';
 import { PATCH as patchTemplate, DELETE as deleteTemplate } from './[id]/route';
-import { POST as syncTemplates } from './sync/route';
 import { __resetRateLimitForTests } from '@/lib/rate-limit';
 
 const TEMPLATE_ID = '3f1c9d2e-4b5a-4c6d-8e7f-0a1b2c3d4e5f';
@@ -147,11 +131,7 @@ beforeEach(() => {
   writes.length = 0;
   existingTemplate = null;
   configRow = { provider: 'baileys' };
-  meta.submitMessageTemplate.mockClear();
-  meta.editMessageTemplate.mockClear();
-  meta.deleteMessageTemplate.mockClear();
   supabaseMock = makeSupabaseMock();
-  vi.stubEnv('WHATSAPP_TEMPLATES_DRY_RUN', 'false');
 });
 
 afterEach(() => {
@@ -166,7 +146,6 @@ describe('POST /api/whatsapp/templates/submit — local (Baileys) mode', () => {
 
     expect(res.status).toBe(200);
     expect(body).toMatchObject({ success: true, local: true, dry_run: false });
-    expect(meta.submitMessageTemplate).not.toHaveBeenCalled();
     expect(writes).toHaveLength(1);
     expect(writes[0].kind).toBe('insert');
     expect(writes[0].row).toMatchObject({
@@ -197,7 +176,7 @@ describe('POST /api/whatsapp/templates/submit — local (Baileys) mode', () => {
       ],
     });
     expect(res.status).toBe(200);
-    expect(meta.submitMessageTemplate).not.toHaveBeenCalled();
+    expect(writes).toHaveLength(1);
   });
 
   it('requires a media URL (not a Meta upload handle) for local media headers', async () => {
@@ -237,20 +216,6 @@ describe('POST /api/whatsapp/templates/submit — local (Baileys) mode', () => {
     expect(writes).toHaveLength(0);
   });
 
-  it('keeps Cloud API behavior identical for provider=cloud_api', async () => {
-    configRow = { provider: 'cloud_api', waba_id: 'waba-1', access_token: 'enc' };
-    const res = await submit({
-      body_text: 'Hello {{1}}',
-      sample_values: { body: ['Ann'] },
-    });
-    expect(res.status).toBe(200);
-    expect(meta.submitMessageTemplate).toHaveBeenCalledTimes(1);
-    expect(writes[0].row).not.toHaveProperty('source');
-    expect(writes[0].row).toMatchObject({
-      status: 'PENDING',
-      meta_template_id: 'meta-1',
-    });
-  });
 });
 
 describe('PATCH/DELETE /api/whatsapp/templates/[id] — local (Baileys) mode', () => {
@@ -272,7 +237,6 @@ describe('PATCH/DELETE /api/whatsapp/templates/[id] — local (Baileys) mode', (
 
     expect(res.status).toBe(200);
     expect(body).toMatchObject({ success: true, local: true, dry_run: false });
-    expect(meta.editMessageTemplate).not.toHaveBeenCalled();
     expect(writes).toHaveLength(1);
     expect(writes[0].kind).toBe('update');
     expect(writes[0].row).toMatchObject({
@@ -289,45 +253,7 @@ describe('PATCH/DELETE /api/whatsapp/templates/[id] — local (Baileys) mode', (
 
     expect(res.status).toBe(200);
     expect(body).toMatchObject({ success: true, local: true });
-    expect(meta.deleteMessageTemplate).not.toHaveBeenCalled();
     expect(writes.some((w) => w.kind === 'delete')).toBe(true);
   });
 
-  it('still routes Cloud API templates through Meta', async () => {
-    configRow = {
-      provider: 'cloud_api',
-      waba_id: 'waba-1',
-      access_token: 'enc',
-    };
-    existingTemplate = {
-      ...existingTemplate,
-      meta_template_id: 'meta-1',
-      source: 'meta',
-    };
-    const res = await patch({ sample_values: { body: ['Ann'] } });
-    expect(res.status).toBe(200);
-    expect(meta.editMessageTemplate).toHaveBeenCalledTimes(1);
-    expect(writes[0].row).toMatchObject({ status: 'PENDING' });
-  });
-});
-
-describe('POST /api/whatsapp/templates/sync — local (Baileys) mode', () => {
-  it('is a no-op and never calls Meta', async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
-    const res = await syncTemplates();
-    const body = await res.json();
-
-    expect(res.status).toBe(200);
-    expect(body).toMatchObject({
-      success: true,
-      skipped: true,
-      local: true,
-      total: 0,
-      inserted: 0,
-      updated: 0,
-    });
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(writes).toHaveLength(0);
-  });
 });

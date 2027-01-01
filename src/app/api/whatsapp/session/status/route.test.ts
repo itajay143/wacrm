@@ -96,10 +96,16 @@ describe('GET /api/whatsapp/session/status', () => {
     expect(workerClient.workerSessionStatus).not.toHaveBeenCalled()
   })
 
-  it('defaults to cloud_api when no config exists', async () => {
+  it('defaults to baileys when no config exists', async () => {
     configRow.current = null
+    workerClient.workerSessionStatus.mockResolvedValue(WORKER_SNAPSHOT)
     const res = await GET()
-    expect(await res.json()).toMatchObject({ provider: 'cloud_api', session: null })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({
+      provider: 'baileys',
+      session: WORKER_SNAPSHOT,
+    })
+    expect(workerClient.workerSessionStatus).toHaveBeenCalledWith('acct-1')
   })
 
   it('returns the live worker snapshot while pairing', async () => {

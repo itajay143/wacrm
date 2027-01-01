@@ -19,7 +19,6 @@ import { POST as eventsPost } from '../src/app/api/internal/whatsapp/events/rout
 import type { NormalizedInboundEvent } from '../src/lib/whatsapp/events'
 import type { MessageTemplate } from '../src/types'
 import { createBaileysTransport, BaileysTransportError } from '../src/lib/whatsapp/transport-baileys'
-import { createMetaTransport } from '../src/lib/whatsapp/transport-meta'
 import type { WorkerAuthStore } from './auth-store'
 import { createHttpEventSink } from './event-forwarder'
 import { createInternalServer } from './internal-server'
@@ -681,33 +680,6 @@ describe('end-to-end outbound: transport-baileys → worker RPC → session → 
     expect(err.retryable).toBe(true)
   })
 
-  it('keeps the cloud_api Meta transport unchanged', async () => {
-    const fetchMock = vi.fn(async () =>
-      new Response(JSON.stringify({ messages: [{ id: 'wamid.cloud-1' }] }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      })
-    )
-    vi.stubGlobal('fetch', fetchMock)
-    try {
-      const meta = createMetaTransport({
-        phoneNumberId: 'pn-1',
-        accessToken: 'token-1',
-      })
-      expect(meta.provider).toBe('cloud_api')
-      const result = await meta.sendText({
-        to: '15551230000',
-        text: 'hello cloud',
-      })
-      expect(result).toEqual({ providerMessageId: 'wamid.cloud-1' })
-      expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringContaining('/pn-1/messages'),
-        expect.objectContaining({ method: 'POST' })
-      )
-    } finally {
-      vi.unstubAllGlobals()
-    }
-  })
 })
 
 describe('end-to-end broadcast queue: claim → render → socket → recipient + broadcast updates', () => {

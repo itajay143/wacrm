@@ -278,25 +278,23 @@ export function contactHandle(contact: {
 }
 
 export interface WaSendTarget {
-  /** The value to hand a `meta-api` sender as `to`. */
+  /** The value to hand the transport as `to` (phone digits or JID). */
   target: string
-  /**
-   * True when `target` is a phone number. Callers use it to decide
-   * whether the trunk-prefix variant retry (`phoneVariants`) applies —
-   * a BSUID is opaque and has exactly one correct form.
-   */
+  /** True when `target` is a bare phone number. */
   isPhone: boolean
 }
 
 /**
- * How to address a Meta send at a contact, or null when we can't.
+ * How to address a WhatsApp Web send at a contact, or null when we can't.
  *
  * Every per-contact send path (the inbox composer, the Flows engine,
  * automations, reactions) used to demand a valid phone number and throw
- * otherwise, which made a customer who had adopted a WhatsApp username
- * unanswerable: their messages arrived, and every reply failed
- * (issue #519). Phone stays preferred — it's the only branch the
- * variant retry can help — with the BSUID as the fallback.
+ * otherwise, which made a LID-only customer unanswerable. Phone stays
+ * preferred, then the stored WhatsApp Web JID/LID (migration 081).
+ *
+ * A legacy Meta BSUID (`wa_user_id`) is not an addressable target on
+ * WhatsApp Web: a contact that only ever had a BSUID and no phone/JID
+ * returns null until it is resolved (see the data migration script).
  */
 export function resolveContactSendTarget(contact: {
   phone?: string | null
@@ -307,15 +305,6 @@ export function resolveContactSendTarget(contact: {
   const sanitized = sanitizePhone(contact?.phone ?? '')
   if (isValidE164(sanitized)) return { target: sanitized, isPhone: true }
 
-  const waUserId = contact?.wa_user_id?.trim()
-  if (isBusinessScopedUserId(waUserId)) {
-    return { target: waUserId as string, isPhone: false }
-  }
-
-  // WhatsApp Web contacts that have no phone number yet (a LID-only
-  // sender, or a contact backfilled with a PN JID) are addressed by JID.
-  // `isPhone` stays false: the Meta trunk-prefix variant retry applies
-  // only to bare digits.
   const jidTarget = resolveContactSendJid(contact)
   if (jidTarget) {
     return { target: jidTarget.jid, isPhone: false }

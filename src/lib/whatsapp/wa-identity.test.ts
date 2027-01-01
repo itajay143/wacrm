@@ -257,23 +257,22 @@ describe('resolveContactSendTarget', () => {
     ).toEqual({ target: '15551230000', isPhone: true })
   })
 
-  it('falls back to the BSUID when there is no phone', () => {
+  it('does not address a BSUID-only contact (Cloud API recipient ids are gone)', () => {
     expect(
       resolveContactSendTarget({
         phone: '',
         wa_user_id: 'US.13491208655302741918',
       })
-    ).toEqual({ target: 'US.13491208655302741918', isPhone: false })
+    ).toBeNull()
   })
 
-  it('falls back to the BSUID when the phone is unusable', () => {
-    // Too short to be E.164 — the old code sent it to Meta anyway.
+  it('does not address a contact whose only usable key is a BSUID', () => {
     expect(
       resolveContactSendTarget({
         phone: '123',
         wa_user_id: 'US.13491208655302741918',
       })
-    ).toEqual({ target: 'US.13491208655302741918', isPhone: false })
+    ).toBeNull()
   })
 
   it('returns null when there is nothing to address', () => {
@@ -283,7 +282,7 @@ describe('resolveContactSendTarget', () => {
     expect(resolveContactSendTarget(undefined)).toBeNull()
   })
 
-  it('refuses a wa_user_id that is not BSUID-shaped', () => {
+  it('ignores a malformed wa_user_id', () => {
     expect(
       resolveContactSendTarget({ phone: '', wa_user_id: 'garbage' })
     ).toBeNull()

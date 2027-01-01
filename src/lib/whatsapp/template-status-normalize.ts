@@ -1,6 +1,5 @@
 import type { MessageTemplateStatus } from '@/types'
 import type { WhatsAppProvider } from './events'
-import { normalizeStatus } from './template-status-meta'
 
 /**
  * Local templates (Baileys accounts) have no Meta approval lifecycle:
@@ -12,14 +11,14 @@ import { normalizeStatus } from './template-status-meta'
 export const LOCAL_TEMPLATE_STATUS: MessageTemplateStatus = 'APPROVED'
 
 /**
- * Normalize a status for the account's provider: Cloud API keeps
- * Meta's status verbatim; Baileys local templates are always active.
+ * Normalize a status for the account's provider. WhatsApp Web is the
+ * only provider, so every template is active immediately.
  */
 export function normalizeStatusForProvider(
-  provider: WhatsAppProvider,
-  raw: string,
+  _provider: WhatsAppProvider,
+  _raw: string,
 ): MessageTemplateStatus {
-  return provider === 'baileys' ? LOCAL_TEMPLATE_STATUS : normalizeStatus(raw)
+  return LOCAL_TEMPLATE_STATUS
 }
 
 /** True when a `message_templates` row was created locally (Baileys). */

@@ -24,31 +24,18 @@ export function Step1ChooseTemplate({ selectedTemplate, onSelect, onNext, onBack
   const t = useTranslations('Broadcasts.wizard');
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [loading, setLoading] = useState(true);
-  const [localMode, setLocalMode] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     async function fetchTemplates() {
       try {
         const supabase = createClient();
-        // Provider first: Baileys accounts send local templates
-        // (`source='local'`), Cloud API accounts send Meta-approved rows.
-        const view = await fetch('/api/whatsapp/provider', {
-          cache: 'no-store',
-        })
-          .then((res) => (res.ok ? res.json() : null))
-          .catch(() => null);
-        const local = view?.local_templates === true;
-        setLocalMode(local);
-
-        // Only APPROVED templates can be sent — anything else would 400
-        // at broadcast time. Local (Baileys) templates are stored
-        // APPROVED too, so the status filter is the same for both.
+        // Local templates are stored APPROVED when saved; archived or
+        // disabled rows are excluded.
         const { data, error: fetchError } = await supabase
           .from('message_templates')
           .select('*')
           .eq('status', 'APPROVED')
-          .eq('source', local ? 'local' : 'meta')
           .order('created_at', { ascending: false });
 
         if (fetchError) throw fetchError;
@@ -85,9 +72,7 @@ export function Step1ChooseTemplate({ selectedTemplate, onSelect, onNext, onBack
       <div>
         <h2 className="text-lg font-semibold text-foreground">{t('chooseTemplate.title')}</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          {localMode
-            ? t('chooseTemplate.subtitleLocal')
-            : t('chooseTemplate.subtitle')}
+          {t('chooseTemplate.subtitleLocal')}
         </p>
       </div>
 
@@ -95,14 +80,10 @@ export function Step1ChooseTemplate({ selectedTemplate, onSelect, onNext, onBack
         <div className="flex h-48 flex-col items-center justify-center rounded-xl border border-border bg-card/50">
           <FileText className="mb-2 h-8 w-8 text-muted-foreground" />
           <p className="text-sm text-muted-foreground">
-            {localMode
-              ? t('chooseTemplate.noTemplatesLocal')
-              : t('chooseTemplate.noTemplates')}
+            {t('chooseTemplate.noTemplatesLocal')}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            {localMode
-              ? t('chooseTemplate.createFirstLocal')
-              : t('chooseTemplate.createFirst')}
+            {t('chooseTemplate.createFirstLocal')}
           </p>
         </div>
       ) : (

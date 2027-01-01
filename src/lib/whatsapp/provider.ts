@@ -6,7 +6,12 @@
 
 import type { WhatsAppProvider } from './events'
 
-/** Unknown or missing provider values keep the legacy Cloud API default. */
+/**
+ * Normalize a stored provider value. WhatsApp Web (Baileys) is the only
+ * supported provider, so missing or unknown values resolve to `baileys`.
+ * An explicit legacy `cloud_api` row stays labelled as such and fails
+ * closed in `getTransport` until the data migration flips it.
+ */
 export function normalizeProvider(value: unknown): WhatsAppProvider {
-  return value === 'baileys' ? 'baileys' : 'cloud_api'
+  return value === 'cloud_api' ? 'cloud_api' : 'baileys'
 }

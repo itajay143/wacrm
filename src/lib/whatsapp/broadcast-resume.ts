@@ -9,8 +9,8 @@
 // "reprocess pending" and "reprocess failed".
 //
 // It deliberately reuses `deliverBroadcast` rather than growing a
-// second fan-out loop: same phone-variant retry, same per-recipient
-// stamping, same trigger-owned counts.
+// second fan-out loop: same worker queue enqueue, same trigger-owned
+// counts.
 //
 // What it does NOT do is move the *initial* send server-side. The
 // wizard still owns that; this makes an abandoned one recoverable.
@@ -22,11 +22,9 @@ import { BroadcastError, type BroadcastPlan } from '@/lib/whatsapp/broadcast-cor
 import { finalizeBroadcastStatus } from '@/lib/whatsapp/broadcast-status';
 import {
   normalizeProvider,
-  type WhatsAppProvider,
 } from '@/lib/whatsapp/transport';
 import { DELIVERY_LOCK_STALE_MS } from '@/lib/whatsapp/broadcast-delivery-lease';
 import { chunk } from '@/lib/supabase/paged-query';
-import { decrypt } from '@/lib/whatsapp/encryption';
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body';
 import { sanitizePhone, isValidE164 } from '@/lib/whatsapp/phone-utils';
 import { resolveBaileysSendTarget } from '@/lib/whatsapp/wa-identity';
@@ -154,22 +152,18 @@ interface RecipientTarget {
 }
 
 /**
- * Resolve a recipient's send target. Cloud API accounts can only send
- * to a phone number; WhatsApp Web (Baileys) accounts fall back to the
- * contact's JID/LID when no usable phone number is on file, so a
- * LID-only contact is still reachable.
+ * Resolve a recipient's send target. WhatsApp Web (Baileys) sends to the
+ * contact's phone number when valid, otherwise falls back to the JID/LID
+ * so a LID-only contact is still reachable.
  */
 function contactSendTarget(
   row: RecipientRow,
-  provider: WhatsAppProvider,
 ): RecipientTarget | null {
   const contact = contactOf(row);
   const sanitized = sanitizePhone(contact?.phone ?? '');
   if (isValidE164(sanitized)) return { phone: sanitized };
-  if (provider === 'baileys') {
-    const jidTarget = resolveBaileysSendTarget(contact);
-    if (jidTarget) return { phone: '', target: jidTarget.jid };
-  }
+  const jidTarget = resolveBaileysSendTarget(contact);
+  if (jidTarget) return { phone: '', target: jidTarget.jid };
   return null;
 }
 
@@ -223,6 +217,13 @@ export async function planBroadcastResume(
     );
   }
   const provider = normalizeProvider(config.provider);
+  if (provider !== 'baileys') {
+    throw new BroadcastError(
+      'whatsapp_not_configured',
+      'WhatsApp Cloud API is no longer supported. Connect your WhatsApp number via WhatsApp Web in Settings → WhatsApp.',
+      400
+    );
+  }
 
   const statuses = scopeStatuses(scope);
   const sendable: { row: RecipientRow; target: RecipientTarget }[] = [];
@@ -267,7 +268,7 @@ export async function planBroadcastResume(
     // leaving it 'pending' would keep the broadcast in 'sending'
     // forever, which is the very symptom being fixed.
     for (const row of rows) {
-      const target = contactSendTarget(row, provider);
+      const target = contactSendTarget(row);
       if (target) sendable.push({ row, target });
       else unsendable.push(row.id);
     }
@@ -275,10 +276,7 @@ export async function planBroadcastResume(
     if (rows.length < RESUME_MAX_PER_REQUEST) break;
   }
 
-  const unsendableMessage =
-    provider === 'baileys'
-      ? 'No phone or WhatsApp address on contact'
-      : 'No valid phone number on contact';
+  const unsendableMessage = 'No phone or WhatsApp address on contact';
   for (const ids of chunk(unsendable)) {
     const { error: unsendableErr } = await db
       .from('broadcast_recipients')
@@ -324,13 +322,11 @@ export async function planBroadcastResume(
   if (resolvedTemplate.malformed) {
     throw new BroadcastError(
       'template_malformed',
-      provider === 'baileys'
-        ? 'Template row is malformed locally — edit it in Settings → Templates and try again.'
-        : 'Template row is malformed locally — run "Sync from Meta" in Settings to repair it before resuming.',
+      'Template row is malformed locally — edit it in Settings → Templates and try again.',
       500
     );
   }
-  if (provider === 'baileys' && !resolvedTemplate.row) {
+  if (!resolvedTemplate.row) {
     throw new BroadcastError(
       'template_not_found',
       'Template not found locally — create it in Settings → Templates before resuming.',
@@ -344,13 +340,6 @@ export async function planBroadcastResume(
     provider,
     templateName: broadcast.template_name,
     templateLanguage: resolvedTemplate.language,
-    phoneNumberId: config.phone_number_id,
-    // Only Cloud API sends use the Meta token; a Baileys account keeps
-    // sending even if the retained token cannot be decrypted.
-    accessToken:
-      provider === 'cloud_api' && config.access_token
-        ? decrypt(config.access_token)
-        : '',
     templateRow: resolvedTemplate.row,
     planned: slice.map(({ row, target }) => ({
       recipientRowId: row.id,

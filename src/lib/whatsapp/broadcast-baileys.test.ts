@@ -55,7 +55,6 @@ vi.mock('@/lib/flows/admin-client', () => ({
 }));
 
 import {
-  BroadcastError,
   createBroadcast,
   deliverBroadcast,
 } from './broadcast-core';
@@ -241,133 +240,6 @@ describe('deliverBroadcast — Baileys provider', () => {
     ]);
   });
 
-  it('keeps the inline Meta fan-out for cloud_api plans', async () => {
-    h.getTransport.mockResolvedValue({
-      provider: 'cloud_api',
-      sendTemplate: h.sendTemplate,
-    });
-    const updates: Record<string, unknown>[] = [];
-    const db = {
-      from: (table: string) => {
-        const b: Record<string, unknown> = {};
-        b.update = (row: Record<string, unknown>) => {
-          if (table === 'broadcast_recipients') updates.push(row);
-          return b;
-        };
-        b.eq = () => b;
-        b.neq = () => b;
-        b.select = () => b;
-        b.maybeSingle = async () => ({
-          data: table === 'broadcasts' ? { status: 'sending' } : null,
-          error: null,
-        });
-        b.then = (resolve: (r: { count: number; error: null }) => unknown) =>
-          resolve({ count: 0, error: null });
-        return b;
-      },
-    } as unknown as SupabaseClient;
-
-    await deliverBroadcast(db, {
-      ...plan,
-      provider: 'cloud_api',
-      phoneNumberId: 'pn-1',
-      accessToken: 'tok',
-    });
-
-    expect(h.enqueueBroadcastRecipients).not.toHaveBeenCalled();
-    expect(h.getTransport).toHaveBeenCalledWith('acct-1', {
-      credentials: {
-        provider: 'cloud_api',
-        phoneNumberId: 'pn-1',
-        accessToken: 'tok',
-      },
-    });
-    expect(h.sendTemplate).toHaveBeenCalledTimes(2);
-    expect(updates[0]).toMatchObject({
-      status: 'sent',
-      whatsapp_message_id: 'wamid.1',
-    });
-  });
-
-  it('stops the Cloud API fan-out when the broadcast is cancelled', async () => {
-    h.getTransport.mockResolvedValue({
-      provider: 'cloud_api',
-      sendTemplate: h.sendTemplate,
-    });
-    const updates: Record<string, unknown>[] = [];
-    const db = {
-      from: (table: string) => {
-        const b: Record<string, unknown> = {};
-        b.update = (row: Record<string, unknown>) => {
-          if (table === 'broadcast_recipients') updates.push(row);
-          return b;
-        };
-        b.eq = () => b;
-        b.neq = () => b;
-        b.select = () => b;
-        b.maybeSingle = async () => ({
-          data: table === 'broadcasts' ? { status: 'cancelled' } : null,
-          error: null,
-        });
-        b.then = (resolve: (r: { count: number; error: null }) => unknown) =>
-          resolve({ count: 0, error: null });
-        return b;
-      },
-    } as unknown as SupabaseClient;
-
-    await deliverBroadcast(db, {
-      ...plan,
-      provider: 'cloud_api',
-      phoneNumberId: 'pn-1',
-      accessToken: 'tok',
-    });
-
-    expect(h.sendTemplate).not.toHaveBeenCalled();
-    expect(updates).toEqual([]);
-  });
-
-  it('stops before the next Cloud API recipient when cancel lands mid-pass', async () => {
-    h.getTransport.mockResolvedValue({
-      provider: 'cloud_api',
-      sendTemplate: h.sendTemplate,
-    });
-    let statusReads = 0;
-    const updates: Record<string, unknown>[] = [];
-    const db = {
-      from: (table: string) => {
-        const b: Record<string, unknown> = {};
-        b.update = (row: Record<string, unknown>) => {
-          if (table === 'broadcast_recipients') updates.push(row);
-          return b;
-        };
-        b.eq = () => b;
-        b.neq = () => b;
-        b.select = () => b;
-        b.maybeSingle = async () => {
-          if (table !== 'broadcasts') return { data: null, error: null };
-          statusReads++;
-          return {
-            data: { status: statusReads === 1 ? 'sending' : 'cancelled' },
-            error: null,
-          };
-        };
-        b.then = (resolve: (r: { count: number; error: null }) => unknown) =>
-          resolve({ count: 0, error: null });
-        return b;
-      },
-    } as unknown as SupabaseClient;
-
-    await deliverBroadcast(db, {
-      ...plan,
-      provider: 'cloud_api',
-      phoneNumberId: 'pn-1',
-      accessToken: 'tok',
-    });
-
-    expect(h.sendTemplate).toHaveBeenCalledTimes(1);
-    expect(updates).toHaveLength(1);
-    expect(updates[0]).toMatchObject({ status: 'sent' });
-  });
 });
 
 describe('planBroadcastResume — Baileys provider', () => {
@@ -515,28 +387,28 @@ describe('planBroadcastResume — Baileys provider', () => {
     });
   });
 
-  it('keeps the Cloud API missing-template behavior unchanged', async () => {
-    // Cloud API plans still go to Meta by template name even when the
-    // local row is absent — no template_not_found error.
-    const { plan } = await planBroadcastResume(
-      resumeDb({
-        config: { provider: 'cloud_api', phone_number_id: 'pn-1', access_token: 'tok' },
-        templates: [],
-        recipients: [
-          {
-            id: 'r-1',
-            template_params: [],
-            contact: { phone: '+14155550123' },
-          },
-        ],
-      }),
-      'acct-1',
-      'bc-1',
-      'pending',
-    );
-    expect(plan.provider).toBe('cloud_api');
-    expect(plan.templateRow).toBeNull();
-    expect(plan).toBeInstanceOf(Object);
-    expect(BroadcastError).toBeDefined();
+  it('rejects legacy Cloud API accounts with the removal error', async () => {
+    await expect(
+      planBroadcastResume(
+        resumeDb({
+          config: { provider: 'cloud_api' },
+          templates: [],
+          recipients: [
+            {
+              id: 'r-1',
+              template_params: [],
+              contact: { phone: '+14155550123' },
+            },
+          ],
+        }),
+        'acct-1',
+        'bc-1',
+        'pending',
+      ),
+    ).rejects.toMatchObject({
+      code: 'whatsapp_not_configured',
+      status: 400,
+      message: expect.stringContaining('Cloud API is no longer supported'),
+    });
   });
 });

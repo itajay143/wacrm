@@ -8,7 +8,6 @@ import {
   validateButtons,
   validateFooter,
   validateHeader,
-  validateSampleValues,
   validateTemplateName,
   validateTemplatePayload,
   type TemplatePayload,
@@ -96,9 +95,9 @@ describe('validateHeader', () => {
       validateHeader({ header_type: 'text', header_content: 'Hello {{2}}' }),
     ).toThrow(/must be \{\{1\}\}/);
   });
-  it('image header requires a URL or handle', () => {
+  it('image header requires a media URL', () => {
     expect(() => validateHeader({ header_type: 'image' })).toThrow(
-      /requires either/,
+      /requires a media URL/,
     );
   });
   it('image header accepts a URL', () => {
@@ -204,13 +203,6 @@ describe('validateButtons', () => {
       validateButtons([{ type: 'URL', text: 'Go', url: 'not-a-url' }]),
     ).toThrow(/invalid url/);
   });
-  it('rejects URL with {{1}} but no example', () => {
-    expect(() =>
-      validateButtons([
-        { type: 'URL', text: 'Go', url: 'https://x/{{1}}' },
-      ]),
-    ).toThrow(/Meta requires an example/);
-  });
   it('rejects URL with non-{{1}} variable', () => {
     expect(() =>
       validateButtons([
@@ -237,36 +229,6 @@ describe('validateButtons', () => {
   });
 });
 
-describe('validateSampleValues', () => {
-  it('rejects mismatched body sample count', () => {
-    expect(() =>
-      validateSampleValues(
-        { ...baseValid, body_text: 'Hi {{1}}', sample_values: { body: [] } },
-        1,
-        0,
-      ),
-    ).toThrow(/exactly 1 sample/);
-  });
-  it('rejects empty sample values', () => {
-    expect(() =>
-      validateSampleValues(
-        { ...baseValid, sample_values: { body: ['  '] } },
-        1,
-        0,
-      ),
-    ).toThrow(/empty/);
-  });
-  it('accepts matching counts', () => {
-    expect(() =>
-      validateSampleValues(
-        { ...baseValid, sample_values: { body: ['John'] } },
-        1,
-        0,
-      ),
-    ).not.toThrow();
-  });
-});
-
 describe('validateTemplatePayload — integration', () => {
   it('passes for a minimal valid payload', () => {
     expect(validateTemplatePayload(baseValid)).toEqual({
@@ -274,22 +236,13 @@ describe('validateTemplatePayload — integration', () => {
       headerVarCount: 0,
     });
   });
-  it('passes with body variables + matching samples', () => {
+  it('passes with body variables without review samples', () => {
     expect(
       validateTemplatePayload({
         ...baseValid,
         body_text: 'Hi {{1}}, order {{2}} confirmed.',
-        sample_values: { body: ['John', 'ORD-42'] },
       }),
     ).toEqual({ bodyVarCount: 2, headerVarCount: 0 });
-  });
-  it('throws on missing samples for body variables', () => {
-    expect(() =>
-      validateTemplatePayload({
-        ...baseValid,
-        body_text: 'Hi {{1}}',
-      }),
-    ).toThrow(/exactly 1 sample/);
   });
 });
 

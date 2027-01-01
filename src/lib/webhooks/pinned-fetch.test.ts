@@ -30,15 +30,10 @@ vi.mock('node:dns/promises', async (importOriginal) => {
   return { ...actual, default: { ...actual, lookup }, lookup }
 })
 
-vi.mock('@/lib/whatsapp/meta-api', () => ({
-  uploadResumableMedia: vi.fn(async () => ({ handle: 'HANDLE123' })),
-}))
-
 import { isBlockedDestinationError, pinnedFetch, ResponseTooLargeError } from './pinned-fetch'
 import { dispatchWebhookEvent } from './deliver'
 import { encrypt } from '@/lib/whatsapp/encryption'
 import { generateOpenAiCompatible } from '@/lib/ai/providers/openai-compatible'
-import { ensureMediaHeaderHandle } from '@/lib/whatsapp/template-header-handle'
 
 type LookupCallback = (err: NodeJS.ErrnoException | null, address: unknown, family?: number) => void
 
@@ -194,23 +189,6 @@ describe('DNS rebinding after the up-front check (GHSA-4439-gv39-j8j4)', () => {
     expect(rpcs).toEqual(['record_webhook_failure'])
   })
 
-  it('template media header fetch never connects to the rebound private address', async () => {
-    vi.stubEnv('META_APP_ID', 'app')
-    const payload = {
-      name: 't',
-      category: 'Utility',
-      language: 'en_US',
-      body_text: 'hi',
-      header_type: 'image',
-      header_media_url: `http://${REBIND_HOST}:${port}/img.png`,
-    } as Parameters<typeof ensureMediaHeaderHandle>[0]
-
-    await expect(ensureMediaHeaderHandle(payload, 'tok', 'acct-1')).rejects.toThrow()
-
-    expect(rebinding.lookups).toBeGreaterThanOrEqual(1)
-    expect(connections).toBe(0)
-    expect(payload.header_handle).toBeUndefined()
-  })
 })
 
 describe('the size of a response', () => {

@@ -3,20 +3,17 @@ import type {
   InteractiveListSection,
   InteractiveMessagePayload,
 } from '@/lib/whatsapp/interactive'
-import { decrypt } from '@/lib/whatsapp/encryption'
 import { storedMessageParts } from '@/lib/whatsapp/message-keys';
 import {
   getTransport,
-  normalizeProvider,
   type ProviderSendResult,
   type TransportMediaKind,
-  type WhatsAppProvider,
   type WhatsAppTransport,
 } from '@/lib/whatsapp/transport'
 import {
   persistBotMessage,
   resolveEngineRecipient,
-  sendWithPhoneVariants,
+  sendToRecipient,
 } from '@/lib/whatsapp/engine-send'
 import { supabaseAdmin } from './admin-client'
 import { getT } from '@/lib/i18n/translate'
@@ -33,56 +30,16 @@ const t = getT('LibErrors')
 // so Baileys accounts use native interactive messages + the numbered
 // fallback implemented by `transport-baileys`.
 
-/**
- * Resolve the account's sending configuration: provider plus the Meta
- * phone number id / DECRYPTED access token (empty for Baileys rows,
- * which carry no Meta credentials). The single home for that decrypt
- * step — callers outside this file (the AI auto-reply's typing
- * indicator) reuse it rather than growing a copy. `getTransport` picks
- * the adapter from `provider`, so the same call works for both
- * providers.
- */
-export async function loadAccountSendCredentials(
-  db: ReturnType<typeof supabaseAdmin>,
-  accountId: string,
-): Promise<{
-  phoneNumberId: string
-  accessToken: string
-  provider: WhatsAppProvider
-  enforce24hWindow: boolean | null
-}> {
-  const { data: config, error: configErr } = await db
-    .from('whatsapp_config')
-    .select('provider, phone_number_id, access_token, enforce_24h_window')
-    .eq('account_id', accountId)
-    .single()
-  if (configErr || !config) {
-    throw new Error(t('send.notConfigured'))
-  }
-  const provider = normalizeProvider(config.provider)
-  return {
-    phoneNumberId: config.phone_number_id ?? '',
-    // Only Cloud API sends need the Meta token. A Baileys account keeps
-    // working even when the keyring for a retained token is unavailable.
-    accessToken:
-      provider === 'cloud_api' && config.access_token
-        ? decrypt(config.access_token)
-        : '',
-    provider,
-    enforce24hWindow: config.enforce_24h_window ?? null,
-  }
-}
-
 interface EngineSendTargetArgs {
   accountId: string
   conversationId: string
   contactId: string
 }
 
-/** Resolve recipient → load credentials → send with phone variants → persist. */
+/** Resolve recipient → load config → send via transport → persist. */
 async function engineSendBase(
   args: EngineSendTargetArgs,
-  send: (transport: WhatsAppTransport, phone: string) => Promise<ProviderSendResult>,
+  send: (transport: WhatsAppTransport, target: string) => Promise<ProviderSendResult>,
   message: (waMessageId: string) => {
     row: Record<string, unknown>
     lastMessageText: string
@@ -92,8 +49,15 @@ async function engineSendBase(
 
   const recipient = await resolveEngineRecipient(db, args)
 
-  const creds = await loadAccountSendCredentials(db, args.accountId)
-  const transport = await getTransport(args.accountId, { credentials: creds })
+  const { data: config, error: configErr } = await db
+    .from('whatsapp_config')
+    .select('provider, enforce_24h_window')
+    .eq('account_id', args.accountId)
+    .single()
+  if (configErr || !config) {
+    throw new Error(t('send.notConfigured'))
+  }
+  const transport = await getTransport(args.accountId, { config })
 
   // Flows only send free-form messages (text/media/interactive); enforce
   // the resolved 24-hour guardrail server-side like the send core.
@@ -105,7 +69,7 @@ async function engineSendBase(
     .maybeSingle()
   const guardrail = checkFreeFormSendGuardrail({
     provider: transport.provider,
-    enforce24hWindow: creds.enforce24hWindow,
+    enforce24hWindow: config.enforce_24h_window ?? null,
     messageType: 'text',
     lastInboundAt: conversation?.last_inbound_at ?? null,
   })
@@ -113,10 +77,8 @@ async function engineSendBase(
     throw new Error(windowExpiredMessage(transport.provider))
   }
 
-  const outcome = await sendWithPhoneVariants(
-    db,
-    recipient,
-    async (phone) => send(transport, phone),
+  const outcome = await sendToRecipient(recipient, (target) =>
+    send(transport, target),
   )
   const waMessageId = outcome.whatsappMessageId
   const messageParts = storedMessageParts(outcome.parts)
@@ -129,8 +91,8 @@ async function engineSendBase(
     row: {
       ...persisted.row,
       provider: transport.provider,
-      // Baileys rows keep their provider key so later quotes/reactions
-      // address the exact chat (PN vs LID) the message went out on.
+      // Rows keep their provider key so later quotes/reactions address
+      // the exact chat (PN vs LID) the message went out on.
       ...(outcome.key ? { whatsapp_message_key: outcome.key } : {}),
       ...(messageParts ? { whatsapp_message_parts: messageParts } : {}),
     },
@@ -170,9 +132,9 @@ export async function engineSendText(
 ): Promise<{ whatsapp_message_id: string }> {
   return engineSendBase(
     args,
-    (transport, phone) =>
+    (transport, target) =>
       transport.sendText({
-        to: phone,
+        to: target,
         text: args.text,
       }),
     (waMessageId) => ({
@@ -196,7 +158,7 @@ interface SendMediaEngineArgs {
   kind: TransportMediaKind
   link: string
   caption?: string
-  /** Document-only; ignored by Meta for image/video. */
+  /** Document-only; ignored for image/video. */
   filename?: string
 }
 
@@ -204,19 +166,19 @@ interface SendMediaEngineArgs {
  * Send an image / video / document from the Flows engine.
  *
  * Used by the runner's `send_media` node. Auto-advances after the
- * send lands (same suspend semantics as send_message). Same
- * phone-variant retry + DB persistence as the text/interactive
- * senders; persists the outgoing message with `content_type` matching
- * the media kind so the inbox renders the right preview.
+ * send lands (same suspend semantics as send_message). Same DB
+ * persistence as the text/interactive senders; persists the outgoing
+ * message with `content_type` matching the media kind so the inbox
+ * renders the right preview.
  */
 export async function engineSendMedia(
   args: SendMediaEngineArgs,
 ): Promise<{ whatsapp_message_id: string }> {
   return engineSendBase(
     args,
-    (transport, phone) =>
+    (transport, target) =>
       transport.sendMedia({
-        to: phone,
+        to: target,
         accountId: args.accountId,
         kind: args.kind,
         link: args.link,
@@ -271,38 +233,38 @@ interface SendInteractiveListEngineArgs {
  * surfaces it with the "Button reply" affordance and the conversation
  * thread reflects the bot's prompt.
  *
- * Returns the Meta message id so the caller (engine) can stash it on
- * the `flow_runs.last_prompt_message_id` field for later reference.
+ * Returns the provider message id so the caller (engine) can stash it
+ * on the `flow_runs.last_prompt_message_id` field for later reference.
  */
 export async function engineSendInteractiveButtons(
   args: SendInteractiveButtonsEngineArgs,
 ): Promise<{ whatsapp_message_id: string }> {
-  return sendInteractiveViaMeta({ ...args, kind: 'buttons' })
+  return sendInteractive({ ...args, kind: 'buttons' })
 }
 
 /**
  * Send an interactive-list WhatsApp message from the Flows engine.
- * Used when the flow needs more than 3 options (Meta's button cap).
+ * Used when the flow needs more than 3 options (WhatsApp's button cap).
  */
 export async function engineSendInteractiveList(
   args: SendInteractiveListEngineArgs,
 ): Promise<{ whatsapp_message_id: string }> {
-  return sendInteractiveViaMeta({ ...args, kind: 'list' })
+  return sendInteractive({ ...args, kind: 'list' })
 }
 
 type SendInput =
   | (SendInteractiveButtonsEngineArgs & { kind: 'buttons' })
   | (SendInteractiveListEngineArgs & { kind: 'list' })
 
-async function sendInteractiveViaMeta(
+async function sendInteractive(
   input: SendInput,
 ): Promise<{ whatsapp_message_id: string }> {
   return engineSendBase(
     input,
-    (transport, phone) => {
+    (transport, target) => {
       if (input.kind === 'buttons') {
         return transport.sendInteractiveButtons({
-          to: phone,
+          to: target,
           bodyText: input.bodyText,
           buttons: input.buttons,
           headerText: input.headerText,
@@ -310,7 +272,7 @@ async function sendInteractiveViaMeta(
         })
       }
       return transport.sendInteractiveList({
-        to: phone,
+        to: target,
         bodyText: input.bodyText,
         buttonLabel: input.buttonLabel,
         sections: input.sections,

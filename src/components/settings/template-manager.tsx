@@ -1,16 +1,14 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
   Plus,
   Trash2,
   Loader2,
-  RefreshCw,
   AlertCircle,
   X,
   Pencil,
-  RotateCcw,
   Upload,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
@@ -22,10 +20,9 @@ import {
   MEDIA_HEADER_SPECS,
   isMediaHeaderKind,
   type MediaHeaderKind,
-} from '@/lib/whatsapp/media-header-types';
+} from '@/lib/media/media-header-specs';
 import { useAuth } from '@/hooks/use-auth';
 import { fetchAccountTemplates } from '@/lib/settings/account-catalog';
-import { canEditTemplateCategory } from '@/lib/whatsapp/template-category-edit';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -52,13 +49,9 @@ import {
 import type {
   MessageTemplate,
   TemplateButton,
-  TemplateSampleValues,
 } from '@/types';
 import { templateStatusConfig } from '@/lib/template-status';
-import {
-  extractVariableIndices,
-  TEMPLATE_LIMITS,
-} from '@/lib/whatsapp/template-validators';
+import { TEMPLATE_LIMITS } from '@/lib/whatsapp/template-validators';
 
 const CATEGORIES = ['Marketing', 'Utility', 'Authentication'] as const;
 type HeaderFormat = 'none' | 'text' | 'image' | 'video' | 'document';
@@ -77,9 +70,7 @@ interface TemplateFormData {
   header_format: HeaderFormat;
   header_content: string;
   header_media_url: string;
-  header_sample: string;
   body_text: string;
-  body_samples: string[];
   footer_text: string;
   buttons: TemplateButton[];
 }
@@ -91,9 +82,7 @@ const emptyForm: TemplateFormData = {
   header_format: 'none',
   header_content: '',
   header_media_url: '',
-  header_sample: '',
   body_text: '',
-  body_samples: [],
   footer_text: '',
   buttons: [],
 };
@@ -133,7 +122,7 @@ function emptyButton(type: TemplateButton['type']): TemplateButton {
 
 export function TemplateManager() {
   const t = useTranslations('Settings.templates');
-  // Meta's category ids (stored as-is) → display label in the UI language.
+  // Stored category ids → display label in the UI language.
   const categoryLabel = (category: string) =>
     t.has(`categoryLabels.${category}`) ? t(`categoryLabels.${category}`) : category;
   const supabase = createClient();
@@ -141,60 +130,24 @@ export function TemplateManager() {
 
   const [loading, setLoading] = useState(true);
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
-  // WhatsApp Web (Baileys) accounts use local templates: saved locally,
-  // active immediately, no Meta submit/approval/sync.
-  const [localMode, setLocalMode] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [syncing, setSyncing] = useState(false);
   const [form, setForm] = useState<TemplateFormData>(emptyForm);
   // Non-null when the dialog is editing an existing row — switches the
   // submit handler from POST /submit to PATCH /[id] and changes the
   // dialog title + CTA. Set to the template id to pre-fill from a row.
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const editingTemplate = templates.find((template) => template.id === editingId);
-  const categoryLocked =
-    !localMode &&
-    editingTemplate !== undefined &&
-    !canEditTemplateCategory(editingTemplate.status);
   // Template selected for the confirm-delete dialog. The destructive
   // action goes through this two-step so a slip on the trash icon
-  // doesn't take the template off Meta as well as locally.
+  // doesn't delete a template accidentally.
   const [templateToDelete, setTemplateToDelete] =
     useState<MessageTemplate | null>(null);
   // Header-media upload (image #230; video/document #562). Uploads to the
   // account-scoped chat-media bucket and stores the URL in
-  // header_media_url; the submit route turns that into a Meta
-  // Resumable-Upload handle.
+  // header_media_url; the worker sends it as the media header.
   const [uploadingHeader, setUploadingHeader] = useState(false);
   const headerFileRef = useRef<HTMLInputElement>(null);
-
-  // Body variable indices — `[1, 2, 3]` for "{{1}} {{2}} {{3}}". We
-  // re-run the extractor on every render to keep the sample-value rows
-  // in sync with what the user typed.
-  const bodyVarCount = useMemo(
-    () => extractVariableIndices(form.body_text).length,
-    [form.body_text],
-  );
-  const headerVarCount = useMemo(
-    () =>
-      form.header_format === 'text'
-        ? extractVariableIndices(form.header_content).length
-        : 0,
-    [form.header_format, form.header_content],
-  );
-
-  // Resize body_samples so it always has exactly bodyVarCount entries.
-  // (We mutate via setForm in an effect so React owns the state.)
-  useEffect(() => {
-    setForm((prev) => {
-      if (prev.body_samples.length === bodyVarCount) return prev;
-      const next = prev.body_samples.slice(0, bodyVarCount);
-      while (next.length < bodyVarCount) next.push('');
-      return { ...prev, body_samples: next };
-    });
-  }, [bodyVarCount]);
 
   useEffect(() => {
     if (authLoading) return;
@@ -205,22 +158,6 @@ export function TemplateManager() {
     fetchTemplates(accountId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authLoading, user?.id, accountId]);
-
-  useEffect(() => {
-    if (authLoading || !user || !accountId) return;
-    let cancelled = false;
-    fetch('/api/whatsapp/provider', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled && data?.local_templates === true) setLocalMode(true);
-      })
-      .catch(() => {
-        // Fall back to Cloud API template mode.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [authLoading, user, accountId]);
 
   async function fetchTemplates(acctId: string) {
     try {
@@ -235,14 +172,6 @@ export function TemplateManager() {
   }
 
   function buildSubmitPayload() {
-    const sample_values: TemplateSampleValues = {};
-    if (form.body_samples.some((v) => v.trim())) {
-      sample_values.body = form.body_samples.map((v) => v.trim());
-    }
-    if (form.header_format === 'text' && form.header_sample.trim()) {
-      sample_values.header = [form.header_sample.trim()];
-    }
-
     return {
       name: form.name.trim(),
       category: form.category,
@@ -257,8 +186,6 @@ export function TemplateManager() {
       body_text: form.body_text.trim(),
       footer_text: form.footer_text.trim() || undefined,
       buttons: form.buttons.length > 0 ? form.buttons : undefined,
-      sample_values:
-        Object.keys(sample_values).length > 0 ? sample_values : undefined,
     };
   }
 
@@ -271,9 +198,7 @@ export function TemplateManager() {
       header_format: (template.header_type ?? 'none') as HeaderFormat,
       header_content: template.header_content ?? '',
       header_media_url: template.header_media_url ?? '',
-      header_sample: template.sample_values?.header?.[0] ?? '',
       body_text: template.body_text,
-      body_samples: template.sample_values?.body ?? [],
       footer_text: template.footer_text ?? '',
       buttons: template.buttons ?? [],
     });
@@ -287,10 +212,6 @@ export function TemplateManager() {
   }
 
   async function handleSubmit() {
-    // AUTHENTICATION is blocked by the persistent banner + disabled
-    // submit button for Meta templates; local templates allow every
-    // category since there is no Meta review.
-    if (!localMode && form.category === 'Authentication') return;
     try {
       setSubmitting(true);
       const isEdit = editingId !== null;
@@ -311,19 +232,7 @@ export function TemplateManager() {
       // Refresh first, then close — re-opening the dialog
       // immediately should not show a stale list.
       if (accountId) await fetchTemplates(accountId);
-      toast.success(
-        data.local
-          ? isEdit
-            ? t('toastLocalSaveEdit')
-            : t('toastLocalSaveNew')
-          : data.dry_run
-            ? isEdit
-              ? t('toastSaveEditDry')
-              : t('toastSaveNewDry')
-            : isEdit
-              ? t('toastSubmitEditSuccess')
-              : t('toastSubmitNewSuccess'),
-      );
+      toast.success(isEdit ? t('toastLocalSaveEdit') : t('toastLocalSaveNew'));
       setDialogOpen(false);
       setForm(emptyForm);
       setEditingId(null);
@@ -335,56 +244,11 @@ export function TemplateManager() {
     }
   }
 
-  async function handleSyncFromMeta() {
-    if (!user) return;
-    setSyncing(true);
-    try {
-      const res = await fetch('/api/whatsapp/templates/sync', { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || t('syncFailedHttp', { status: res.status }));
-      }
-      toast.success(
-        t('toastSyncCount', { total: data.total }) +
-          (data.inserted || data.updated
-            ? t('toastSyncDetails', { inserted: data.inserted, updated: data.updated })
-            : ''),
-      );
-      if (Array.isArray(data.errors) && data.errors.length > 0) {
-        const preview = data.errors.slice(0, 3).map(
-          (e: { name: string; language: string; message: string }) =>
-            `${e.name} (${e.language})`,
-        );
-        const suffix =
-          data.errors.length > 3 ? t('syncMoreSuffix', { count: data.errors.length - 3 }) : '';
-        toast.error(t('toastSyncFailed', { preview: preview.join(', ') + suffix }));
-      }
-      if (data.truncated) {
-        // Use error (not warning) so the message survives long
-        // enough to read — sonner's `warning` auto-dismisses on
-        // the same short timer as `success`.
-        toast.error(
-          t('toastSyncTruncated'),
-          { duration: 10000 },
-        );
-      }
-      if (accountId) await fetchTemplates(accountId);
-    } catch (err) {
-      console.error('Template sync error:', err);
-      toast.error(err instanceof Error ? err.message : t('toastSyncError'));
-    } finally {
-      setSyncing(false);
-    }
-  }
-
   async function confirmDelete() {
     const target = templateToDelete;
     if (!target || deletingId) return;
     setDeletingId(target.id);
     try {
-      // Route handler scopes the Meta delete via hsm_id (so sibling
-      // language variants survive) and falls through to remove the
-      // local row. Local-only rows skip the Meta call.
       const res = await fetch(`/api/whatsapp/templates/${target.id}`, {
         method: 'DELETE',
       });
@@ -521,8 +385,8 @@ export function TemplateManager() {
       return;
     }
     // The upload lands in the chat-media bucket, whose 16 MB ceiling is
-    // below Meta's 100 MB document cap — so this is the bucket-side
-    // limit, not Meta's. A larger document can still be pasted as a link.
+    // the bucket-side limit. A larger document can still be pasted as a
+    // link.
     const maxBytes = MEDIA_MAX_BYTES_BY_KIND[kind];
     if (file.size > maxBytes) {
       toast.error(
@@ -549,34 +413,19 @@ export function TemplateManager() {
     <section className="animate-in fade-in-50 space-y-4 duration-200">
       <SettingsPanelHead
         title={t('title')}
-        description={localMode ? t('descriptionLocal') : t('description')}
+        description={t('descriptionLocal')}
         action={
-          <div className="flex items-center gap-2">
-            {!localMode && (
-              <Button
-                variant="outline"
-                onClick={handleSyncFromMeta}
-                disabled={syncing}
-                title={t('syncTitle')}
-              >
-                <RefreshCw className={`size-4 ${syncing ? 'animate-spin' : ''}`} />
-                {syncing ? t('syncing') : t('syncFromMeta')}
-              </Button>
-            )}
-            <Button onClick={openCreate}>
-              <Plus className="size-4" />
-              {t('newTemplate')}
-            </Button>
-          </div>
+          <Button onClick={openCreate}>
+            <Plus className="size-4" />
+            {t('newTemplate')}
+          </Button>
         }
       />
 
-      {localMode && (
-        <div className="flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
-          <AlertCircle className="mt-0.5 size-4 shrink-0 text-primary" />
-          <p>{t('localModeHint')}</p>
-        </div>
-      )}
+      <div className="flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
+        <AlertCircle className="mt-0.5 size-4 shrink-0 text-primary" />
+        <p>{t('localModeHint')}</p>
+      </div>
 
       {templates.length === 0 ? (
         <Card>
@@ -592,9 +441,7 @@ export function TemplateManager() {
           {templates.map((template) => {
             const statusKey = template.status || 'DRAFT';
             const status = templateStatusConfig[statusKey];
-            const localActive =
-              (localMode || template.source === 'local') &&
-              statusKey === 'APPROVED';
+            const localActive = template.source === 'local' && statusKey === 'APPROVED';
             return (
               <Card key={template.id}>
                 <CardContent className="flex items-start justify-between pt-4">
@@ -620,20 +467,6 @@ export function TemplateManager() {
                           {template.language}
                         </span>
                       )}
-                      {template.quality_score && (
-                        <span
-                          className={`text-[10px] uppercase font-medium ${
-                            template.quality_score === 'GREEN'
-                              ? 'text-emerald-400'
-                              : template.quality_score === 'YELLOW'
-                                ? 'text-yellow-400'
-                                : 'text-red-400'
-                          }`}
-                          title={t('qualityScoreTitle')}
-                        >
-                          {template.quality_score}
-                        </span>
-                      )}
                     </div>
                     <p className="text-sm text-muted-foreground line-clamp-2">
                       {template.body_text}
@@ -643,57 +476,26 @@ export function TemplateManager() {
                         {template.footer_text}
                       </p>
                     )}
-                    {(template.rejection_reason || template.submission_error) && (
-                      <div className="flex items-start gap-1.5 text-xs text-red-400 bg-red-950/20 border border-red-900/40 rounded px-2 py-1.5">
-                        <AlertCircle className="size-3.5 mt-0.5 shrink-0" />
-                        <span>
-                          {template.rejection_reason || template.submission_error}
-                        </span>
-                      </div>
-                    )}
                   </div>
                   <div className="flex items-center gap-1 shrink-0 ml-2">
-                    {statusKey === 'APPROVED' && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => openEdit(template)}
-                        title={t('editTitle')}
-                        aria-label={t('editLabel')}
-                        className="text-muted-foreground hover:text-primary hover:bg-primary/10 h-8 px-2"
-                      >
-                        <Pencil className="size-3.5" />
-                        {t('edit')}
-                      </Button>
-                    )}
-                    {(statusKey === 'REJECTED' || statusKey === 'PAUSED') && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => openEdit(template)}
-                        title={t('resubmitTitle')}
-                        aria-label={t('resubmitLabel')}
-                        className="text-muted-foreground hover:text-primary hover:bg-primary/10 h-8 px-2"
-                      >
-                        <RotateCcw className="size-3.5" />
-                        {t('resubmit')}
-                      </Button>
-                    )}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => openEdit(template)}
+                      title={t('editTitle')}
+                      aria-label={t('editLabel')}
+                      className="text-muted-foreground hover:text-primary hover:bg-primary/10 h-8 px-2"
+                    >
+                      <Pencil className="size-3.5" />
+                      {t('edit')}
+                    </Button>
                     <Button
                       variant="ghost"
                       size="icon"
                       onClick={() => setTemplateToDelete(template)}
                       disabled={deletingId === template.id}
-                      aria-label={
-                        template.meta_template_id
-                          ? t('deleteMetaLocallyAria')
-                          : t('deleteLocallyAria')
-                      }
-                      title={
-                        template.meta_template_id
-                          ? t('deleteMetaLocallyTitle')
-                          : t('deleteLocallyTitle')
-                      }
+                      aria-label={t('deleteLocallyAria')}
+                      title={t('deleteLocallyTitle')}
                       className="text-muted-foreground hover:text-red-400 hover:bg-red-950/30 h-8 w-8"
                     >
                       {deletingId === template.id ? (
@@ -726,22 +528,9 @@ export function TemplateManager() {
               {editingId ? t('dialogEditTitle') : t('dialogNewTitle')}
             </DialogTitle>
             <DialogDescription className="text-muted-foreground">
-              {editingId
-                ? localMode
-                  ? t('dialogEditDescLocal')
-                  : t('dialogEditDesc')
-                : localMode
-                  ? t('dialogNewDescLocal')
-                  : t('dialogNewDesc')}
+              {editingId ? t('dialogEditDescLocal') : t('dialogNewDescLocal')}
             </DialogDescription>
           </DialogHeader>
-
-          {!localMode && form.category === 'Authentication' && (
-            <div className="flex items-start gap-2 rounded border border-amber-700/40 bg-amber-950/30 px-3 py-2 text-xs text-amber-300">
-              <AlertCircle className="size-4 mt-0.5 shrink-0" />
-              <p>{t.rich('authWarning', { bold: (chunks) => <strong>{chunks}</strong> })}</p>
-            </div>
-          )}
 
           <div className="space-y-4 py-2">
             <div className="space-y-2">
@@ -754,11 +543,7 @@ export function TemplateManager() {
                 className="bg-muted border-border text-foreground placeholder:text-muted-foreground disabled:opacity-60 disabled:cursor-not-allowed"
               />
               <p className="text-[11px] text-muted-foreground">
-                {editingId
-                  ? localMode
-                    ? t('nameFixedLocal')
-                    : t('nameFixed')
-                  : t('nameHint')}
+                {editingId ? t('nameFixed') : t('nameHint')}
               </p>
             </div>
 
@@ -773,7 +558,6 @@ export function TemplateManager() {
                       category: val as MessageTemplate['category'],
                     })
                   }
-                  disabled={categoryLocked}
                 >
                   <SelectTrigger className="w-full bg-muted border-border text-foreground">
                     <SelectValue />
@@ -790,11 +574,6 @@ export function TemplateManager() {
                     ))}
                   </SelectContent>
                 </Select>
-                {!localMode && categoryLocked && (
-                  <p className="text-[11px] text-muted-foreground">
-                    {t('categoryFixed')}
-                  </p>
-                )}
               </div>
 
               <div className="space-y-2">
@@ -815,13 +594,7 @@ export function TemplateManager() {
                   ))}
                 </datalist>
                 <p className="text-[11px] text-muted-foreground">
-                  {editingId ? (
-                    localMode ? t('langFixedLocal') : t('langFixed')
-                  ) : localMode ? (
-                    t('langHintLocal')
-                  ) : (
-                    <span>{t.rich('langHint', { code: (chunks) => <code>{chunks}</code> })}</span>
-                  )}
+                  {editingId ? t('langFixed') : t('langHintLocal')}
                 </p>
               </div>
             </div>
@@ -831,12 +604,12 @@ export function TemplateManager() {
               <Select
                 value={form.header_format}
                 onValueChange={(val) =>
-                  // Preserve header_content, header_media_url, and
-                  // header_sample across format switches. The submit
-                  // payload builder only reads the field that matches
-                  // the active format, so an orphan value on a hidden
-                  // field is harmless — and keeping it lets the user
-                  // switch formats to compare without losing typing.
+                  // Preserve header_content and header_media_url across
+                  // format switches. The submit payload builder only
+                  // reads the field that matches the active format, so
+                  // an orphan value on a hidden field is harmless — and
+                  // keeping it lets the user switch formats to compare
+                  // without losing typing.
                   setForm({
                     ...form,
                     header_format: (val || 'none') as HeaderFormat,
@@ -880,18 +653,6 @@ export function TemplateManager() {
                     maxLength={TEMPLATE_LIMITS.headerTextMaxLength}
                     className="bg-muted border-border text-foreground placeholder:text-muted-foreground"
                   />
-                  {!localMode && headerVarCount > 0 && (
-                    <Input
-                      id="template-header-sample"
-                      aria-label={t('headerSampleAria')}
-                      placeholder={t.raw('headerSamplePlaceholder')}
-                      value={form.header_sample}
-                      onChange={(e) =>
-                        setForm({ ...form, header_sample: e.target.value })
-                      }
-                      className="bg-muted border-border text-foreground placeholder:text-muted-foreground"
-                    />
-                  )}
                 </div>
               )}
 
@@ -947,16 +708,10 @@ export function TemplateManager() {
                   )}
                   <p className="text-[11px] text-muted-foreground leading-relaxed">
                     {form.header_format === 'image'
-                      ? localMode
-                        ? t('imageHintLocal')
-                        : t('imageHint')
-                      : localMode
-                        ? t('mediaHintLocal')
-                        : t('mediaHint')}
-                    {form.header_format === 'video' &&
-                      t('videoHint')}
-                    {form.header_format === 'document' &&
-                      t('documentHint')}
+                      ? t('imageHintLocal')
+                      : t('mediaHintLocal')}
+                    {form.header_format === 'video' && t('videoHint')}
+                    {form.header_format === 'document' && t('documentHint')}
                   </p>
                 </div>
               )}
@@ -978,31 +733,6 @@ export function TemplateManager() {
                 {t.raw('bodyHint')}
               </p>
 
-              {!localMode && bodyVarCount > 0 && (
-                <div className="space-y-1.5 pt-1">
-                  <Label className="text-[11px] text-muted-foreground">
-                    {t('sampleValues')}
-                  </Label>
-                  {form.body_samples.map((val, i) => {
-                    const inputId = `template-body-sample-${i}`;
-                    return (
-                      <Input
-                        key={i}
-                        id={inputId}
-                        aria-label={t('sampleAria', { var: `{{${i + 1}}}` })}
-                        placeholder={t('samplePlaceholder', { var: `{{${i + 1}}}` })}
-                        value={val}
-                        onChange={(e) => {
-                          const next = [...form.body_samples];
-                          next[i] = e.target.value;
-                          setForm({ ...form, body_samples: next });
-                        }}
-                        className="bg-muted border-border text-foreground placeholder:text-muted-foreground"
-                      />
-                    );
-                  })}
-                </div>
-              )}
             </div>
 
             <div className="space-y-2">
@@ -1114,16 +844,6 @@ export function TemplateManager() {
                             }
                             className="bg-muted border-border text-foreground placeholder:text-muted-foreground h-8 text-xs"
                           />
-                          {!localMode && extractVariableIndices(btn.url).length > 0 && (
-                            <Input
-                              placeholder={t.raw('urlSamplePlaceholder')}
-                              value={btn.example ?? ''}
-                              onChange={(e) =>
-                                updateButton(i, { example: e.target.value })
-                              }
-                              className="bg-muted border-border text-foreground placeholder:text-muted-foreground h-8 text-xs"
-                            />
-                          )}
                         </div>
                       )}
                       {btn.type === 'PHONE_NUMBER' && (
@@ -1163,31 +883,25 @@ export function TemplateManager() {
             </Button>
             <Button
               onClick={handleSubmit}
-              disabled={
-                submitting || (!localMode && form.category === 'Authentication')
-              }
+              disabled={submitting}
               className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               {submitting ? (
                 <>
                   <Loader2 className="size-4 animate-spin" />
-                  {editingId || localMode ? t('saving') : t('submitting')}
+                  {t('saving')}
                 </>
               ) : editingId ? (
-                localMode ? t('saveLocalEdit') : t('saveResubmit')
-              ) : localMode ? (
-                t('submitLocal')
+                t('saveLocalEdit')
               ) : (
-                t('submitApproval')
+                t('submitLocal')
               )}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Confirm-delete dialog. Surfacing the meta_template_id case
-          separately so users understand a real Meta delete is happening,
-          not just a local cleanup. */}
+      {/* Confirm-delete dialog. */}
       <Dialog
         open={templateToDelete !== null}
         onOpenChange={(open) => {
@@ -1198,9 +912,7 @@ export function TemplateManager() {
           <DialogHeader>
             <DialogTitle className="text-popover-foreground">{t('deleteDialogTitle')}</DialogTitle>
             <DialogDescription className="text-muted-foreground">
-              {templateToDelete?.meta_template_id
-                ? t('deleteMetaDesc', { name: templateToDelete.name })
-                : t('deleteLocalDesc', { name: templateToDelete?.name || '' })}
+              {t('deleteLocalDesc', { name: templateToDelete?.name || '' })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="bg-popover border-border">

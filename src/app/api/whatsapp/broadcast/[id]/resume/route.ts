@@ -120,6 +120,11 @@ export async function POST(
         broadcast_id: id,
         scope,
         resuming: plan.planned.length,
+        // Baileys accounts hand the pass to the worker queue instead of
+        // sending inline (deliverBroadcast enqueues).
+        ...(plan.provider === 'baileys'
+          ? { queued: plan.planned.length }
+          : {}),
         // > 0 when the backlog exceeded one pass's cap; the UI offers
         // Resume again rather than silently dropping them.
         remaining,

@@ -10,12 +10,21 @@ import {
   deleteMessageTemplate,
   editMessageTemplate,
 } from '@/lib/whatsapp/meta-api'
-import { validateTemplatePayload } from '@/lib/whatsapp/template-validators'
+import {
+  validateLocalTemplatePayload,
+  validateTemplatePayload,
+} from '@/lib/whatsapp/template-validators'
 import { buildMetaTemplatePayload } from '@/lib/whatsapp/template-components'
 import { ensureMediaHeaderHandle } from '@/lib/whatsapp/template-header-handle'
 import { canEditTemplateCategory } from '@/lib/whatsapp/template-category-edit'
 import {
+  LOCAL_TEMPLATE_STATUS,
+  isLocalTemplateRow,
+} from '@/lib/whatsapp/template-status-normalize'
+import {
+  isLocalTemplateProvider,
   isTemplatesDryRun as isDryRun,
+  loadAccountProvider,
   readTemplatePayload,
   requireTemplateAdmin,
   templatePayloadColumns,
@@ -90,12 +99,56 @@ export async function PATCH(request: Request, context: TemplateIdContext) {
     // Need meta_template_id and status from the existing row.
     const { data: existing, error: lookupErr } = await supabase
       .from('message_templates')
-      .select('id, name, status, category, meta_template_id, language')
+      .select('id, name, status, category, meta_template_id, language, source')
       .eq('id', id)
       .eq('account_id', accountId)
       .maybeSingle()
     if (lookupErr || !existing) {
       return NextResponse.json({ error: t('templates.notFound') }, { status: 404 })
+    }
+
+    // Local templates (Baileys) have no Meta lifecycle: validate against
+    // the product limits, save immediately, stay active.
+    const provider = await loadAccountProvider(accountId)
+    if (isLocalTemplateProvider(provider) || isLocalTemplateRow(existing)) {
+      try {
+        validateLocalTemplatePayload(payload)
+      } catch (e) {
+        return NextResponse.json(
+          { error: e instanceof Error ? e.message : t('templates.validationFailed') },
+          { status: 400 },
+        )
+      }
+
+      const { data: row, error: updErr } = await supabase
+        .from('message_templates')
+        .update({
+          category: payload.category,
+          ...templatePayloadColumns(payload),
+          status: LOCAL_TEMPLATE_STATUS,
+          source: 'local',
+          meta_template_id: null,
+          submission_error: null,
+          rejection_reason: null,
+        })
+        .eq('id', id)
+        .eq('account_id', accountId)
+        .select()
+        .single()
+
+      if (updErr) {
+        return NextResponse.json(
+          { error: t('templates.editFailed') },
+          { status: 500 },
+        )
+      }
+
+      return NextResponse.json({
+        success: true,
+        template: row,
+        dry_run: false,
+        local: true,
+      })
     }
 
     if (!existing.meta_template_id) {
@@ -249,7 +302,7 @@ export async function DELETE(_request: Request, context: TemplateIdContext) {
 
     const { data: existing, error: lookupErr } = await supabase
       .from('message_templates')
-      .select('id, name, meta_template_id')
+      .select('id, name, meta_template_id, source')
       .eq('id', id)
       .eq('account_id', accountId)
       .maybeSingle()
@@ -257,7 +310,11 @@ export async function DELETE(_request: Request, context: TemplateIdContext) {
       return NextResponse.json({ error: t('templates.notFound') }, { status: 404 })
     }
 
-    if (existing.meta_template_id && !isDryRun()) {
+    const provider = await loadAccountProvider(accountId)
+    const local =
+      isLocalTemplateProvider(provider) || isLocalTemplateRow(existing)
+
+    if (!local && existing.meta_template_id && !isDryRun()) {
       const { data: config, error: configError } = await supabaseAdmin()
         .from('whatsapp_config')
         .select('*')
@@ -297,7 +354,11 @@ export async function DELETE(_request: Request, context: TemplateIdContext) {
       )
     }
 
-    return NextResponse.json({ success: true, dry_run: isDryRun() })
+    return NextResponse.json({
+      success: true,
+      dry_run: isDryRun(),
+      ...(local ? { local: true } : {}),
+    })
   } catch (error) {
     if (error instanceof UnauthorizedError || error instanceof ForbiddenError) {
       return toErrorResponse(error)

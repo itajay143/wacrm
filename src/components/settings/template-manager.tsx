@@ -141,6 +141,9 @@ export function TemplateManager() {
 
   const [loading, setLoading] = useState(true);
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
+  // WhatsApp Web (Baileys) accounts use local templates: saved locally,
+  // active immediately, no Meta submit/approval/sync.
+  const [localMode, setLocalMode] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -152,7 +155,9 @@ export function TemplateManager() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const editingTemplate = templates.find((template) => template.id === editingId);
   const categoryLocked =
-    editingTemplate !== undefined && !canEditTemplateCategory(editingTemplate.status);
+    !localMode &&
+    editingTemplate !== undefined &&
+    !canEditTemplateCategory(editingTemplate.status);
   // Template selected for the confirm-delete dialog. The destructive
   // action goes through this two-step so a slip on the trash icon
   // doesn't take the template off Meta as well as locally.
@@ -200,6 +205,22 @@ export function TemplateManager() {
     fetchTemplates(accountId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authLoading, user?.id, accountId]);
+
+  useEffect(() => {
+    if (authLoading || !user || !accountId) return;
+    let cancelled = false;
+    fetch('/api/whatsapp/provider', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.local_templates === true) setLocalMode(true);
+      })
+      .catch(() => {
+        // Fall back to Cloud API template mode.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, user, accountId]);
 
   async function fetchTemplates(acctId: string) {
     try {
@@ -267,8 +288,9 @@ export function TemplateManager() {
 
   async function handleSubmit() {
     // AUTHENTICATION is blocked by the persistent banner + disabled
-    // submit button; this is a defensive second line of defense.
-    if (form.category === 'Authentication') return;
+    // submit button for Meta templates; local templates allow every
+    // category since there is no Meta review.
+    if (!localMode && form.category === 'Authentication') return;
     try {
       setSubmitting(true);
       const isEdit = editingId !== null;
@@ -290,13 +312,17 @@ export function TemplateManager() {
       // immediately should not show a stale list.
       if (accountId) await fetchTemplates(accountId);
       toast.success(
-        data.dry_run
+        data.local
           ? isEdit
-            ? t('toastSaveEditDry')
-            : t('toastSaveNewDry')
-          : isEdit
-            ? t('toastSubmitEditSuccess')
-            : t('toastSubmitNewSuccess'),
+            ? t('toastLocalSaveEdit')
+            : t('toastLocalSaveNew')
+          : data.dry_run
+            ? isEdit
+              ? t('toastSaveEditDry')
+              : t('toastSaveNewDry')
+            : isEdit
+              ? t('toastSubmitEditSuccess')
+              : t('toastSubmitNewSuccess'),
       );
       setDialogOpen(false);
       setForm(emptyForm);
@@ -523,18 +549,20 @@ export function TemplateManager() {
     <section className="animate-in fade-in-50 space-y-4 duration-200">
       <SettingsPanelHead
         title={t('title')}
-        description={t('description')}
+        description={localMode ? t('descriptionLocal') : t('description')}
         action={
           <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              onClick={handleSyncFromMeta}
-              disabled={syncing}
-              title={t('syncTitle')}
-            >
-              <RefreshCw className={`size-4 ${syncing ? 'animate-spin' : ''}`} />
-              {syncing ? t('syncing') : t('syncFromMeta')}
-            </Button>
+            {!localMode && (
+              <Button
+                variant="outline"
+                onClick={handleSyncFromMeta}
+                disabled={syncing}
+                title={t('syncTitle')}
+              >
+                <RefreshCw className={`size-4 ${syncing ? 'animate-spin' : ''}`} />
+                {syncing ? t('syncing') : t('syncFromMeta')}
+              </Button>
+            )}
             <Button onClick={openCreate}>
               <Plus className="size-4" />
               {t('newTemplate')}
@@ -542,6 +570,13 @@ export function TemplateManager() {
           </div>
         }
       />
+
+      {localMode && (
+        <div className="flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
+          <AlertCircle className="mt-0.5 size-4 shrink-0 text-primary" />
+          <p>{t('localModeHint')}</p>
+        </div>
+      )}
 
       {templates.length === 0 ? (
         <Card>
@@ -557,6 +592,9 @@ export function TemplateManager() {
           {templates.map((template) => {
             const statusKey = template.status || 'DRAFT';
             const status = templateStatusConfig[statusKey];
+            const localActive =
+              (localMode || template.source === 'local') &&
+              statusKey === 'APPROVED';
             return (
               <Card key={template.id}>
                 <CardContent className="flex items-start justify-between pt-4">
@@ -568,8 +606,14 @@ export function TemplateManager() {
                       >
                         {categoryLabel(template.category)}
                       </Badge>
-                      <Badge className={`text-xs border ${status.classes}`}>
-                        {status.label}
+                      <Badge
+                        className={`text-xs border ${
+                          localActive
+                            ? 'bg-primary/20 text-primary border-primary/30'
+                            : status.classes
+                        }`}
+                      >
+                        {localActive ? t('localStatusActive') : status.label}
                       </Badge>
                       {template.language && (
                         <span className="text-xs text-muted-foreground uppercase">
@@ -683,12 +727,16 @@ export function TemplateManager() {
             </DialogTitle>
             <DialogDescription className="text-muted-foreground">
               {editingId
-                ? t('dialogEditDesc')
-                : t('dialogNewDesc')}
+                ? localMode
+                  ? t('dialogEditDescLocal')
+                  : t('dialogEditDesc')
+                : localMode
+                  ? t('dialogNewDescLocal')
+                  : t('dialogNewDesc')}
             </DialogDescription>
           </DialogHeader>
 
-          {form.category === 'Authentication' && (
+          {!localMode && form.category === 'Authentication' && (
             <div className="flex items-start gap-2 rounded border border-amber-700/40 bg-amber-950/30 px-3 py-2 text-xs text-amber-300">
               <AlertCircle className="size-4 mt-0.5 shrink-0" />
               <p>{t.rich('authWarning', { bold: (chunks) => <strong>{chunks}</strong> })}</p>
@@ -740,7 +788,7 @@ export function TemplateManager() {
                     ))}
                   </SelectContent>
                 </Select>
-                {categoryLocked && (
+                {!localMode && categoryLocked && (
                   <p className="text-[11px] text-muted-foreground">
                     {t('categoryFixed')}
                   </p>
@@ -767,6 +815,8 @@ export function TemplateManager() {
                 <p className="text-[11px] text-muted-foreground">
                   {editingId ? (
                     t('langFixed')
+                  ) : localMode ? (
+                    t('langHintLocal')
                   ) : (
                     <span>{t.rich('langHint', { code: (chunks) => <code>{chunks}</code> })}</span>
                   )}
@@ -828,7 +878,7 @@ export function TemplateManager() {
                     maxLength={TEMPLATE_LIMITS.headerTextMaxLength}
                     className="bg-muted border-border text-foreground placeholder:text-muted-foreground"
                   />
-                  {headerVarCount > 0 && (
+                  {!localMode && headerVarCount > 0 && (
                     <Input
                       id="template-header-sample"
                       aria-label={t('headerSampleAria')}
@@ -895,8 +945,12 @@ export function TemplateManager() {
                   )}
                   <p className="text-[11px] text-muted-foreground leading-relaxed">
                     {form.header_format === 'image'
-                      ? t('imageHint')
-                      : t('mediaHint')}
+                      ? localMode
+                        ? t('imageHintLocal')
+                        : t('imageHint')
+                      : localMode
+                        ? t('mediaHintLocal')
+                        : t('mediaHint')}
                     {form.header_format === 'video' &&
                       t('videoHint')}
                     {form.header_format === 'document' &&
@@ -922,7 +976,7 @@ export function TemplateManager() {
                 {t.raw('bodyHint')}
               </p>
 
-              {bodyVarCount > 0 && (
+              {!localMode && bodyVarCount > 0 && (
                 <div className="space-y-1.5 pt-1">
                   <Label className="text-[11px] text-muted-foreground">
                     {t('sampleValues')}
@@ -1058,7 +1112,7 @@ export function TemplateManager() {
                             }
                             className="bg-muted border-border text-foreground placeholder:text-muted-foreground h-8 text-xs"
                           />
-                          {extractVariableIndices(btn.url).length > 0 && (
+                          {!localMode && extractVariableIndices(btn.url).length > 0 && (
                             <Input
                               placeholder={t.raw('urlSamplePlaceholder')}
                               value={btn.example ?? ''}
@@ -1107,16 +1161,20 @@ export function TemplateManager() {
             </Button>
             <Button
               onClick={handleSubmit}
-              disabled={submitting || form.category === 'Authentication'}
+              disabled={
+                submitting || (!localMode && form.category === 'Authentication')
+              }
               className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               {submitting ? (
                 <>
                   <Loader2 className="size-4 animate-spin" />
-                  {editingId ? t('saving') : t('submitting')}
+                  {editingId || localMode ? t('saving') : t('submitting')}
                 </>
               ) : editingId ? (
-                t('saveResubmit')
+                localMode ? t('saveLocalEdit') : t('saveResubmit')
+              ) : localMode ? (
+                t('submitLocal')
               ) : (
                 t('submitApproval')
               )}

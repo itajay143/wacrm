@@ -30,6 +30,10 @@ import {
   isRecipientNotAllowedError,
 } from '@/lib/whatsapp/phone-utils';
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body';
+import {
+  enqueueBroadcastRecipients,
+  type EnqueueResult,
+} from '@/lib/whatsapp/broadcast-queue';
 import type { MessageTemplate } from '@/types';
 import { findOrCreateContact } from '@/lib/api/v1/contacts';
 
@@ -132,6 +136,7 @@ export async function createBroadcast(
     );
   }
   const accessToken = config.access_token ? decrypt(config.access_token) : '';
+  const provider = normalizeProvider(config.provider);
 
   // Template row (once) for header/button components; guard a
   // malformed local row rather than N identical opaque failures.
@@ -144,11 +149,22 @@ export async function createBroadcast(
   if (resolvedTemplate.malformed) {
     throw new BroadcastError(
       'template_malformed',
-      'Template row is malformed locally — run "Sync from Meta" in Settings to repair it before broadcasting.',
+      provider === 'baileys'
+        ? 'Template row is malformed locally — edit it in Settings → Templates and try again.'
+        : 'Template row is malformed locally — run "Sync from Meta" in Settings to repair it before broadcasting.',
       500
     );
   }
   const templateRow = resolvedTemplate.row;
+  // Baileys renders templates locally, so the row must exist before we
+  // persist a broadcast and enqueue its recipients.
+  if (provider === 'baileys' && !templateRow) {
+    throw new BroadcastError(
+      'template_not_found',
+      'Template not found locally — create it in Settings → Templates before broadcasting.',
+      400
+    );
+  }
 
   // Resolve each recipient to a contact. Invalid phones are dropped
   // (counted as rejected) rather than aborting the whole broadcast.
@@ -246,7 +262,7 @@ export async function createBroadcast(
   return {
     broadcastId,
     accountId,
-    provider: normalizeProvider(config.provider),
+    provider,
     templateName,
     templateLanguage: resolvedTemplate.language,
     phoneNumberId: config.phone_number_id,
@@ -259,10 +275,41 @@ export async function createBroadcast(
 }
 
 /**
+ * Enqueue a {@link BroadcastPlan} for the Baileys worker instead of
+ * sending inline. One queue row per recipient (idempotency key
+ * `broadcast:<broadcastId>:<recipientId>`), carrying the template row
+ * snapshot so the worker renders the same content.
+ */
+export async function enqueueBroadcastPlan(
+  db: SupabaseClient,
+  plan: BroadcastPlan
+): Promise<EnqueueResult> {
+  return enqueueBroadcastRecipients(db, {
+    accountId: plan.accountId,
+    broadcastId: plan.broadcastId,
+    templateName: plan.templateName,
+    templateLanguage: plan.templateLanguage,
+    templateRow: plan.templateRow,
+    recipients: plan.planned.map((recipient) => ({
+      recipientRowId: recipient.recipientRowId,
+      phone: recipient.phone,
+      params: recipient.params,
+    })),
+    // Retries (resume scope 'failed'/'all') put recipient rows back to
+    // pending until the worker reports the new outcome.
+    resetRecipientsToPending: true,
+  });
+}
+
+/**
  * Fan out a {@link BroadcastPlan}: send each recipient's template
  * (phone-variant retry) and stamp its `broadcast_recipients` row.
  * Best-effort per recipient — one failure never aborts the rest.
  * Designed to run inside `after()`.
+ *
+ * For `provider = 'baileys'` accounts the fan-out is handed to the
+ * worker queue instead (paced sends, stop on disconnect); the browser
+ * and public API only poll status.
  *
  * The per-status count columns on `broadcasts` are owned by the DB
  * aggregate trigger (migrations 003/005): each recipient-row update
@@ -275,6 +322,11 @@ export async function deliverBroadcast(
   db: SupabaseClient,
   plan: BroadcastPlan
 ): Promise<void> {
+  if (plan.provider === 'baileys') {
+    await enqueueBroadcastPlan(db, plan);
+    return;
+  }
+
   const transport = await getTransport(plan.accountId, {
     credentials: {
       provider: plan.provider,

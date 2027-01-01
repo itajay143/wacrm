@@ -5,6 +5,10 @@ import { requireRole, type AccountContext } from '@/lib/auth/account';
 import { decrypt } from '@/lib/whatsapp/encryption';
 import type { TemplatePayload } from '@/lib/whatsapp/template-validators';
 import {
+  normalizeProvider,
+  type WhatsAppProvider,
+} from '@/lib/whatsapp/transport';
+import {
   checkRateLimit,
   rateLimitResponse,
   RATE_LIMITS,
@@ -73,6 +77,30 @@ export function templatePayloadColumns(payload: TemplatePayload) {
     buttons: payload.buttons ?? null,
     sample_values: payload.sample_values ?? null,
   };
+}
+
+/**
+ * Resolve the account's WhatsApp provider from `whatsapp_config`.
+ * Missing config or unknown values fall back to `cloud_api` so existing
+ * Cloud API behavior is untouched.
+ */
+export async function loadAccountProvider(
+  accountId: string,
+  db?: SupabaseClient
+): Promise<WhatsAppProvider> {
+  const client = db ?? supabaseAdmin();
+  const { data, error } = await client
+    .from('whatsapp_config')
+    .select('provider')
+    .eq('account_id', accountId)
+    .maybeSingle();
+  if (error || !data) return 'cloud_api';
+  return normalizeProvider((data as { provider?: string | null }).provider);
+}
+
+/** Baileys accounts use local templates (no Meta submit/approval/sync). */
+export function isLocalTemplateProvider(provider: WhatsAppProvider): boolean {
+  return provider === 'baileys';
 }
 
 /** WABA id + decrypted token from whatsapp_config (400 if missing). */

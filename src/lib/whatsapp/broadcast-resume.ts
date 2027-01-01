@@ -240,6 +240,7 @@ export async function planBroadcastResume(
     );
   }
 
+  const provider = normalizeProvider(config.provider);
   const resolvedTemplate = await resolveTemplateRow(
     db,
     accountId,
@@ -249,15 +250,24 @@ export async function planBroadcastResume(
   if (resolvedTemplate.malformed) {
     throw new BroadcastError(
       'template_malformed',
-      'Template row is malformed locally — run "Sync from Meta" in Settings to repair it before resuming.',
+      provider === 'baileys'
+        ? 'Template row is malformed locally — edit it in Settings → Templates and try again.'
+        : 'Template row is malformed locally — run "Sync from Meta" in Settings to repair it before resuming.',
       500
+    );
+  }
+  if (provider === 'baileys' && !resolvedTemplate.row) {
+    throw new BroadcastError(
+      'template_not_found',
+      'Template not found locally — create it in Settings → Templates before resuming.',
+      400
     );
   }
 
   const plan: BroadcastPlan = {
     broadcastId,
     accountId,
-    provider: normalizeProvider(config.provider),
+    provider,
     templateName: broadcast.template_name,
     templateLanguage: resolvedTemplate.language,
     phoneNumberId: config.phone_number_id,

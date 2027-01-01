@@ -24,6 +24,7 @@ export function Step1ChooseTemplate({ selectedTemplate, onSelect, onNext, onBack
   const t = useTranslations('Broadcasts.wizard');
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [loading, setLoading] = useState(true);
+  const [localMode, setLocalMode] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -31,8 +32,8 @@ export function Step1ChooseTemplate({ selectedTemplate, onSelect, onNext, onBack
       try {
         const supabase = createClient();
         // Only APPROVED templates can be sent via Meta — anything else
-        // would 400 at broadcast time. Hide them rather than letting
-        // the user pick a template that will fail.
+        // would 400 at broadcast time. Local (Baileys) templates are
+        // stored APPROVED, so the same filter includes them.
         const { data, error: fetchError } = await supabase
           .from('message_templates')
           .select('*')
@@ -41,6 +42,13 @@ export function Step1ChooseTemplate({ selectedTemplate, onSelect, onNext, onBack
 
         if (fetchError) throw fetchError;
         setTemplates(data ?? []);
+
+        fetch('/api/whatsapp/provider', { cache: 'no-store' })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((view) => {
+            if (view?.local_templates === true) setLocalMode(true);
+          })
+          .catch(() => {});
       } catch (err) {
         setError(err instanceof Error ? err.message : t('chooseTemplate.errorLoad'));
       } finally {
@@ -49,6 +57,7 @@ export function Step1ChooseTemplate({ selectedTemplate, onSelect, onNext, onBack
     }
 
     fetchTemplates();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (loading) {
@@ -72,15 +81,25 @@ export function Step1ChooseTemplate({ selectedTemplate, onSelect, onNext, onBack
       <div>
         <h2 className="text-lg font-semibold text-foreground">{t('chooseTemplate.title')}</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          {t('chooseTemplate.subtitle')}
+          {localMode
+            ? t('chooseTemplate.subtitleLocal')
+            : t('chooseTemplate.subtitle')}
         </p>
       </div>
 
       {templates.length === 0 ? (
         <div className="flex h-48 flex-col items-center justify-center rounded-xl border border-border bg-card/50">
           <FileText className="mb-2 h-8 w-8 text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">{t('chooseTemplate.noTemplates')}</p>
-          <p className="mt-1 text-xs text-muted-foreground">{t('chooseTemplate.createFirst')}</p>
+          <p className="text-sm text-muted-foreground">
+            {localMode
+              ? t('chooseTemplate.noTemplatesLocal')
+              : t('chooseTemplate.noTemplates')}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {localMode
+              ? t('chooseTemplate.createFirstLocal')
+              : t('chooseTemplate.createFirst')}
+          </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">

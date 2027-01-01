@@ -394,7 +394,8 @@
       "expired": "Expirada",
       "xhRemaining": "{hours}h restantes",
       "xmRemaining": "{minutes}min restantes",
-      "noCustomerMessages": "Nenhuma mensagem do cliente"
+      "noCustomerMessages": "Nenhuma mensagem do cliente",
+      "guardrailOff": "Proteção de janela desativada"
     },
     "composer": {
       "draftHint": "Toque em ✨ para redigir uma resposta com IA — você pode editá-la antes de enviar",
@@ -439,7 +440,8 @@
         "document": "documento",
         "audio": "áudio"
       },
-      "uploadFailed": "Falha ao enviar o arquivo."
+      "uploadFailed": "Falha ao enviar o arquivo.",
+      "sessionExpiredHintBaileys": "A janela de 24 horas terminou. Envie um modelo para reabrir a conversa (regra de negócio)."
     },
     "bubble": {
       "photo": "Foto",
@@ -511,7 +513,9 @@
       "send": "Enviar modelo",
       "headerVarLabel": "Cabeçalho {var}",
       "bodyVarLabel": "Corpo {var}",
-      "urlButtonVarLabel": "Botão de URL \"{text}\" — valor para {var}"
+      "urlButtonVarLabel": "Botão de URL \"{text}\" — valor para {var}",
+      "noActiveTemplates": "Nenhum modelo ativo ainda",
+      "noActiveTemplatesHint": "Crie um modelo em Configurações → Modelos — os modelos locais ficam ativos assim que você salva."
     },
     "newConversation": {
       "title": "Nova mensagem",
@@ -991,7 +995,9 @@
       "toastResumeStartedCapped": "Enviando para {count} destinatários em segundo plano. Outros {remaining} precisarão de mais uma execução.",
       "toastResumeFailed": "Não foi possível retomar: {error}",
       "unknownError": "Erro desconhecido",
-      "unknownContact": "Desconhecido"
+      "unknownContact": "Desconhecido",
+      "queueProcessingTitle": "Enviando em segundo plano",
+      "queueProcessingHint": "{count} na fila — esta página é atualizada automaticamente."
     },
     "new": {
       "title": "Novo disparo",
@@ -1020,7 +1026,10 @@
         "subtitle": "Selecione um modelo de mensagem aprovado para o seu disparo.",
         "noTemplates": "Nenhum modelo disponível.",
         "createFirst": "Crie um modelo em Configurações primeiro.",
-        "errorLoad": "Falha ao carregar os modelos"
+        "errorLoad": "Falha ao carregar os modelos",
+        "subtitleLocal": "Selecione um modelo para sua transmissão — modelos locais ficam ativos imediatamente.",
+        "noTemplatesLocal": "Nenhum modelo disponível ainda.",
+        "createFirstLocal": "Crie um modelo em Configurações → Modelos — modelos locais estão prontos para enviar imediatamente."
       },
       "selectAudience": {
         "title": "Selecionar público",
@@ -1893,7 +1902,19 @@
         "Marketing": "Marketing",
         "Utility": "Utilidade",
         "Authentication": "Autenticação"
-      }
+      },
+      "localModeHint": "Conta WhatsApp Web (Baileys): os modelos são armazenados localmente e ficam ativos assim que você salva — sem revisão da Meta.",
+      "localStatusActive": "Ativo",
+      "dialogNewDescLocal": "Crie um modelo pronto para enviar imediatamente.",
+      "dialogEditDescLocal": "Atualize este modelo local. As alterações valem para envios futuros.",
+      "submitLocal": "Salvar modelo",
+      "saveLocalEdit": "Salvar alterações",
+      "toastLocalSaveNew": "Modelo salvo e ativo.",
+      "toastLocalSaveEdit": "Modelo atualizado.",
+      "descriptionLocal": "Crie modelos enviados como mensagens normais do WhatsApp — salvos localmente e ativos imediatamente, sem revisão da Meta.",
+      "langHintLocal": "Código de idioma usado para correspondência de modelos e o aviso de resposta numerada (ex.: en_US, es, pt).",
+      "imageHintLocal": "Envie um JPEG/PNG (≤5 MB) ou cole um link HTTPS público — enviado como mensagem de imagem normal com o texto renderizado como legenda.",
+      "mediaHintLocal": "Envie um arquivo ou cole um link HTTPS público — enviado como mensagem de mídia normal."
     },
     "roles": {
       "admin": "Administrador",
@@ -2720,7 +2741,9 @@
       "notConfigured": "WhatsApp não configurado para esta conta",
       "dbInsertFailed": "enviado à Meta, mas a gravação no banco de dados falhou: {message}",
       "conversationLookupFailed": "falha ao buscar a conversa: {message}",
-      "conversationNotFound": "conversa não encontrada nesta conta"
+      "conversationNotFound": "conversa não encontrada nesta conta",
+      "templateMalformedLocal": "A linha do modelo está malformada localmente — edite-a em Configurações → Modelos e tente novamente.",
+      "templateNotFoundLocal": "Modelo não encontrado localmente — crie-o em Configurações → Modelos antes de enviar."
     },
     "engine": {
       "needsContact": "{step} precisa de um contato",
@@ -2875,7 +2898,8 @@
       "headerTextValueRequired": "A variável {var} do cabeçalho de texto exige um valor — informe headerText.",
       "mediaHeaderSendSource": "O cabeçalho {type} exige um link ou id de mídia no envio — defina header_media_url no modelo ou informe headerMediaUrl/headerMediaId.",
       "bodyValuesMissing": "O corpo tem {count} variável(is), mas apenas {got} valor(es) foram informados.",
-      "urlButtonParamRequired": "O botão URL #{n} usa {var} — exige um valor em buttonParams[{index}]."
+      "urlButtonParamRequired": "O botão URL #{n} usa {var} — exige um valor em buttonParams[{index}].",
+      "localMediaHeaderRequiresUrl": "O cabeçalho {type} requer uma URL de mídia (header_media_url)."
     },
     "interactive": {
       "buttonCount": "A mensagem interativa com botões exige de 1 a {max} botões (tem {got}).",
@@ -3032,7 +3056,9 @@
       "recipientsRequired": "Informe `recipients` (preferencial) ou `phone_numbers` — deve ser uma lista não vazia",
       "templateNameRequired": "O nome do modelo é obrigatório",
       "templateMalformed": "O registro local do modelo está corrompido — use \"Sincronizar da Meta\" em Configurações para corrigi-lo antes de disparar.",
-      "invalidPhoneFormat": "Formato de número de telefone inválido"
+      "invalidPhoneFormat": "Formato de número de telefone inválido",
+      "templateMalformedLocal": "A linha do modelo está malformada localmente — edite-a em Configurações → Modelos e tente novamente.",
+      "templateNotFoundLocal": "Modelo não encontrado localmente — crie-o em Configurações → Modelos antes de transmitir."
     },
     "whatsappConfig": {
       "fetchFailed": "Falha ao buscar a configuração",
@@ -3107,6 +3133,10 @@
       "notConnected": "A sessão do WhatsApp Web ainda não está conectada.",
       "invalidBody": "O corpo da requisição deve ser JSON válido.",
       "invalidProvider": "provider deve ser cloud_api ou baileys."
+    },
+    "provider": {
+      "invalidBody": "Corpo da solicitação inválido — esperava-se que enforce_24h_window fosse true ou false.",
+      "updateFailed": "Falha ao atualizar as configurações do provedor de WhatsApp."
     }
   }
 }

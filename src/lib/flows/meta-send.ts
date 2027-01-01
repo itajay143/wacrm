@@ -22,14 +22,20 @@ import { getT } from '@/lib/i18n/translate'
 
 const t = getT('LibErrors')
 
-// Flows-side Meta sender. Shared send plumbing lives in
-// src/lib/whatsapp/engine-send.ts.
+// Flows-side sender (provider-neutral through `getTransport`). Shared
+// send plumbing lives in src/lib/whatsapp/engine-send.ts. Text, media
+// and interactive buttons/lists all go through the account's transport,
+// so Baileys accounts use native interactive messages + the numbered
+// fallback implemented by `transport-baileys`.
 
 /**
- * Resolve the account's Meta sending credentials: the phone number id
- * plus the DECRYPTED access token from `whatsapp_config`. The single
- * home for that decrypt step — callers outside this file (the AI
- * auto-reply's typing indicator) reuse it rather than growing a copy.
+ * Resolve the account's sending configuration: provider plus the Meta
+ * phone number id / DECRYPTED access token (empty for Baileys rows,
+ * which carry no Meta credentials). The single home for that decrypt
+ * step — callers outside this file (the AI auto-reply's typing
+ * indicator) reuse it rather than growing a copy. `getTransport` picks
+ * the adapter from `provider`, so the same call works for both
+ * providers.
  */
 export async function loadAccountMetaCredentials(
   db: ReturnType<typeof supabaseAdmin>,

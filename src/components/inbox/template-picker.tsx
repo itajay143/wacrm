@@ -89,6 +89,7 @@ export function TemplatePicker({
 
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [loading, setLoading] = useState(true);
+  const [localMode, setLocalMode] = useState(false);
   const [selected, setSelected] = useState<MessageTemplate | null>(null);
   const [params, setParams] = useState<string[]>([]);
   const [headerText, setHeaderText] = useState<string>("");
@@ -131,6 +132,15 @@ export function TemplatePicker({
         setTemplates((data as MessageTemplate[]) ?? []);
       }
       setLoading(false);
+
+      // Local (Baileys) accounts store templates active immediately;
+      // only the empty-state wording differs from Meta-approved mode.
+      fetch("/api/whatsapp/provider", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((view) => {
+          if (!cancelled && view?.local_templates === true) setLocalMode(true);
+        })
+        .catch(() => {});
     })();
 
     return () => {
@@ -216,9 +226,15 @@ export function TemplatePicker({
               </div>
             ) : templates.length === 0 ? (
               <div className="rounded-md border border-border bg-background/50 p-6 text-center">
-                <p className="text-sm text-popover-foreground">{t("noApprovedTemplates")}</p>
+                <p className="text-sm text-popover-foreground">
+                  {localMode
+                    ? t("noActiveTemplates")
+                    : t("noApprovedTemplates")}
+                </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {t("noApprovedTemplatesHint")}
+                  {localMode
+                    ? t("noActiveTemplatesHint")
+                    : t("noApprovedTemplatesHint")}
                 </p>
               </div>
             ) : (

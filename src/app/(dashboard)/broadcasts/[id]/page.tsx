@@ -117,6 +117,20 @@ function FunnelChart({ steps }: { steps: FunnelStep[] }) {
   );
 }
 
+interface BroadcastQueuePoll {
+  provider: string;
+  queue: {
+    queued: number;
+    processing: number;
+    sent: number;
+    failed: number;
+    cancelled: number;
+    total: number;
+  };
+  pending_recipients: number;
+  done: boolean;
+}
+
 const RECIPIENT_STATUSES: readonly RecipientStatus[] = [
   'pending',
   'sent',
@@ -164,9 +178,22 @@ export default function BroadcastDetailPage() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deliveryInFlight, setDeliveryInFlight] = useState(false);
+  const [queueStatus, setQueueStatus] = useState<BroadcastQueuePoll | null>(null);
   const [resumingScope, setResumingScope] = useState<
     'pending' | 'failed' | null
   >(null);
+
+  const refreshQueueStatus = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/whatsapp/broadcast/${broadcastId}/queue`, {
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      setQueueStatus((await res.json()) as BroadcastQueuePoll);
+    } catch {
+      // Best-effort — the detail page still works off recipient rows.
+    }
+  }, [broadcastId]);
 
   const fetchData = useCallback(async () => {
     try {
@@ -181,6 +208,7 @@ export default function BroadcastDetailPage() {
       if (bcError) throw bcError;
       setBroadcast(bc);
       setDeliveryInFlight(await isBroadcastDeliveryInFlight(supabase, broadcastId));
+      await refreshQueueStatus();
 
       const recs = await fetchAllPages<BroadcastRecipient>((from, to) =>
         supabase
@@ -197,11 +225,26 @@ export default function BroadcastDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [broadcastId, t]);
+  }, [broadcastId, t, refreshQueueStatus]);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  const queueActive =
+    (queueStatus?.queue?.queued ?? 0) > 0 ||
+    (queueStatus?.queue?.processing ?? 0) > 0;
+
+  // The worker queue sends in the background; keep the stats, recipient
+  // table and Resume banner live while anything is still in flight.
+  useEffect(() => {
+    if (!broadcast) return;
+    if (broadcast.status !== 'sending' && !queueActive) return;
+    const timer = setInterval(() => {
+      void fetchData();
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [broadcast, queueActive, fetchData]);
 
   const filteredRecipients = useMemo(
     () =>
@@ -416,9 +459,34 @@ export default function BroadcastDetailPage() {
         )}
       </div>
 
+      {/* Worker queue progress (Baileys): sends run in the background
+          with pacing; this page refreshes itself while the queue drains. */}
+      {queueActive && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4">
+          <div className="flex items-center gap-2 text-sm">
+            <Loader2 className="h-4 w-4 animate-spin text-primary" />
+            <div>
+              <p className="font-medium text-foreground">
+                {t('queueProcessingTitle')}
+              </p>
+              <p className="mt-0.5 text-muted-foreground">
+                {t('queueProcessingHint', {
+                  count:
+                    (queueStatus?.queue.queued ?? 0) +
+                    (queueStatus?.queue.processing ?? 0),
+                })}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Resume / retry (issue #472). Only rendered when there is
-          actually something outstanding. */}
-      {!deliveryInFlight && (pendingCount > 0 || retryableCount > 0) && (
+          actually something outstanding and the queue is not already
+          working through it. */}
+      {!deliveryInFlight &&
+        !queueActive &&
+        (pendingCount > 0 || retryableCount > 0) && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4">
           <div className="text-sm">
             <p className="font-medium text-foreground">

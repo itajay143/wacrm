@@ -24,6 +24,7 @@ BEGIN
     SELECT * FROM (VALUES
       ('whatsapp_config', 'status'),
       ('whatsapp_config', 'provider'),
+      ('whatsapp_config', 'enforce_24h_window'),
       ('ai_configs', 'is_active'),
       ('webhook_endpoints', 'url'),
       ('contacts', 'wa_jid'),
@@ -37,6 +38,10 @@ BEGIN
 
   IF has_column_privilege('authenticated', 'public.whatsapp_config', 'provider', 'UPDATE') THEN
     RAISE EXCEPTION 'authenticated can write whatsapp_config.provider';
+  END IF;
+
+  IF has_column_privilege('authenticated', 'public.whatsapp_config', 'enforce_24h_window', 'UPDATE') THEN
+    RAISE EXCEPTION 'authenticated can write whatsapp_config.enforce_24h_window';
   END IF;
 
   IF has_table_privilege('authenticated', 'public.ai_configs', 'INSERT')
@@ -84,6 +89,14 @@ VALUES (
   'baileys', 'disconnected'
 );
 
+-- 079: a local template needs no Meta id and is marked source='local'.
+INSERT INTO public.message_templates (account_id, user_id, name, language, body_text, status, source)
+VALUES (
+  current_setting('ci.baileys_account')::UUID,
+  'c0000000-0000-4000-8000-000000000032',
+  'local_promo', 'en_US', 'Hello {{1}}', 'APPROVED', 'local'
+);
+
 INSERT INTO public.ai_configs (account_id, created_by, provider, model, api_key)
 VALUES (
   current_setting('ci.account')::UUID,
@@ -110,6 +123,23 @@ BEGIN
     RAISE EXCEPTION 'whatsapp_config.provider accepted an unknown value';
   EXCEPTION WHEN check_violation THEN NULL;
   END;
+
+  -- 079: the template source CHECK rejects values outside meta/local.
+  BEGIN
+    INSERT INTO public.message_templates (account_id, user_id, name, language, body_text, source)
+    VALUES (
+      current_setting('ci.baileys_account')::UUID,
+      'c0000000-0000-4000-8000-000000000032',
+      'bad_source', 'en_US', 'x', 'bogus'
+    );
+    RAISE EXCEPTION 'message_templates.source accepted an unknown value';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+
+  -- 079: the 24h guardrail defaults to enforced.
+  IF (SELECT enforce_24h_window FROM public.whatsapp_config WHERE account_id = v_account) IS DISTINCT FROM TRUE THEN
+    RAISE EXCEPTION 'whatsapp_config.enforce_24h_window did not default to true';
+  END IF;
 
   PERFORM pg_temp.act_as(v_owner::TEXT);
 
@@ -160,6 +190,12 @@ BEGIN
   END;
 
   BEGIN
+    UPDATE public.whatsapp_config SET enforce_24h_window = false WHERE account_id = v_account;
+    RAISE EXCEPTION 'a member changed whatsapp_config.enforce_24h_window';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  BEGIN
     UPDATE public.ai_configs SET api_key = 'v1:pasted:from:another:tenant' WHERE account_id = v_account;
     RAISE EXCEPTION 'a member planted ciphertext in ai_configs.api_key';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
@@ -192,6 +228,15 @@ BEGIN
     WHERE account_id = current_setting('ci.baileys_account')::UUID
   ) <> 'baileys' THEN
     RAISE EXCEPTION 'a Baileys member cannot read the provider of their own row';
+  END IF;
+
+  -- 079: the Baileys member can read their local template and its source.
+  IF (
+    SELECT source FROM public.message_templates
+    WHERE account_id = current_setting('ci.baileys_account')::UUID
+      AND name = 'local_promo'
+  ) IS DISTINCT FROM 'local' THEN
+    RAISE EXCEPTION 'a Baileys member cannot read a local template row';
   END IF;
 END;
 $$;

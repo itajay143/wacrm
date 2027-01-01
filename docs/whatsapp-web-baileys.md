@@ -10,12 +10,13 @@
 > remains the default and every existing account keeps working
 > unchanged.
 >
-> **Verification status:** Phases 1–6 are verified by CI tests, the
-> migration/SQL replay and local Phase 10 checks (image recipe
-> simulation, worker/auth-store/protocol, embedded fallback, harness
-> runs). Live verification (Docker host, real WhatsApp number/QR scan,
-> soak S1–S34) is still outstanding — per-item status in
-> [whatsapp-web-baileys-verification.md](whatsapp-web-baileys-verification.md#local-verification-status-phase-10).
+> **Verification status:** Phases 1–6 and the Phase 15 features are
+> verified by CI tests, the migration/SQL replay and local Phase 19
+> checks (image recipe simulation, worker/auth-store/protocol, embedded
+> fallback, DB drills, harness runs). Live verification (Docker host,
+> real WhatsApp number/QR scan, soak S1–S45) is still outstanding —
+> per-item status in
+> [whatsapp-web-baileys-verification.md](whatsapp-web-baileys-verification.md#local-verification-status-phase-19).
 
 wacrm can run a WhatsApp number through the **official Meta Cloud API**
 (`provider = 'cloud_api'`, default) or through **WhatsApp Web via
@@ -131,12 +132,35 @@ replica only** (with a startup warning and a DB lease).
     expression index.
   - `081_contacts_jid_lid.sql` — `contacts.wa_jid` / `contacts.wa_lid`
     with per-account partial unique indexes.
+  - `082_hide_api_key_hashes.sql` — revokes `api_keys.key_hash` from
+    PostgREST roles.
+  - `083_phase8_contact_and_reply_fixes.sql` — tag search over identity
+    columns, bot-reply timestamps, one pending reply wait per contact,
+    AI chunking fixes.
+  - `084_whatsapp_worker_reliability.sql` — command lease/attempts,
+    outbound-queue lease renewal + defer + atomic broadcast finalize.
+  - `085_broadcast_cancellation.sql` — `cancel_broadcast` RPC and
+    `cancelled` statuses on broadcasts/recipients; claim/complete/
+    dashboard RPCs updated.
   - `086_contact_identity_map.sql` — account-scoped `contact_identities`
     alias table (synced from contact columns by trigger), service-role
     `contact_lid_mappings` (persisted LID ↔ PN mappings), transactional
     `merge_contacts` RPC, identity-aware tag filtering and duplicate
     merging, a one-time alias/mapping backfill + cross-column duplicate
     merge, and an updated `redeem_invitation` guard.
+  - `087_whatsapp_outbound_queue_links_kinds.sql` — outbound queue
+    kinds narrowed to `text`/`template`/`reaction`, account-scoped
+    broadcast FK + same-account link trigger, unique
+    `broadcasts(id, account_id)` index.
+  - `088_whatsapp_inbound_reliability.sql` — durable
+    `whatsapp_inbound_events` outbox + sequence + claim/complete/
+    release/cleanup RPCs, encrypted `whatsapp_message_cache` +
+    cleanup RPC, `whatsapp_pending_reactions`, and an updated
+    `redeem_invitation` guard.
+  - `089_whatsapp_message_parts.sql` — `messages.whatsapp_message_parts`
+    and `broadcast_recipients.whatsapp_message_ids` (GIN-indexed) plus
+    an updated `complete_whatsapp_outbound_queue_broadcast` that stores
+    every rendered template part while preserving cancellation.
   All are covered by `supabase/ci/verify-schema.sql`,
   `secret-columns-checks.sql` and `new-project-grants-after.sql`.
 - **Shared inbound pipeline** — `src/lib/whatsapp/inbound-pipeline.ts`
@@ -273,11 +297,19 @@ Apply, in order, before restarting on this version:
 `075_whatsapp_provider.sql`, `076_whatsapp_sessions.sql`,
 `077_whatsapp_auth_state.sql`, `078_whatsapp_commands_queue.sql`,
 `079_whatsapp_templates_local.sql`, `080_messages_provider_key.sql`,
-`081_contacts_jid_lid.sql` and `086_contact_identity_map.sql`. All are
-additive and idempotent. The new
-code reads/writes the new tables and columns, so they must exist first.
-The migrations are verified by replaying every migration on a clean
-Postgres 16 database and by the CI SQL checks.
+`081_contacts_jid_lid.sql`, `082_hide_api_key_hashes.sql`,
+`083_phase8_contact_and_reply_fixes.sql`,
+`084_whatsapp_worker_reliability.sql`,
+`085_broadcast_cancellation.sql`,
+`086_contact_identity_map.sql`,
+`087_whatsapp_outbound_queue_links_kinds.sql`,
+`088_whatsapp_inbound_reliability.sql` and
+`089_whatsapp_message_parts.sql` (plus every later
+migration in `supabase/migrations/` — see the rollout runbook §3.1 for
+the full list). All are additive and idempotent. The new code reads/writes the
+new tables and columns, so they must exist first. The migrations are
+verified by replaying every migration on a clean Postgres 16 database
+and by the CI SQL checks.
 
 ## Worker deployment
 
@@ -289,8 +321,11 @@ the app's healthcheck. The app and worker talk over the internal network
 only:
 
 - App → worker (`{WHATSAPP_WORKER_URL}`):
-  - `GET /health` — worker id, auth-store backend, embedded flag, active
-    session count, uptime.
+  - `GET /health` — worker id, auth-store backend, embedded flag,
+    in-memory session count, per-account `sessionSummaries` (status,
+    phone, push name, last disconnect code/error — no secrets), `queue`
+    counts (`queued`, `processing`, `failed`, `oldestQueuedAgeMs` or
+    `null` when unavailable) and uptime.
   - `GET /internal/session/status?accountId=...` — live snapshot
     including the short-lived QR while `pairing`.
   - `POST /internal/send` — `text` (`to`, `text`, optional
@@ -330,6 +365,12 @@ Environment variables (names only — never commit values):
 | `WHATSAPP_COMMAND_POLL_MS` | Session-command poller interval (default 2000) |
 | `WHATSAPP_QUEUE_POLL_MS` | Outbound-queue poller interval (default 1000) |
 | `WHATSAPP_EVENT_MAX_ATTEMPTS` | Event-forward retry attempts (default 5) |
+| `WHATSAPP_MESSAGE_CACHE_TTL_HOURS` | Persistent message-cache row TTL in hours (default 168, 1–8760) |
+| `WHATSAPP_MESSAGE_CACHE_MAX_ROWS` | Per-account message-cache row cap (default 2000, 10–100000) |
+| `WHATSAPP_MESSAGE_CACHE_MAX_BYTES` | Per-account message-cache byte cap (default 26214400 = 25 MiB) |
+| `WHATSAPP_MESSAGE_CACHE_CLEANUP_MS` | Message-cache cleanup interval in ms (default 300000) |
+| `WHATSAPP_MEDIA_CONCURRENCY` | Bounded parallel inbound media downloads (default 3, 1–4) |
+| `WHATSAPP_PENDING_REACTION_SWEEP_MS` | Pending-reaction reconcile/cleanup sweep interval in ms (default 60000) |
 | `WHATSAPP_SEND_RATE_PER_SEC`, `WHATSAPP_SEND_BURST` | Per-account pacing for the outbound queue (default 1/s, burst 3) |
 | `WHATSAPP_ENFORCE_24H_WINDOW` | Global kill switch for the 24-hour customer-service guardrail (`false`/`0`/`off` disables it for every account; default enforced) |
 
@@ -342,15 +383,22 @@ exists. They are removed only after the dual-provider sunset.
 For hosts that cannot run a second container, set
 `ENABLE_EMBEDDED_WHATSAPP_WORKER=true` on the app. `instrumentation.ts`
 (edge-safe) imports `instrumentation-node.ts`, which starts the same
-runtime inside the Next.js server with a direct event sink (no HTTP
+runtime inside the Next.js server with the durable inbound-event sink
+(`whatsapp_inbound_events` outbox + in-process delivery, no HTTP
 callback) and listens on `127.0.0.1:WHATSAPP_WORKER_PORT`. The app's
 worker client defaults to that URL when `WHATSAPP_WORKER_URL` is unset.
 Use it with **one app replica only**: the DB lease still prevents
 double sockets, but a second replica would only add contention. Prefer
-the dedicated worker service in production. Note: the embedded runtime
-is not stopped gracefully on app SIGTERM/SIGINT (no stop hook — flagged
-in the verification doc), so leases are not released on shutdown; see
-the stale-lease troubleshooting entry above.
+the dedicated worker service in production. On SIGTERM/SIGINT,
+`instrumentation-node.ts` installs shutdown hooks that call
+`stopEmbeddedWorker()`: sockets are closed without logging out, queued
+events flush (bounded to 10 s) and session leases are released, so the
+next start reconnects without a new QR. Compose gives the app 30 s
+(`stop_grace_period`) for this. In Compose embedded mode (app only, no
+`worker` service) set `WHATSAPP_WORKER_URL=http://127.0.0.1:3100`
+because the Compose app service pins the internal worker URL to
+`http://worker:3100`, which does not resolve without the worker
+container.
 
 ## Auth state
 
@@ -526,6 +574,55 @@ For `baileys` accounts the browser no longer drives batches:
   Cloud API accounts keep the existing browser-batch / `after()`
   fan-out, which checks for cancellation before each recipient/batch.
 
+## Durability, reactions, media and identity (Phase 15)
+
+- **Durable inbound events (15.1).** The worker persists every
+  normalized inbound event to `whatsapp_inbound_events` before
+  delivery (`worker/inbound-outbox.ts`, `worker/durable-event-sink.ts`),
+  deduped by a deterministic `dedupe_key` shared with the app route and
+  ordered per account/chat by `seq`/`chat_key`. The app events route
+  records processed/dead-letter receipts so retries and crash replays
+  are idempotent; claim/complete/release RPCs lease batches with retry
+  backoff, dead-letter poison events without blocking the chat, and
+  `cleanup_whatsapp_inbound_events` prunes processed rows after 7 days
+  and dead-letter rows after 30 days. Embedded mode uses the same
+  durable outbox with an in-process deliverer.
+- **Persistent message retrieval (15.2).** `whatsapp_message_cache`
+  stores encrypted Baileys protocol payloads (AES-256-GCM with the
+  existing `ENCRYPTION_KEY` keyring) keyed by `(account_id, message_id)`
+  so `getMessage`/quotes/reactions/retries still resolve after a worker
+  restart or cache eviction. TTL and per-account row/byte caps bound
+  storage; `cleanup_whatsapp_message_cache` prunes expired rows first,
+  then oldest rows beyond the caps; logout clears the account's rows.
+- **Pending reactions and bounded media (15.4).** Customer reactions
+  whose target message is not stored yet are parked in
+  `whatsapp_pending_reactions` (unique per account/conversation/target/
+  contact) and reconciled inline when the target arrives or by the
+  worker's periodic sweep; expired rows are deleted. Inbound media
+  downloads run with bounded concurrency
+  (`WHATSAPP_MEDIA_CONCURRENCY`, 1–4), per-attempt timeout and retry,
+  merging results in original message order.
+- **All-part template persistence (GAP-25).** `sendTemplate` returns
+  every rendered part in `parts`; `messages.whatsapp_message_parts` and
+  `broadcast_recipients.whatsapp_message_ids` store the ordered part
+  ids (GIN-indexed) so quotes, reactions, status receipts and recipient
+  updates resolve for later parts too. Single-part sends keep the
+  existing primary columns only. Broadcast sends still do not create
+  `messages` rows (pre-existing design), so customer quote/reaction
+  bubbles for broadcast messages remain unmapped.
+- **Contact identity map (15.3).** See
+  [Identity (Phase 3 + 15.3)](#what-is-implemented) and migration 086:
+  canonical phone/BSUID/JID/LID forms, account-scoped aliases,
+  persisted LID ↔ PN mappings, transactional `merge_contacts` (no data
+  loss), placeholder-name sanitization and alias-aware search.
+- **Queue schema hardening (15.7).** Outbound queue kinds are narrowed
+  to the dispatched `text`/`template`/`reaction` set (historical
+  terminal `media`/`interactive` rows stay readable and are never
+  re-sent), and `whatsapp_outbound_queue` links are account-scoped by a
+  composite FK plus a same-account trigger so cross-account broadcast/
+  recipient references are rejected and deleting a broadcast clears the
+  queue link without deleting the row.
+
 ## Wiring status (Phases 1–6 complete)
 
 The post-merge wiring landed in `bce53ab` and is covered by
@@ -554,7 +651,7 @@ typing, identity write-back, local template CRUD/UI, the 24-hour
 guardrail, the app-side broadcast enqueue/polling + worker template
 dispatch, and the Cloud API paths are all wired. What remains is live
 verification on a deployed instance with a real number (see
-[verification doc](whatsapp-web-baileys-verification.md#local-verification-status-phase-10)).
+[verification doc](whatsapp-web-baileys-verification.md#local-verification-status-phase-19)).
 
 ## Manual verification checklist (live deployment)
 
@@ -564,9 +661,9 @@ applied and a real WhatsApp number; they are not covered by CI.
 1. **Boot** — `docker compose --env-file .env.local up --build -d app
    worker` (the worker is in the opt-in `whatsapp-web` profile; plain
    `up` starts only the app); `docker compose ps` shows `app` and
-   `worker` healthy; the worker logs `worker started` and `GET /health`
-   reports the auth-store backend (the `authStore` field in the log line
-   is redacted by the logger's key filter); no secret or QR appears in
+   `worker` healthy; the worker logs `worker started` with the
+   auth-store backend (`authStore` is an allow-listed non-secret key;
+   secrets and QR values stay redacted); no secret or QR appears in
    logs.
 2. **Internal auth** — from inside the network,
    `curl -H "Authorization: Bearer $WHATSAPP_WORKER_SECRET"
@@ -626,11 +723,12 @@ applied and a real WhatsApp number; they are not covered by CI.
     land in `whatsapp_outbound_queue`, the detail page polls queue
     status, and the worker renders/dispatches the template rows, updates
     `broadcast_recipients` and finalizes the broadcast status.
-15. **Local Phase 10 status** — what was verified on the VPS without
-    Docker or a real number (image recipe simulation, migrations replay,
-    worker/auth-store/protocol, embedded fallback, harness runs) and the
-    per-item S1–S34 status are in
-    [whatsapp-web-baileys-verification.md](whatsapp-web-baileys-verification.md#local-verification-status-phase-10).
+15. **Local Phase 19 status** — what was verified on the VPS without
+    Docker or a real number (image recipe simulation, 87-migration
+    replay, worker/auth-store/protocol, embedded fallback, harness runs,
+    DB drills for durable events/message cache/reactions/identity/parts/
+    queue links) and the per-item S1–S45 status are in
+    [whatsapp-web-baileys-verification.md](whatsapp-web-baileys-verification.md#local-verification-status-phase-19).
 
 ## Verification and rollout
 
@@ -640,24 +738,26 @@ applied and a real WhatsApp number; they are not covered by CI.
   job (root app + `mcp-server`), and the `supabase/ci/*.sql` checks run
   by the Migrations workflow.
 - **Live verification harness:** `npm run verify:whatsapp-web` checks
-  app/worker health, schema facts for migrations `075`–`081`, per-account
-  session status and an optional guarded API v1 smoke send. See
+  app/worker health, endpoint guards, schema facts for migrations
+  `075`–`089`, recovery state, per-account session status and an
+  optional guarded API v1 smoke send. See
   [docs/whatsapp-web-baileys-verification.md](./whatsapp-web-baileys-verification.md)
   for the audit §8.1 coverage matrix and the harness options.
 - **Rollout and rollback:** staged rollout stages, the soak checklist
-  (S1–S34), the rollback drill (flip `provider` back to `cloud_api`),
+  (S1–S45), the rollback drill (flip `provider` back to `cloud_api`),
   monitoring queries and the Meta-sunset criteria live in
   [docs/whatsapp-web-baileys-rollout.md](./whatsapp-web-baileys-rollout.md)
   and the short
   [quick-start](./whatsapp-web-baileys-quickstart.md).
-- **Phase 10 local verification:** image-recipe simulation (no Docker
-  daemon on the VPS), 79-migration replay + all `supabase/ci/*.sql`
-  checks, official Postgres auth-store round-trip, lease/rollback/
-  backup-restore DB drills, worker + app↔worker protocol checks,
-  embedded-mode run and harness runs (read-only, guarded smoke against
-  a simulated API v1 app, REST mode, negative cases) are recorded with
-  the S1–S34 status and remaining blockers in
-  [docs/whatsapp-web-baileys-verification.md](./whatsapp-web-baileys-verification.md#local-verification-status-phase-10).
+- **Phase 19 local verification:** image-recipe simulation (no Docker
+  daemon on the VPS), 87-migration replay + all `supabase/ci/*.sql`
+  checks, official Postgres auth-store round-trip, lease/queue/event/
+  cache/reaction/identity/cancellation DB drills, rollback and
+  backup-restore drills, worker + app↔worker protocol checks,
+  embedded-mode run and harness runs (read-only against the real app +
+  worker + local PG, simulated runner image, negative cases) are
+  recorded with the S1–S45 status and remaining blockers in
+  [docs/whatsapp-web-baileys-verification.md](./whatsapp-web-baileys-verification.md#local-verification-status-phase-19).
 
 ## Dependency pinning and upgrade cadence
 
@@ -707,15 +807,17 @@ applied and a real WhatsApp number; they are not covered by CI.
   `unsupported` path is a queued broadcast row of kind `media` or
   `interactive` (the app does not enqueue those kinds today).
 - **Session did not auto-resume after a restart** — if the previous
-  process stopped ungracefully (crash, SIGKILL, or an embedded app
-  restart inside the lease TTL), the `whatsapp_sessions` lease can
-  still be held by the old worker: `resumeAll` logs `session resume
-  skipped` (`Another worker instance holds this session lease`) and
-  does not retry. Wait for `WHATSAPP_SESSION_LEASE_SECONDS` to expire
-  and click **Restart**/**Connect**, or restart the process again after
-  the lease expires. Graceful stops (`docker compose restart`/`stop`)
-  release the lease immediately in the dedicated worker; the embedded
-  runtime currently has no SIGTERM stop hook.
+  process stopped ungracefully (crash, SIGKILL, or a container killed
+  before `stop_grace_period`), the `whatsapp_sessions` lease can still
+  be held by the old worker: `resumeAll` logs `session resume skipped`
+  (`Another worker instance holds this session lease`) and the
+  reconcile loop retries every 15 s, claiming and resuming the session
+  as soon as the lease expires (`WHATSAPP_SESSION_LEASE_SECONDS`,
+  default 90 s) — no manual Restart/Connect is needed unless the
+  session ends in a terminal state. Graceful stops
+  (`docker compose restart`/`stop`) release the lease immediately for
+  both the dedicated worker and the embedded runtime (shutdown hooks
+  in `src/instrumentation-node.ts`).
 - **`baileys_error` (400/409/502)** — the worker rejected the send; 409
   means another worker holds the session lease, 400 a bad request. The
   error details and `baileys-errors.ts` explain the provider code.

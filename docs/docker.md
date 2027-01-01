@@ -67,9 +67,12 @@ vars; no database container is included.
 - The WhatsApp Web worker has its own internal `GET /health` endpoint
   (on `WHATSAPP_WORKER_PORT`, default 3100, never published). It
   requires the shared `WHATSAPP_WORKER_SECRET` and returns the worker
-  id, auth-store backend, session count and uptime. The Compose
-  healthcheck calls it with the secret; `docker compose ps` shows the
-  `worker` container as `healthy` only when the worker can answer.
+  id, auth-store backend, in-memory session count, per-account
+  `sessionSummaries` (status, phone, push name, last disconnect/error —
+  no secrets), `queue` counts (`queued`, `processing`, `failed`,
+  `oldestQueuedAgeMs` or `null`) and uptime. The Compose healthcheck
+  calls it with the secret; `docker compose ps` shows the `worker`
+  container as `healthy` only when the worker can answer.
 
 ## Build-time vs runtime variables
 
@@ -121,21 +124,32 @@ full operator guide.
   `whatsapp_auth_creds` / `whatsapp_auth_keys` using `ENCRYPTION_KEY` /
   `ENCRYPTION_KEYS`. The worker refuses to boot when neither is
   configured.
-- **Pacing** — `WHATSAPP_SEND_RATE_PER_SEC` (default `1`) and
-  `WHATSAPP_SEND_BURST` (default `3`) bound the per-account outbound
-  queue. Broadcasts for Baileys accounts are queued and paced by the
-  worker.
+- **Pacing and durability** — `WHATSAPP_SEND_RATE_PER_SEC` (default
+  `1`) and `WHATSAPP_SEND_BURST` (default `3`) bound the per-account
+  outbound queue. Broadcasts for Baileys accounts are queued and paced
+  by the worker. Inbound events persist in `whatsapp_inbound_events`
+  before delivery, message protocol data persists encrypted in
+  `whatsapp_message_cache`, and unresolved reactions persist in
+  `whatsapp_pending_reactions`; tune them with
+  `WHATSAPP_MESSAGE_CACHE_TTL_HOURS`, `WHATSAPP_MESSAGE_CACHE_MAX_ROWS`,
+  `WHATSAPP_MESSAGE_CACHE_MAX_BYTES`,
+  `WHATSAPP_MESSAGE_CACHE_CLEANUP_MS`, `WHATSAPP_MEDIA_CONCURRENCY`
+  (bounded parallel inbound media, default 3) and
+  `WHATSAPP_PENDING_REACTION_SWEEP_MS` (see `.env.example`).
 - **Healthcheck** — Compose calls `GET /health` on `127.0.0.1:3100`
   with the shared secret; `docker compose ps` shows the worker
   unhealthy if it cannot answer. The endpoint returns the worker id,
-  auth-store backend, session count and uptime — never credentials or
-  the pairing QR.
+  auth-store backend, session count, per-account session summaries and
+  queue counts — never credentials or the pairing QR.
 - **Single instance** — run one worker replica. A database lease in
   `whatsapp_sessions` (`WHATSAPP_SESSION_LEASE_SECONDS`, default `90`)
   stops two workers from owning the same account (the loser logs a
   conflict warning), but replicas only add contention. On SIGTERM the
-  worker closes sockets without logging out and releases its leases, so
-  the next start reconnects without a new QR.
+  worker closes sockets without logging out, flushes queued events (up
+  to 10 s) and releases its leases, so the next start reconnects
+  without a new QR. Both Compose services set `stop_grace_period: 30s`
+  so Docker does not SIGKILL mid-shutdown; after an ungraceful stop the
+  session reconcile loop retries once the lease expires.
 - **Logs** — `docker compose logs -f worker`. Logs are structured JSON;
   the logger redacts credential-like keys and never prints the pairing
   QR or message bodies. Use `WHATSAPP_WORKER_LOG_LEVEL=debug` only
@@ -151,17 +165,35 @@ same runtime inside the Next.js server process via `instrumentation.ts`:
   startup; a second app instance would race for the same account lease
   (and keep retrying), so scale-out deployments must use the dedicated
   `worker` service instead.
-- **No `WHATSAPP_APP_URL` needed.** Inbound events go straight to the
-  shared inbound pipeline in-process; the app calls the embedded
-  internal server at `http://127.0.0.1:${WHATSAPP_WORKER_PORT:-3100}`
-  unless `WHATSAPP_WORKER_URL` is set.
+- **No `WHATSAPP_APP_URL` needed.** Inbound events still persist to the
+  durable `whatsapp_inbound_events` outbox and are delivered in-process
+  to the shared inbound pipeline; the app calls the embedded internal
+  server at `http://127.0.0.1:${WHATSAPP_WORKER_PORT:-3100}` unless
+  `WHATSAPP_WORKER_URL` is set.
 - **Same requirements:** `WHATSAPP_WORKER_SECRET` and an auth store
   (`SUPABASE_DB_URL` or `ENCRYPTION_KEY`) are still required.
 - **Do not combine** with the `worker` service for the same account.
+- **Compose:** the app service pins `WHATSAPP_WORKER_URL` to
+  `http://worker:3100`. For embedded mode on a single Compose service
+  (no `worker`), override it to `http://127.0.0.1:3100` (for example
+  with a `docker-compose.override.yml` or `docker compose run -e
+  WHATSAPP_WORKER_URL=http://127.0.0.1:3100`). On SIGTERM/SIGINT the
+  embedded runtime's shutdown hooks close sockets, flush events and
+  release session leases; the app service keeps a 30 s grace period
+  for this.
 
-Apply migrations `075`–`081` before starting this version; see
+Apply every pending migration in `supabase/migrations/` (the WhatsApp
+Web set is `075`–`089`) before starting this version; see
 `docs/whatsapp-web-baileys.md` for the full deployment, wiring status
 and manual verification checklist.
+
+The app image also contains the live-verification harness
+(`scripts/verify-whatsapp-web.mjs`), so it can be run from inside the
+running app container against the internal worker network:
+
+```bash
+docker compose exec app node scripts/verify-whatsapp-web.mjs --app-url http://localhost:3000
+```
 
 ## Plain Docker (no Compose)
 

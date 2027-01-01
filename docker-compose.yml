@@ -32,6 +32,10 @@ services:
     ports:
       - '${HOST_PORT:-3000}:3000'
     restart: unless-stopped
+    # Embedded-worker shutdown flushes events and releases session
+    # leases (worker/embedded.ts); give it more than Docker's 10 s default
+    # before SIGKILL.
+    stop_grace_period: 30s
     healthcheck:
       test:
         [
@@ -78,6 +82,10 @@ services:
       app:
         condition: service_healthy
     restart: unless-stopped
+    # Graceful SIGTERM stops sockets, flushes the event sink (up to 10 s)
+    # and releases session leases. Docker's default 10 s stop timeout
+    # would SIGKILL mid-shutdown; allow the full drain.
+    stop_grace_period: 30s
     healthcheck:
       test:
         [

@@ -49,6 +49,10 @@ RUN addgroup -S nextjs && adduser -S nextjs -G nextjs
 COPY --from=builder --chown=nextjs:nextjs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nextjs /app/.next/static ./.next/static
 COPY --from=builder --chown=nextjs:nextjs /app/public ./public
+# Live-verification harness, run inside the app container against the
+# internal worker network:
+#   docker compose exec app node scripts/verify-whatsapp-web.mjs
+COPY --from=builder --chown=nextjs:nextjs /app/scripts/verify-whatsapp-web.mjs ./scripts/verify-whatsapp-web.mjs
 
 USER nextjs
 EXPOSE 3000

@@ -25,13 +25,18 @@ for architecture and disconnect codes see the
 ## 1. Apply migrations
 
 Apply all pending migrations before restarting on the new build
-(`supabase db push` or your migration pipeline). The relevant ones are
-`075`–`081` (provider columns, sessions, auth state, commands/queue,
-local templates, messages key, contact identity). Confirm
-`whatsapp_config.provider`, `whatsapp_sessions`,
-`whatsapp_session_commands`, `whatsapp_outbound_queue` and the
-`whatsapp_auth` schema exist (queries in the
-[runbook §3.1](whatsapp-web-baileys-rollout.md#31-migrations)); the
+(`supabase db push` or your migration pipeline). The WhatsApp Web
+migrations are `075`–`089` (provider columns, sessions, auth state,
+commands/queue, local templates, messages key, contact identity,
+broadcast cancellation, durable inbound events, message cache, pending
+reactions, all-part template keys, queue links/kinds) and any later
+file in `supabase/migrations/` — see the
+[runbook §3.1](whatsapp-web-baileys-rollout.md#31-migrations) for the
+full list. Confirm `whatsapp_config.provider`, `whatsapp_sessions`,
+`whatsapp_session_commands`, `whatsapp_outbound_queue`,
+`whatsapp_inbound_events`, `whatsapp_message_cache`,
+`whatsapp_pending_reactions`, `contact_identities` and the
+`whatsapp_auth` schema exist (queries in the runbook); the
 verification harness checks them too once the app and worker are up.
 
 ## 2. Configure environment variables
@@ -65,7 +70,13 @@ Optional tuning (defaults are conservative):
 `WHATSAPP_SEND_RATE_PER_SEC=1`, `WHATSAPP_SEND_BURST=3`,
 `WHATSAPP_SESSION_LEASE_SECONDS=90`, `WHATSAPP_WORKER_LOG_LEVEL=info`,
 `WHATSAPP_AUTH_SCHEMA=whatsapp_auth`, `WHATSAPP_COMMAND_POLL_MS=2000`,
-`WHATSAPP_QUEUE_POLL_MS=1000`, `WHATSAPP_EVENT_MAX_ATTEMPTS=5`.
+`WHATSAPP_QUEUE_POLL_MS=1000`, `WHATSAPP_EVENT_MAX_ATTEMPTS=5`,
+`WHATSAPP_MESSAGE_CACHE_TTL_HOURS=168`,
+`WHATSAPP_MESSAGE_CACHE_MAX_ROWS=2000`,
+`WHATSAPP_MESSAGE_CACHE_MAX_BYTES=26214400`,
+`WHATSAPP_MESSAGE_CACHE_CLEANUP_MS=300000`,
+`WHATSAPP_MEDIA_CONCURRENCY=3`,
+`WHATSAPP_PENDING_REACTION_SWEEP_MS=60000`.
 Meta variables (`META_APP_SECRET` etc.) stay required while any
 `cloud_api` account exists.
 
@@ -95,7 +106,9 @@ docker compose exec app node scripts/verify-whatsapp-web.mjs --app-url http://lo
 ```
 
 `worker.health` should report `200 ok`, the active auth store
-(`postgres` or `supabase-encrypted`) and the session count. For local
+(`postgres` or `supabase-encrypted`), the session count, per-account
+session summaries and queue counts (queued/processing/failed/oldest
+queued age). For local
 (non-Docker) development the worker can be built and started with
 `npm run worker:build && npm run worker:start` (or `npm run worker:dev`),
 with `WHATSAPP_APP_URL=http://localhost:3000` and
@@ -104,11 +117,13 @@ with `WHATSAPP_WORKER_URL=http://127.0.0.1:3100`.
 
 > **Single-process hosting (no second container):** set
 > `ENABLE_EMBEDDED_WHATSAPP_WORKER=true` on the app instead and leave
-> `WHATSAPP_WORKER_URL` unset — the app runs the same worker in-process
-> on `127.0.0.1:3100`. This is **single-replica only**: never run it
-> alongside the worker service or a second app replica (duplicate
-> sockets trigger `440 conflict`). Watch the startup warning in the app
-> logs.
+> `WHATSAPP_WORKER_URL` unset outside Compose — the app runs the same
+> worker in-process on `127.0.0.1:3100`. In Compose (app service only)
+> set `WHATSAPP_WORKER_URL=http://127.0.0.1:3100` because the Compose
+> app service pins it to `http://worker:3100`. This is **single-replica
+> only**: never run it alongside the worker service or a second app
+> replica (duplicate sockets trigger `440 conflict`). Watch the startup
+> warning in the app logs.
 
 ## 4. Pair the first number
 
@@ -154,10 +169,10 @@ inbox, and run the soak checklist in the
 on the test number before switching any customer account.
 
 Everything executable without a Docker daemon or a real phone — image
-recipe simulation, migrations replay, worker/auth-store/protocol checks,
-embedded fallback, harness runs and the per-item S1–S34 status — is
-recorded in
-[whatsapp-web-baileys-verification.md](whatsapp-web-baileys-verification.md#local-verification-status-phase-10).
+recipe simulation, 87-migration replay + DB drills,
+worker/auth-store/protocol checks, embedded fallback, harness runs and
+the per-item S1–S45 status — is recorded in
+[whatsapp-web-baileys-verification.md](whatsapp-web-baileys-verification.md#local-verification-status-phase-19).
 
 ## 6. Rollback in one step
 

@@ -30,8 +30,8 @@ import {
   resolveAuditUserId,
   ContactError,
   contactErrorCode,
-  contactSearchFilter,
 } from '@/lib/api/v1/contacts';
+import { contactSearchFilter } from '@/lib/contacts/search-filter';
 
 export async function GET(request: Request) {
   try {

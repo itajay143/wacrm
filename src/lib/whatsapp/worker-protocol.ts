@@ -195,43 +195,9 @@ export interface WorkerQueueStats {
   oldestQueuedAgeMs: number | null
 }
 
-export interface WorkerHealthResponse {
-  ok: true
-  workerId: string
-  authStore: 'postgres' | 'supabase-encrypted'
-  embedded: boolean
-  /** Number of sessions held in memory by this worker. */
-  sessions: number
-  /** Per-account session summaries held in memory by this worker. */
-  sessionSummaries: WorkerSessionSummary[]
-  /** Outbound queue counts, or null when the database could not be read. */
-  queue: WorkerQueueStats | null
-  uptimeSeconds: number
-}
-
 export interface WorkerSessionStatusResponse {
   ok: true
   session: WorkerSessionSnapshot
-}
-
-export interface WorkerSendResponse {
-  ok: true
-  result: WorkerSendResult
-}
-
-export interface WorkerSessionCommandResponse {
-  ok: true
-  session: WorkerSessionSnapshot
-}
-
-/** Body accepted by the app's internal inbound-events route. */
-export interface WorkerInboundEventsRequest {
-  events: unknown[]
-}
-
-export interface WorkerInboundEventsResponse {
-  ok: true
-  processed: number
 }
 
 export function isSessionStatus(value: unknown): value is SessionStatus {

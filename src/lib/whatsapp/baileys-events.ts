@@ -46,8 +46,6 @@ import { isIgnoredInboundChatJid } from './jid'
 import { normalizeProviderMessageKey, providerKeyFromContextInfo } from './message-keys'
 import { resolveBaileysIdentity } from './wa-identity'
 
-export { normalizeBaileysStatusEvents } from './baileys-status'
-
 export interface BaileysMessageKeyLike {
   remoteJid?: string | null
   fromMe?: boolean | null

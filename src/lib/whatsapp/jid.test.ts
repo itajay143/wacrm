@@ -14,9 +14,9 @@ import {
   lidUserFromJid,
   normalizeJid,
   parseJid,
-  phoneFromJid,
   resolveContactSendJid,
 } from './jid'
+import { phoneFromJid } from './phone-utils'
 
 const PN = '15551230000@s.whatsapp.net'
 const PN_DEVICE = '15551230000:12@s.whatsapp.net'

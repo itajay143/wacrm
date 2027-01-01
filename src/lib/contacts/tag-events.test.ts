@@ -13,11 +13,8 @@ vi.mock('@/lib/automations/engine', () => ({
   runAutomationsForTrigger: mocks.dispatch,
 }));
 
-import {
-  addContactTagAndDispatch,
-  getTagChainDepth,
-  MAX_TAG_CHAIN_DEPTH,
-} from './tag-events';
+import { addContactTagAndDispatch } from './tag-events';
+import { getTagChainDepth, MAX_TAG_CHAIN_DEPTH } from './tag-chain';
 
 const base = {
   db: {} as never,

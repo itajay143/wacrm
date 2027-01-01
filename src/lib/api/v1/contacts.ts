@@ -306,5 +306,3 @@ export async function getContactById(
   if (error || !data) return null;
   return serializeContact(data as Record<string, unknown>);
 }
-
-export { contactSearchFilter } from '@/lib/contacts/search-filter';

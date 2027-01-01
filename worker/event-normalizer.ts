@@ -27,16 +27,16 @@ import type {
 import type { InteractiveMessagePayload } from '../src/lib/whatsapp/interactive'
 import {
   normalizeBaileysReactionBatch,
-  normalizeBaileysStatusEvents,
   normalizeBaileysUpsert,
   type BaileysEventContext,
   type BaileysMediaResolution,
   type BaileysMessageLike,
   type BaileysReactionLike,
 } from '../src/lib/whatsapp/baileys-events'
-import type {
-  BaileysMessageUpdateLike,
-  BaileysReceiptUpdateLike,
+import {
+  normalizeBaileysStatusEvents,
+  type BaileysMessageUpdateLike,
+  type BaileysReceiptUpdateLike,
 } from '../src/lib/whatsapp/baileys-status'
 import {
   getBaileysContentKey,

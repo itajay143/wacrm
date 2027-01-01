@@ -179,7 +179,6 @@ const DEFAULT_MEDIA_DOWNLOAD_TIMEOUT_MS = 60_000
 const DEFAULT_MEDIA_DOWNLOAD_RETRY_DELAY_MS = 500
 
 const PN_SUFFIX = '@s.whatsapp.net'
-const LID_SUFFIX = '@lid'
 
 export function resolveRecipientJid(to: string): string {
   const trimmed = (to ?? '').trim()
@@ -1962,5 +1961,3 @@ export function parseStoredMessageKey(value: unknown): ProviderMessageKey | null
   if (typeof record.participant === 'string') key.participant = record.participant
   return key
 }
-
-export { LID_SUFFIX, PN_SUFFIX }

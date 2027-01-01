@@ -2,8 +2,6 @@ import { supabaseAdmin } from './admin-client'
 import { runAutomationsForTrigger } from './engine'
 import { isScheduleDue } from './schedule'
 
-export { isScheduleDue } from './schedule'
-
 const MINUTE_MS = 60_000
 
 /**

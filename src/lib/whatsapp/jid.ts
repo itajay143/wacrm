@@ -21,8 +21,6 @@
 
 import { isValidE164, normalizePhone, phoneFromJid } from './phone-utils'
 
-export { phoneFromJid } from './phone-utils'
-
 export type JidKind =
   | 'pn'
   | 'lid'

@@ -15,16 +15,27 @@
  *   never logged and never written to the session row; snapshots include
  *   it only while the session is pairing.
  * - `creds.update` persists through the auth store's `saveCreds`.
- * - Messages flow to the event sink (normalized, text only in Phase 2).
+ * - Inbound: `messages.upsert` (media persisted to `chat-media` first),
+ *   `messages.reaction`, `messages.update` and `message-receipt.update`
+ *   are normalized through the shared Phase 3 translation module and
+ *   published to the app's shared inbound pipeline.
+ * - Outbound: text (with quotes), media (bytes from storage / guarded
+ *   URL fetch), templates (local render → parts), interactive
+ *   buttons/lists (native + numbered fallback), reactions (target key)
+ *   and typing presence, with Baileys errors mapped onto the stored
+ *   `{ code, title, details }` failure shape.
  */
 
 import makeWASocket, {
   Browsers,
   DisconnectReason,
+  type AnyMessageContent,
   type BaileysEventMap,
   type ConnectionState,
+  type DownloadMediaMessageContext,
   type LoginFailure,
   type UserFacingSocketConfig,
+  type WAMessage,
   type WAMessageKey,
   type WASocket,
 } from 'baileys'
@@ -33,15 +44,37 @@ import type {
   NormalizedInboundEvent,
   ProviderMessageKey,
 } from '../src/lib/whatsapp/events'
+import type { InteractiveMessagePayload } from '../src/lib/whatsapp/interactive'
+import type { MessageTemplate } from '../src/types'
 import type {
   SessionStatus,
   WorkerSessionSnapshot,
   WorkerSendResult,
 } from '../src/lib/whatsapp/worker-protocol'
+import { explainDisconnectReason } from '../src/lib/whatsapp/baileys-errors'
+import {
+  buildBaileysInteractiveContent,
+  buildNumberedInteractiveFallback,
+} from '../src/lib/whatsapp/baileys-interactive'
+import { normalizeJid } from '../src/lib/whatsapp/jid'
+import { normalizeProviderMessageKey } from '../src/lib/whatsapp/message-keys'
+import { renderTemplate, type RenderTemplateInput } from '../src/lib/whatsapp/template-render'
 import type { OpenedAuthState, WorkerAuthStore } from './auth-store'
-import { WorkerError } from './errors'
-import { normalizeMessagesUpsert } from './event-normalizer'
+import { sendFailureError, WorkerError } from './errors'
+import {
+  normalizeMessagesUpsert,
+  normalizeReactionEvents,
+  normalizeStatusEvents,
+  quotedNumericReplyStanzaId,
+} from './event-normalizer'
 import { createBaileysLogger, type WorkerLogger } from './logger'
+import {
+  persistBaileysInboundMedia,
+  type BaileysInboundMediaResult,
+  type BaileysMediaStorage,
+  type OutboundMediaKind,
+  type OutboundMediaResult,
+} from './media'
 import { DEFAULT_QR_TTL_MS, QrStore } from './qr'
 
 export interface SessionPersistPatch {
@@ -69,6 +102,30 @@ export interface BaileysSessionDeps {
     accountId: string,
     providerMessageId: string
   ): Promise<ProviderMessageKey | null>
+  /** Storage used to persist inbound media to `chat-media`. */
+  inboundMediaStorage?: BaileysMediaStorage | null
+  /** Test seam: overrides Baileys' `downloadMediaMessage` for inbound media. */
+  downloadInboundMedia?: (
+    message: WAMessage,
+    context: DownloadMediaMessageContext
+  ) => Promise<Uint8Array | Buffer>
+  /** Stored `interactive_payload` of a quoted message (numbered replies). */
+  lookupQuotedInteractivePayload?(
+    accountId: string,
+    stanzaId: string
+  ): Promise<InteractiveMessagePayload | null>
+  /** Resolve outbound media links to bytes (storage download / SSRF-guarded fetch). */
+  loadOutboundMedia?(args: {
+    accountId: string
+    link: string
+    kind: OutboundMediaKind
+  }): Promise<OutboundMediaResult>
+  /** Reload a local template row when a send request carries no snapshot. */
+  loadTemplate?(args: {
+    accountId: string
+    name: string
+    language?: string
+  }): Promise<MessageTemplate | null>
   makeSocket?: (config: UserFacingSocketConfig) => WASocket
   now?: () => number
   random?: () => number
@@ -170,6 +227,11 @@ export class BaileysSession {
   private readonly publishEvents: (events: NormalizedInboundEvent[]) => void
   private readonly persist: (patch: SessionPersistPatch) => Promise<void>
   private readonly lookupMessageKey?: BaileysSessionDeps['lookupMessageKey']
+  private readonly inboundMediaStorage: BaileysMediaStorage | null
+  private readonly downloadInboundMedia?: BaileysSessionDeps['downloadInboundMedia']
+  private readonly lookupQuotedInteractivePayload?: BaileysSessionDeps['lookupQuotedInteractivePayload']
+  private readonly loadOutboundMedia?: BaileysSessionDeps['loadOutboundMedia']
+  private readonly loadTemplate?: BaileysSessionDeps['loadTemplate']
   private readonly makeSocket: (config: UserFacingSocketConfig) => WASocket
   private readonly now: () => number
   private readonly random: () => number
@@ -197,6 +259,7 @@ export class BaileysSession {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private started = false
   private loginFailure: LoginFailure | null = null
+  private inboundChain: Promise<void> = Promise.resolve()
 
   constructor(deps: BaileysSessionDeps) {
     this.accountId = deps.accountId
@@ -207,6 +270,11 @@ export class BaileysSession {
     this.publishEvents = deps.publishEvents
     this.persist = deps.persistSession
     this.lookupMessageKey = deps.lookupMessageKey
+    this.inboundMediaStorage = deps.inboundMediaStorage ?? null
+    this.downloadInboundMedia = deps.downloadInboundMedia
+    this.lookupQuotedInteractivePayload = deps.lookupQuotedInteractivePayload
+    this.loadOutboundMedia = deps.loadOutboundMedia
+    this.loadTemplate = deps.loadTemplate
     this.makeSocket = deps.makeSocket ?? ((config) => makeWASocket(config))
     this.now = deps.now ?? (() => Date.now())
     this.random = deps.random ?? (() => Math.random())
@@ -328,8 +396,31 @@ export class BaileysSession {
       void this.saveCreds()
     })
     ev.on('messages.upsert', (upsert: BaileysEventMap['messages.upsert']) => {
-      this.handleMessagesUpsert(upsert)
+      this.enqueueInbound(() => this.handleMessagesUpsert(upsert))
     })
+    ev.on('messages.reaction', (reactions: BaileysEventMap['messages.reaction']) => {
+      this.handleReactions(reactions)
+    })
+    ev.on('messages.update', (updates: BaileysEventMap['messages.update']) => {
+      this.handleStatusUpdates({ updates })
+    })
+    ev.on(
+      'message-receipt.update',
+      (receipts: BaileysEventMap['message-receipt.update']) => {
+        this.handleStatusUpdates({ receipts })
+      }
+    )
+  }
+
+  private enqueueInbound(task: () => Promise<void>): void {
+    this.inboundChain = this.inboundChain
+      .then(task)
+      .catch((err) => {
+        this.logger.error('inbound event handling failed', {
+          accountId: this.accountId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
   }
 
   private async saveCreds(): Promise<void> {
@@ -344,12 +435,71 @@ export class BaileysSession {
     }
   }
 
-  private handleMessagesUpsert(upsert: BaileysEventMap['messages.upsert']): void {
+  private async handleMessagesUpsert(
+    upsert: BaileysEventMap['messages.upsert']
+  ): Promise<void> {
     try {
+      if (upsert?.type && upsert.type !== 'notify') return
+      const mediaByMessageId: Record<string, BaileysInboundMediaResult> = {}
+      const quotedInteractivePayloadByStanzaId: Record<
+        string,
+        InteractiveMessagePayload
+      > = {}
+      const messages = Array.isArray(upsert?.messages) ? upsert.messages : []
+      const downloadContext: DownloadMediaMessageContext = {
+        reuploadRequest: (message: WAMessage) =>
+          this.sock
+            ? this.sock.updateMediaMessage(message)
+            : Promise.resolve(message),
+        logger: createBaileysLogger(
+          this.logger.child('media')
+        ) as unknown as DownloadMediaMessageContext['logger'],
+      }
+
+      for (const message of messages) {
+        const key = message?.key
+        if (!key?.id || key.fromMe) continue
+
+        if (this.inboundMediaStorage) {
+          const media = await persistBaileysInboundMedia({
+            message,
+            accountId: this.accountId,
+            storage: this.inboundMediaStorage,
+            download: this.downloadInboundMedia
+              ? (msg) => this.downloadInboundMedia!(msg, downloadContext)
+              : undefined,
+            downloadContext,
+            logger: this.logger,
+            now: this.now,
+          })
+          if (media) mediaByMessageId[key.id] = media
+        }
+
+        const stanzaId = quotedNumericReplyStanzaId(message)
+        if (stanzaId && this.lookupQuotedInteractivePayload) {
+          try {
+            const payload = await this.lookupQuotedInteractivePayload(
+              this.accountId,
+              stanzaId
+            )
+            if (payload) {
+              quotedInteractivePayloadByStanzaId[stanzaId] = payload
+            }
+          } catch (err) {
+            this.logger.warn('quoted interactive payload lookup failed', {
+              accountId: this.accountId,
+              error: err instanceof Error ? err.message : String(err),
+            })
+          }
+        }
+      }
+
       const events = normalizeMessagesUpsert(upsert, {
         accountId: this.accountId,
         configOwnerUserId: this.configOwnerUserId,
         nowMs: this.now,
+        mediaByMessageId,
+        quotedInteractivePayloadByStanzaId,
       })
       if (events.length > 0) {
         this.logger.info('inbound messages normalized', {
@@ -360,6 +510,54 @@ export class BaileysSession {
       }
     } catch (err) {
       this.logger.error('messages.upsert normalization failed', {
+        accountId: this.accountId,
+        error: err,
+      })
+    }
+  }
+
+  private handleReactions(
+    reactions: BaileysEventMap['messages.reaction']
+  ): void {
+    try {
+      const events = normalizeReactionEvents(reactions, {
+        accountId: this.accountId,
+        configOwnerUserId: this.configOwnerUserId,
+        nowMs: this.now,
+      })
+      if (events.length > 0) {
+        this.logger.info('inbound reactions normalized', {
+          accountId: this.accountId,
+          count: events.length,
+        })
+        this.publishEvents(events)
+      }
+    } catch (err) {
+      this.logger.error('messages.reaction normalization failed', {
+        accountId: this.accountId,
+        error: err,
+      })
+    }
+  }
+
+  private handleStatusUpdates(
+    args: Parameters<typeof normalizeStatusEvents>[0]
+  ): void {
+    try {
+      const events = normalizeStatusEvents(args, {
+        accountId: this.accountId,
+        configOwnerUserId: this.configOwnerUserId,
+        nowMs: this.now,
+      })
+      if (events.length > 0) {
+        this.logger.info('inbound status updates normalized', {
+          accountId: this.accountId,
+          count: events.length,
+        })
+        this.publishEvents(events)
+      }
+    } catch (err) {
+      this.logger.error('message status normalization failed', {
         accountId: this.accountId,
         error: err,
       })
@@ -496,6 +694,15 @@ export class BaileysSession {
   ): Promise<void> {
     this.lastDisconnectCode = code
     const failureMessage = loginFailureMessage(loginFailure)
+    const explained = explainDisconnectReason(code, message)
+    this.deviceInfo = {
+      ...this.deviceInfo,
+      last_failure: {
+        code: explained.code,
+        title: explained.title,
+        details: explained.details,
+      },
+    }
 
     // Terminal: unlinked / logged out → clear auth state, prompt new QR.
     if (
@@ -525,6 +732,7 @@ export class BaileysSession {
         me_lid: null,
         phone_e164: null,
         push_name: null,
+        device_info: this.deviceInfo,
       })
       return
     }
@@ -546,6 +754,7 @@ export class BaileysSession {
         last_disconnect_code: code ?? 403,
         last_error: this.lastError,
         reconnect_attempts: this.reconnectAttempts,
+        device_info: this.deviceInfo,
       })
       return
     }
@@ -563,6 +772,7 @@ export class BaileysSession {
         last_disconnect_code: code,
         last_error: this.lastError,
         reconnect_attempts: this.reconnectAttempts,
+        device_info: this.deviceInfo,
       })
       return
     }
@@ -580,6 +790,7 @@ export class BaileysSession {
         last_disconnect_code: code,
         last_error: this.lastError,
         reconnect_attempts: this.reconnectAttempts,
+        device_info: this.deviceInfo,
       })
       return
     }
@@ -598,6 +809,7 @@ export class BaileysSession {
         last_disconnect_code: code,
         last_error: this.lastError,
         reconnect_attempts: this.reconnectAttempts,
+        device_info: this.deviceInfo,
       })
       return
     }
@@ -612,6 +824,7 @@ export class BaileysSession {
         last_disconnect_code: code,
         last_error: null,
         reconnect_attempts: this.reconnectAttempts,
+        device_info: this.deviceInfo,
       })
       this.scheduleReconnect(RESTART_REQUIRED_DELAY_MS)
       return
@@ -633,6 +846,7 @@ export class BaileysSession {
         last_disconnect_code: code,
         last_error: this.lastError,
         reconnect_attempts: this.reconnectAttempts,
+        device_info: this.deviceInfo,
       })
       return
     }
@@ -652,6 +866,7 @@ export class BaileysSession {
       last_disconnect_code: code,
       last_error: message,
       reconnect_attempts: this.reconnectAttempts,
+      device_info: this.deviceInfo,
     })
     this.scheduleReconnect(delay)
   }
@@ -850,29 +1065,58 @@ export class BaileysSession {
     return this.sock
   }
 
-  async sendText(input: {
-    to: string
-    text: string
-    contextMessageId?: string
-  }): Promise<WorkerSendResult> {
-    const sock = this.requireConnected()
-    if (!input.text) {
-      throw new WorkerError('bad_request', 'Message text is required')
+  private quoteContext(
+    contextKey: ProviderMessageKey | undefined,
+    contextMessageId: string | undefined,
+    chatJid: string
+  ): Record<string, unknown> | null {
+    if (contextKey) {
+      const key = normalizeProviderMessageKey(contextKey) ?? contextKey
+      if (!key.id || !key.remoteJid) return null
+      const chat = normalizeJid(chatJid) || chatJid
+      const keyRemote = normalizeJid(key.remoteJid) || key.remoteJid
+      const usesLid =
+        keyRemote.endsWith('@lid') ||
+        Boolean(key.participant?.endsWith('@lid')) ||
+        chat.endsWith('@lid')
+      let participant: string | undefined
+      if (key.fromMe) {
+        participant = usesLid
+          ? (this.meLid ?? this.meJid ?? undefined)
+          : (this.meJid ?? this.meLid ?? undefined)
+      } else {
+        participant = key.participant ?? key.remoteJid
+      }
+      const info: Record<string, unknown> = { stanzaId: key.id }
+      if (participant) {
+        info.participant = normalizeJid(participant) || participant
+      }
+      if (keyRemote && keyRemote !== chat) info.remoteJid = keyRemote
+      return info
     }
-    const jid = resolveRecipientJid(input.to)
-    let sent
-    try {
-      sent = await sock.sendMessage(jid, { text: input.text })
-    } catch (err) {
-      throw new WorkerError(
-        'send_failed',
-        err instanceof Error ? err.message : 'Failed to send message'
-      )
+    if (contextMessageId) {
+      const chat = normalizeJid(chatJid) || chatJid
+      return { stanzaId: contextMessageId, participant: chat }
     }
+    return null
+  }
+
+  private attachContext<T extends Record<string, unknown>>(
+    content: T,
+    contextInfo: Record<string, unknown> | null
+  ): T & { contextInfo?: Record<string, unknown> } {
+    if (!contextInfo) return content
+    return { ...content, contextInfo }
+  }
+
+  private resultFromSent(
+    sent: WAMessage | undefined,
+    jid: string
+  ): WorkerSendResult {
     if (!sent?.key?.id) {
       throw new WorkerError('send_failed', 'WhatsApp returned no message key')
     }
-    const key: WorkerSendResult['key'] = {
+    const key: NonNullable<WorkerSendResult['key']> = {
       remoteJid: sent.key.remoteJid ?? jid,
       id: sent.key.id,
       fromMe: Boolean(sent.key.fromMe),
@@ -882,55 +1126,106 @@ export class BaileysSession {
     return {
       providerMessageId: sent.key.id,
       key,
-      timestamp: Number.isFinite(ts) && ts > 0 ? ts : Math.floor(this.now() / 1000),
+      timestamp:
+        Number.isFinite(ts) && ts > 0 ? ts : Math.floor(this.now() / 1000),
     }
+  }
+
+  private async sendContent(
+    jid: string,
+    content: AnyMessageContent,
+    kind: 'send' | 'media' = 'send'
+  ): Promise<WorkerSendResult> {
+    const sock = this.requireConnected()
+    let sent: WAMessage | undefined
+    try {
+      sent = await sock.sendMessage(jid, content)
+    } catch (err) {
+      throw sendFailureError(err, 'Failed to send message', kind)
+    }
+    return this.resultFromSent(sent, jid)
+  }
+
+  async sendText(input: {
+    to: string
+    text: string
+    contextMessageId?: string
+    contextKey?: ProviderMessageKey
+  }): Promise<WorkerSendResult> {
+    this.requireConnected()
+    if (!input.text) {
+      throw new WorkerError('bad_request', 'Message text is required')
+    }
+    const jid = resolveRecipientJid(input.to)
+    const contextInfo = this.quoteContext(
+      input.contextKey,
+      input.contextMessageId,
+      jid
+    )
+    return this.sendContent(
+      jid,
+      this.attachContext({ text: input.text }, contextInfo) as AnyMessageContent,
+      'send'
+    )
   }
 
   async sendReaction(input: {
     to: string
     targetMessageId: string
     emoji: string
+    targetKey?: ProviderMessageKey
   }): Promise<WorkerSendResult> {
-    const sock = this.requireConnected()
+    this.requireConnected()
     const jid = resolveRecipientJid(input.to)
     if (!input.targetMessageId) {
       throw new WorkerError('bad_request', 'Target message id is required')
     }
-    let targetKey: ProviderMessageKey | null = null
-    if (this.lookupMessageKey) {
-      targetKey = await this.lookupMessageKey(this.accountId, input.targetMessageId)
+    const providedKey = input.targetKey
+      ? (normalizeProviderMessageKey(input.targetKey) ?? input.targetKey)
+      : null
+    let storedKey: ProviderMessageKey | null = null
+    if (!providedKey && this.lookupMessageKey) {
+      storedKey = await this.lookupMessageKey(
+        this.accountId,
+        input.targetMessageId
+      )
     }
-    const key: WAMessageKey = targetKey
-      ? {
-          remoteJid: targetKey.remoteJid,
-          id: targetKey.id,
-          fromMe: targetKey.fromMe,
-          participant: targetKey.participant,
-        }
-      : { remoteJid: jid, id: input.targetMessageId, fromMe: false }
-    let sent
+    let key: WAMessageKey
+    if (providedKey) {
+      key = {
+        remoteJid: providedKey.remoteJid,
+        id: providedKey.id,
+        fromMe: providedKey.fromMe,
+        ...(providedKey.participant
+          ? { participant: providedKey.participant }
+          : {}),
+      }
+    } else if (storedKey) {
+      key = {
+        remoteJid: storedKey.remoteJid,
+        id: storedKey.id,
+        fromMe: storedKey.fromMe,
+        participant: storedKey.participant,
+      }
+    } else {
+      key = { remoteJid: jid, id: input.targetMessageId, fromMe: false }
+    }
+    const sock = this.requireConnected()
+    let sent: WAMessage | undefined
     try {
       sent = await sock.sendMessage(jid, {
         react: { text: input.emoji, key },
       })
     } catch (err) {
-      throw new WorkerError(
-        'send_failed',
-        err instanceof Error ? err.message : 'Failed to send reaction'
-      )
+      throw sendFailureError(err, 'Failed to send reaction', 'send')
     }
-    const id = sent?.key?.id ?? ''
-    return {
-      providerMessageId: id,
-      key: sent?.key?.id
-        ? {
-            remoteJid: sent.key.remoteJid ?? jid,
-            id: sent.key.id,
-            fromMe: Boolean(sent.key.fromMe),
-          }
-        : undefined,
-      timestamp: Math.floor(this.now() / 1000),
+    if (!sent?.key?.id) {
+      return {
+        providerMessageId: '',
+        timestamp: Math.floor(this.now() / 1000),
+      }
     }
+    return this.resultFromSent(sent, jid)
   }
 
   async sendTyping(input: { to: string }): Promise<void> {
@@ -944,6 +1239,229 @@ export class BaileysSession {
         error: err instanceof Error ? err.message : String(err),
       })
     }
+  }
+
+  private async resolveOutboundMedia(input: {
+    link: string
+    kind: OutboundMediaKind
+  }): Promise<OutboundMediaResult> {
+    if (!this.loadOutboundMedia) {
+      throw new WorkerError(
+        'internal',
+        'Outbound media loader is not configured'
+      )
+    }
+    return this.loadOutboundMedia({
+      accountId: this.accountId,
+      link: input.link,
+      kind: input.kind,
+    })
+  }
+
+  private async sendMediaContent(
+    jid: string,
+    media: OutboundMediaResult,
+    kind: OutboundMediaKind,
+    options: {
+      caption?: string
+      filename?: string
+      contextInfo?: Record<string, unknown> | null
+      voiceNote?: boolean
+    } = {}
+  ): Promise<WorkerSendResult> {
+    const content: Record<string, unknown> = {}
+    if (kind === 'document') {
+      content.document = media.buffer
+      content.mimetype = media.mimetype || 'application/octet-stream'
+      const fileName = options.filename ?? media.fileName
+      if (fileName) content.fileName = fileName
+      if (options.caption) content.caption = options.caption
+    } else if (kind === 'audio') {
+      content.audio = media.buffer
+      if (media.mimetype) content.mimetype = media.mimetype
+      const ptt =
+        options.voiceNote ??
+        /^audio\/(ogg|opus)/i.test(media.mimetype ?? '')
+      if (ptt) content.ptt = true
+    } else {
+      content[kind] = media.buffer
+      if (media.mimetype) content.mimetype = media.mimetype
+      if (options.caption) content.caption = options.caption
+    }
+    if (options.contextInfo) content.contextInfo = options.contextInfo
+    return this.sendContent(
+      jid,
+      content as unknown as AnyMessageContent,
+      'media'
+    )
+  }
+
+  async sendMedia(input: {
+    to: string
+    kind: OutboundMediaKind
+    link: string
+    caption?: string
+    filename?: string
+    contextMessageId?: string
+    contextKey?: ProviderMessageKey
+  }): Promise<WorkerSendResult> {
+    this.requireConnected()
+    const jid = resolveRecipientJid(input.to)
+    const contextInfo = this.quoteContext(
+      input.contextKey,
+      input.contextMessageId,
+      jid
+    )
+    const media = await this.resolveOutboundMedia({
+      link: input.link,
+      kind: input.kind,
+    })
+    return this.sendMediaContent(jid, media, input.kind, {
+      caption: input.caption,
+      filename: input.filename,
+      contextInfo,
+    })
+  }
+
+  private canFallbackInteractive(err: unknown): boolean {
+    if (err instanceof WorkerError) {
+      if (err.code === 'not_connected') return false
+      if (err.message === 'WhatsApp returned no message key') return false
+    }
+    return true
+  }
+
+  private async sendInteractivePayload(
+    jid: string,
+    payload: InteractiveMessagePayload,
+    contextInfo: Record<string, unknown> | null
+  ): Promise<WorkerSendResult> {
+    const native = buildBaileysInteractiveContent(payload)
+    const nativeContent = this.attachContext(
+      native as unknown as Record<string, unknown>,
+      contextInfo
+    ) as unknown as AnyMessageContent
+    try {
+      return await this.sendContent(jid, nativeContent, 'send')
+    } catch (err) {
+      if (!this.canFallbackInteractive(err)) throw err
+      this.logger.warn(
+        'native interactive send failed; falling back to numbered text',
+        {
+          accountId: this.accountId,
+          kind: payload.kind,
+          failureCode: err instanceof WorkerError ? err.failure?.code ?? null : null,
+          error: err instanceof Error ? err.message : String(err),
+        }
+      )
+      const fallback = buildNumberedInteractiveFallback(payload)
+      const fallbackContent = this.attachContext(
+        { text: fallback.text },
+        contextInfo
+      ) as AnyMessageContent
+      return this.sendContent(jid, fallbackContent, 'send')
+    }
+  }
+
+  async sendInteractive(input: {
+    to: string
+    payload: InteractiveMessagePayload
+    contextMessageId?: string
+    contextKey?: ProviderMessageKey
+  }): Promise<WorkerSendResult> {
+    this.requireConnected()
+    const jid = resolveRecipientJid(input.to)
+    const contextInfo = this.quoteContext(
+      input.contextKey,
+      input.contextMessageId,
+      jid
+    )
+    return this.sendInteractivePayload(jid, input.payload, contextInfo)
+  }
+
+  async sendTemplate(input: {
+    to: string
+    templateName: string
+    language?: string
+    template: MessageTemplate | null
+    params?: string[]
+    messageParams?: RenderTemplateInput['messageParams']
+    contextMessageId?: string
+    contextKey?: ProviderMessageKey
+  }): Promise<WorkerSendResult> {
+    this.requireConnected()
+    const jid = resolveRecipientJid(input.to)
+    let template = input.template
+    if (!template && this.loadTemplate) {
+      template = await this.loadTemplate({
+        accountId: this.accountId,
+        name: input.templateName,
+        language: input.language,
+      })
+    }
+    if (!template) {
+      throw new WorkerError(
+        'bad_request',
+        `Template "${input.templateName}" is not available locally`
+      )
+    }
+    let rendered: ReturnType<typeof renderTemplate>
+    try {
+      rendered = renderTemplate({
+        template,
+        params: input.params,
+        messageParams: input.messageParams,
+      })
+    } catch (err) {
+      throw new WorkerError(
+        'bad_request',
+        err instanceof Error ? err.message : 'Template rendering failed'
+      )
+    }
+    let contextInfo = this.quoteContext(
+      input.contextKey,
+      input.contextMessageId,
+      jid
+    )
+    let firstResult: WorkerSendResult | null = null
+    for (const part of rendered.parts) {
+      let result: WorkerSendResult
+      if (part.type === 'media') {
+        const media = await this.resolveOutboundMedia({
+          link: part.link,
+          kind: part.kind,
+        })
+        result = await this.sendMediaContent(jid, media, part.kind, {
+          caption: part.caption,
+          filename: part.filename,
+          contextInfo,
+        })
+      } else if (part.type === 'text') {
+        result = await this.sendContent(
+          jid,
+          this.attachContext(
+            { text: part.text },
+            contextInfo
+          ) as AnyMessageContent,
+          'send'
+        )
+      } else {
+        const payload: InteractiveMessagePayload = {
+          kind: 'buttons',
+          body: part.bodyText,
+          ...(part.headerText ? { header: part.headerText } : {}),
+          ...(part.footerText ? { footer: part.footerText } : {}),
+          buttons: part.buttons,
+        }
+        result = await this.sendInteractivePayload(jid, payload, contextInfo)
+      }
+      contextInfo = null
+      if (!firstResult) firstResult = result
+    }
+    if (!firstResult) {
+      throw new WorkerError('bad_request', 'Template rendered no message parts')
+    }
+    return firstResult
   }
 }
 

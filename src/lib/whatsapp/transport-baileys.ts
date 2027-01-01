@@ -1,37 +1,79 @@
 /**
  * WhatsApp Web (Baileys) adapter for `WhatsAppTransport`.
  *
- * Single sends are executed synchronously through the worker's
- * authenticated internal RPC (`POST /internal/send`), which calls
- * `sock.sendMessage` and returns the Baileys message key. The key is
+ * Sends are executed synchronously through the worker's authenticated
+ * internal RPC (`POST /internal/send`), which resolves the recipient
+ * JID/LID, renders templates/interactive content and calls
+ * `sock.sendMessage`, returning the Baileys message key. The key is
  * persisted on the message row (`whatsapp_message_key`, migration 080)
  * by the shared send paths so later replies/reactions can address it.
  *
- * Phase 2 scope: text, reactions and typing. Media, templates and
- * interactive messages throw a typed `BaileysUnsupportedError` until
- * their phases land — never a silent fallback to the Meta Cloud API.
+ * Covers text (quoted contextKey), media (stored bytes / guarded URL
+ * fetch in the worker), templates (local `renderTemplate` parts),
+ * interactive buttons/lists (native payloads with numbered fallback),
+ * reactions (targetKey) and typing presence. Worker failures arrive as
+ * `BaileysTransportError` with the mapped `{ code, title, details }`
+ * failure (`baileys-errors.ts`), action and retryability attached.
  */
 
 import type { ProviderMessageKey } from './events'
+import type { InteractiveMessagePayload } from './interactive'
 import type {
   ProviderSendResult,
+  SendInteractiveButtonsInput,
+  SendInteractiveListInput,
+  SendMediaInput,
   SendReactionInput,
+  SendTemplateInput,
   SendTextInput,
   SendTypingInput,
   WhatsAppTransport,
 } from './transport'
 import { WorkerClientError, workerSend } from './worker-client'
-import type { WorkerSendRequest } from './worker-protocol'
+import type {
+  WorkerFailure,
+  WorkerSendRequest,
+} from './worker-protocol'
+
+export interface BaileysTransportErrorOptions {
+  failure?: WorkerFailure | null
+  action?: string | null
+  retryable?: boolean | null
+}
 
 export class BaileysTransportError extends Error {
   readonly code: string
   readonly httpStatus: number
+  readonly failure: WorkerFailure | null
+  readonly action: string | null
+  readonly retryable: boolean | null
 
-  constructor(code: string, message: string, httpStatus = 502) {
+  constructor(
+    code: string,
+    message: string,
+    httpStatus = 502,
+    options: BaileysTransportErrorOptions = {}
+  ) {
     super(message)
     this.name = 'BaileysTransportError'
     this.code = code
     this.httpStatus = httpStatus
+    this.failure = options.failure ?? null
+    this.action = options.action ?? null
+    this.retryable = options.retryable ?? null
+  }
+
+  /** Provider failure code (`messages.error_code` / broadcast error shape). */
+  get errorCode(): number | null {
+    return this.failure?.code ?? null
+  }
+
+  get errorTitle(): string | null {
+    return this.failure?.title ?? null
+  }
+
+  get errorDetails(): string | null {
+    return this.failure?.details ?? null
   }
 }
 
@@ -54,7 +96,11 @@ function mapWorkerError(err: unknown): never {
     else if (err.code === 'bad_request' || err.code === 'not_configured') status = 400
     else if (err.code === 'locked') status = 409
     else if (err.code === 'unsupported') status = 501
-    throw new BaileysTransportError(err.code, err.message, status)
+    throw new BaileysTransportError(err.code, err.message, status, {
+      failure: err.failure,
+      action: err.action,
+      retryable: err.retryable,
+    })
   }
   throw new BaileysTransportError(
     'baileys_error',
@@ -67,6 +113,27 @@ export interface BaileysTransportOptions {
   accountId: string
   /** Test seam: replaces the worker RPC call. */
   send?: typeof workerSend
+}
+
+function buttonsPayload(input: SendInteractiveButtonsInput): InteractiveMessagePayload {
+  return {
+    kind: 'buttons',
+    body: input.bodyText,
+    ...(input.headerText ? { header: input.headerText } : {}),
+    ...(input.footerText ? { footer: input.footerText } : {}),
+    buttons: input.buttons,
+  }
+}
+
+function listPayload(input: SendInteractiveListInput): InteractiveMessagePayload {
+  return {
+    kind: 'list',
+    body: input.bodyText,
+    button_label: input.buttonLabel,
+    ...(input.headerText ? { header: input.headerText } : {}),
+    ...(input.footerText ? { footer: input.footerText } : {}),
+    sections: input.sections,
+  }
 }
 
 export function createBaileysTransport(
@@ -108,33 +175,75 @@ export function createBaileysTransport(
         text: input.text,
       }
       if (input.contextMessageId) request.contextMessageId = input.contextMessageId
+      if (input.contextKey) request.contextKey = input.contextKey
       return execute(request)
     },
 
-    async sendMedia(): Promise<ProviderSendResult> {
-      throw new BaileysUnsupportedError('Media messages')
+    async sendMedia(input: SendMediaInput) {
+      const request: WorkerSendRequest = {
+        accountId,
+        kind: 'media',
+        to: input.to,
+        mediaKind: input.kind,
+        link: input.link,
+      }
+      if (input.caption) request.caption = input.caption
+      if (input.filename) request.filename = input.filename
+      if (input.contextMessageId) request.contextMessageId = input.contextMessageId
+      if (input.contextKey) request.contextKey = input.contextKey
+      return execute(request)
     },
 
-    async sendTemplate(): Promise<ProviderSendResult> {
-      throw new BaileysUnsupportedError('Template messages')
+    async sendTemplate(input: SendTemplateInput) {
+      const request: WorkerSendRequest = {
+        accountId,
+        kind: 'template',
+        to: input.to,
+        templateName: input.templateName,
+        template: input.template ?? null,
+      }
+      if (input.language) request.language = input.language
+      if (input.params) request.params = input.params
+      if (input.messageParams) request.messageParams = input.messageParams
+      if (input.contextMessageId) request.contextMessageId = input.contextMessageId
+      if (input.contextKey) request.contextKey = input.contextKey
+      return execute(request)
     },
 
-    async sendInteractiveButtons(): Promise<ProviderSendResult> {
-      throw new BaileysUnsupportedError('Interactive buttons')
+    async sendInteractiveButtons(input: SendInteractiveButtonsInput) {
+      const request: WorkerSendRequest = {
+        accountId,
+        kind: 'interactive',
+        to: input.to,
+        payload: buttonsPayload(input),
+      }
+      if (input.contextMessageId) request.contextMessageId = input.contextMessageId
+      if (input.contextKey) request.contextKey = input.contextKey
+      return execute(request)
     },
 
-    async sendInteractiveList(): Promise<ProviderSendResult> {
-      throw new BaileysUnsupportedError('Interactive lists')
+    async sendInteractiveList(input: SendInteractiveListInput) {
+      const request: WorkerSendRequest = {
+        accountId,
+        kind: 'interactive',
+        to: input.to,
+        payload: listPayload(input),
+      }
+      if (input.contextMessageId) request.contextMessageId = input.contextMessageId
+      if (input.contextKey) request.contextKey = input.contextKey
+      return execute(request)
     },
 
     async sendReaction(input: SendReactionInput) {
-      return execute({
+      const request: WorkerSendRequest = {
         accountId,
         kind: 'reaction',
         to: input.to,
         targetMessageId: input.targetMessageId,
         emoji: input.emoji,
-      })
+      }
+      if (input.targetKey) request.targetKey = input.targetKey
+      return execute(request)
     },
 
     async sendTyping(input: SendTypingInput): Promise<void> {

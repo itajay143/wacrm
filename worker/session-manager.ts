@@ -13,6 +13,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 import type { NormalizedInboundEvent } from '../src/lib/whatsapp/events'
+import type { InteractiveMessagePayload } from '../src/lib/whatsapp/interactive'
+import type { MessageTemplate } from '../src/types'
 import type {
   SessionStatus,
   WorkerSendRequest,
@@ -20,10 +22,19 @@ import type {
   WorkerSessionSnapshot,
 } from '../src/lib/whatsapp/worker-protocol'
 import { isSessionStatus } from '../src/lib/whatsapp/worker-protocol'
+import { storedInteractivePayload } from '../src/lib/whatsapp/message-keys'
+import { resolveTemplateRow } from '../src/lib/whatsapp/template-body'
+import { resolveBaileysSendTarget } from '../src/lib/whatsapp/wa-identity'
 import type { WorkerAuthStore } from './auth-store'
 import type { WorkerConfig } from './config'
 import { WorkerError } from './errors'
 import type { WorkerLogger } from './logger'
+import {
+  loadOutboundMedia,
+  type BaileysMediaStorage,
+  type OutboundMediaResult,
+  type OutboundMediaStorage,
+} from './media'
 import {
   BaileysSession,
   parseStoredMessageKey,
@@ -60,6 +71,13 @@ export interface SessionManagerDeps {
   leaseSeconds?: number
   heartbeatIntervalMs?: number
   sessionFactory?: (args: BaileysSessionDeps) => BaileysSession
+  /** Test seams for media/template wiring. */
+  inboundMediaStorage?: BaileysMediaStorage | null
+  downloadInboundMedia?: BaileysSessionDeps['downloadInboundMedia']
+  loadOutboundMedia?: BaileysSessionDeps['loadOutboundMedia']
+  loadTemplate?: BaileysSessionDeps['loadTemplate']
+  lookupQuotedInteractivePayload?: BaileysSessionDeps['lookupQuotedInteractivePayload']
+  lookupMessageKey?: BaileysSessionDeps['lookupMessageKey']
 }
 
 function normalizeProvider(value: unknown): 'cloud_api' | 'baileys' {
@@ -106,6 +124,12 @@ export class SessionManager {
   private readonly leaseSeconds: number
   private readonly heartbeatIntervalMs: number
   private readonly sessionFactory: (args: BaileysSessionDeps) => BaileysSession
+  private readonly inboundMediaStorageOverride?: BaileysMediaStorage | null
+  private readonly inboundMediaDownloadOverride?: BaileysSessionDeps['downloadInboundMedia']
+  private readonly outboundMediaOverride?: BaileysSessionDeps['loadOutboundMedia']
+  private readonly templateLoaderOverride?: BaileysSessionDeps['loadTemplate']
+  private readonly quotedPayloadLookupOverride?: BaileysSessionDeps['lookupQuotedInteractivePayload']
+  private readonly messageKeyLookupOverride?: BaileysSessionDeps['lookupMessageKey']
 
   private readonly sessions = new Map<string, BaileysSession>()
   private readonly ownedLeases = new Set<string>()
@@ -125,6 +149,101 @@ export class SessionManager {
       deps.heartbeatIntervalMs ?? deps.config.heartbeatIntervalMs
     this.sessionFactory =
       deps.sessionFactory ?? ((args) => new BaileysSession(args))
+    this.inboundMediaStorageOverride = deps.inboundMediaStorage
+    this.inboundMediaDownloadOverride = deps.downloadInboundMedia
+    this.outboundMediaOverride = deps.loadOutboundMedia
+    this.templateLoaderOverride = deps.loadTemplate
+    this.quotedPayloadLookupOverride = deps.lookupQuotedInteractivePayload
+    this.messageKeyLookupOverride = deps.lookupMessageKey
+  }
+
+  private supabaseStorage(): BaileysMediaStorage | null {
+    const storage = (
+      this.supabase as unknown as {
+        storage?: { from?: unknown }
+      }
+    ).storage
+    if (!storage || typeof storage.from !== 'function') return null
+    return storage as unknown as BaileysMediaStorage
+  }
+
+  private supabaseOutboundStorage(): OutboundMediaStorage | null {
+    const storage = (
+      this.supabase as unknown as {
+        storage?: { from?: unknown }
+      }
+    ).storage
+    if (!storage || typeof storage.from !== 'function') return null
+    return storage as unknown as OutboundMediaStorage
+  }
+
+  private async lookupAccountForUser(userId: string): Promise<string | null> {
+    const { data, error } = await this.supabase
+      .from('profiles')
+      .select('account_id')
+      .eq('user_id', userId)
+      .maybeSingle()
+    if (error || !data) return null
+    const accountId = (data as { account_id?: unknown }).account_id
+    return typeof accountId === 'string' && accountId ? accountId : null
+  }
+
+  private async defaultLoadOutboundMedia(args: {
+    accountId: string
+    link: string
+    kind: Parameters<typeof loadOutboundMedia>[0]['kind']
+  }): Promise<OutboundMediaResult> {
+    return loadOutboundMedia({
+      ...args,
+      storage: this.supabaseOutboundStorage(),
+      lookupAccountForUser: (userId) => this.lookupAccountForUser(userId),
+    })
+  }
+
+  private async defaultLoadTemplate(args: {
+    accountId: string
+    name: string
+    language?: string
+  }): Promise<MessageTemplate | null> {
+    const resolved = await resolveTemplateRow(
+      this.supabase,
+      args.accountId,
+      args.name,
+      args.language
+    )
+    return resolved.row
+  }
+
+  private async lookupQuotedInteractivePayload(
+    accountId: string,
+    stanzaId: string
+  ): Promise<InteractiveMessagePayload | null> {
+    const providerId = stanzaId.trim()
+    if (!providerId) return null
+    const select = 'interactive_payload, conversations!inner(account_id)'
+    const byId = await this.supabase
+      .from('messages')
+      .select(select)
+      .eq('message_id', providerId)
+      .eq('conversations.account_id', accountId)
+      .limit(1)
+      .maybeSingle()
+    if (!byId.error && byId.data) {
+      return storedInteractivePayload(
+        byId.data as { interactive_payload?: unknown }
+      )
+    }
+    const byKey = await this.supabase
+      .from('messages')
+      .select(select)
+      .eq('whatsapp_message_key->>id', providerId)
+      .eq('conversations.account_id', accountId)
+      .limit(1)
+      .maybeSingle()
+    if (byKey.error || !byKey.data) return null
+    return storedInteractivePayload(
+      byKey.data as { interactive_payload?: unknown }
+    )
   }
 
   sessionCount(): number {
@@ -223,16 +342,30 @@ export class SessionManager {
     accountId: string,
     providerMessageId: string
   ) {
+    const select = 'whatsapp_message_key, conversations!inner(account_id)'
     const { data, error } = await this.supabase
       .from('messages')
-      .select('whatsapp_message_key, conversations!inner(account_id)')
+      .select(select)
       .eq('message_id', providerMessageId)
       .eq('conversations.account_id', accountId)
       .limit(1)
       .maybeSingle()
-    if (error || !data) return null
+    if (!error && data) {
+      const parsed = parseStoredMessageKey(
+        (data as { whatsapp_message_key?: unknown }).whatsapp_message_key
+      )
+      if (parsed) return parsed
+    }
+    const byKey = await this.supabase
+      .from('messages')
+      .select(select)
+      .eq('whatsapp_message_key->>id', providerMessageId)
+      .eq('conversations.account_id', accountId)
+      .limit(1)
+      .maybeSingle()
+    if (byKey.error || !byKey.data) return null
     return parseStoredMessageKey(
-      (data as { whatsapp_message_key?: unknown }).whatsapp_message_key
+      (byKey.data as { whatsapp_message_key?: unknown }).whatsapp_message_key
     )
   }
 
@@ -245,7 +378,22 @@ export class SessionManager {
       logger: this.logger.child('session'),
       publishEvents: this.publishEvents,
       persistSession: (patch) => this.persistSession(accountId, { ...patch }),
-      lookupMessageKey: (acct, id) => this.lookupMessageKey(acct, id),
+      lookupMessageKey:
+        this.messageKeyLookupOverride ??
+        ((acct, id) => this.lookupMessageKey(acct, id)),
+      inboundMediaStorage:
+        this.inboundMediaStorageOverride !== undefined
+          ? this.inboundMediaStorageOverride
+          : this.supabaseStorage(),
+      downloadInboundMedia: this.inboundMediaDownloadOverride,
+      lookupQuotedInteractivePayload:
+        this.quotedPayloadLookupOverride ??
+        ((acct, stanzaId) => this.lookupQuotedInteractivePayload(acct, stanzaId)),
+      loadOutboundMedia:
+        this.outboundMediaOverride ??
+        ((args) => this.defaultLoadOutboundMedia(args)),
+      loadTemplate:
+        this.templateLoaderOverride ?? ((args) => this.defaultLoadTemplate(args)),
       makeSocket: this.makeSocket,
       now: this.now,
       random: this.random,
@@ -398,6 +546,7 @@ export class SessionManager {
         to: request.to,
         text: request.text,
         contextMessageId: request.contextMessageId,
+        ...(request.contextKey ? { contextKey: request.contextKey } : {}),
       })
     }
     if (request.kind === 'reaction') {
@@ -405,6 +554,7 @@ export class SessionManager {
         to: request.to,
         targetMessageId: request.targetMessageId,
         emoji: request.emoji,
+        ...(request.targetKey ? { targetKey: request.targetKey } : {}),
       })
     }
     if (request.kind === 'typing') {
@@ -413,6 +563,37 @@ export class SessionManager {
         await session.sendTyping({ to })
       }
       return { providerMessageId: '' }
+    }
+    if (request.kind === 'media') {
+      return session.sendMedia({
+        to: request.to,
+        kind: request.mediaKind,
+        link: request.link,
+        caption: request.caption,
+        filename: request.filename,
+        contextMessageId: request.contextMessageId,
+        ...(request.contextKey ? { contextKey: request.contextKey } : {}),
+      })
+    }
+    if (request.kind === 'template') {
+      return session.sendTemplate({
+        to: request.to,
+        templateName: request.templateName,
+        language: request.language,
+        template: request.template,
+        params: request.params,
+        messageParams: request.messageParams,
+        contextMessageId: request.contextMessageId,
+        ...(request.contextKey ? { contextKey: request.contextKey } : {}),
+      })
+    }
+    if (request.kind === 'interactive') {
+      return session.sendInteractive({
+        to: request.to,
+        payload: request.payload,
+        contextMessageId: request.contextMessageId,
+        ...(request.contextKey ? { contextKey: request.contextKey } : {}),
+      })
     }
     throw new WorkerError('bad_request', 'Unsupported send request')
   }
@@ -434,16 +615,24 @@ export class SessionManager {
     if (!conversationId) return null
     const { data: conversation, error: convError } = await this.supabase
       .from('conversations')
-      .select('contact:contacts(phone)')
+      .select('contact:contacts(phone, wa_jid, wa_lid)')
       .eq('id', conversationId)
       .eq('account_id', accountId)
       .maybeSingle()
     if (convError || !conversation) return null
-    const contact = Array.isArray((conversation as { contact?: unknown }).contact)
-      ? ((conversation as { contact: Array<{ phone?: string | null }> }).contact[0])
-      : ((conversation as { contact?: { phone?: string | null } | null }).contact)
+    type ContactTarget = {
+      phone?: string | null
+      wa_jid?: string | null
+      wa_lid?: string | null
+    }
+    const rawContact = (conversation as { contact?: unknown }).contact
+    const contact: ContactTarget | null = Array.isArray(rawContact)
+      ? ((rawContact[0] as ContactTarget | undefined) ?? null)
+      : ((rawContact as ContactTarget | null) ?? null)
     const phone = contact?.phone?.replace(/[^\d]/g, '')
-    return phone && phone.length >= 5 ? phone : null
+    if (phone && phone.length >= 5) return phone
+    const resolved = resolveBaileysSendTarget(contact)
+    return resolved ? resolved.jid : null
   }
 
   async status(accountId: string): Promise<WorkerSessionSnapshot> {

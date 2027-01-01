@@ -557,3 +557,80 @@ describe('normalizeBaileysReaction', () => {
     expect(normalizeBaileysReactionBatch(null, ctx)).toEqual([])
   })
 })
+
+describe('normalizeBaileysUpsert — per-message context maps', () => {
+  it('resolves mediaByMessageId per message and falls back to ctx.media', () => {
+    const events = normalizeBaileysUpsert(
+      {
+        type: 'notify',
+        messages: [
+          message({
+            key: { remoteJid: PN, id: 'IMG-1', fromMe: false },
+            message: { imageMessage: { mimetype: 'image/jpeg' } },
+          }),
+          message({
+            key: { remoteJid: PN, id: 'IMG-2', fromMe: false },
+            message: { imageMessage: { mimetype: 'image/jpeg' } },
+          }),
+        ],
+      },
+      {
+        ...ctx,
+        media: { mediaUrl: '/api/media/chat-media/a/default.jpg', mediaType: 'image/jpeg' },
+        mediaByMessageId: {
+          'IMG-1': {
+            mediaUrl: '/api/media/chat-media/a/img-1.jpg',
+            mediaType: 'image/jpeg',
+            contentText: 'first',
+          },
+        },
+      }
+    )
+    expect(events[0]).toMatchObject({
+      providerMessageId: 'IMG-1',
+      mediaUrl: '/api/media/chat-media/a/img-1.jpg',
+      contentText: 'first',
+    })
+    expect(events[1]).toMatchObject({
+      providerMessageId: 'IMG-2',
+      mediaUrl: '/api/media/chat-media/a/default.jpg',
+    })
+  })
+
+  it('uses quotedInteractivePayloadByStanzaId for numbered replies', () => {
+    const payload = {
+      kind: 'buttons' as const,
+      body: 'Pick one',
+      buttons: [
+        { id: 'home', title: 'Home' },
+        { id: 'work', title: 'Work' },
+      ],
+    }
+    const events = normalizeBaileysUpsert(
+      {
+        type: 'notify',
+        messages: [
+          message({
+            key: { remoteJid: PN, id: 'REPLY-1', fromMe: false },
+            message: {
+              extendedTextMessage: {
+                text: '2',
+                contextInfo: { stanzaId: 'FALLBACK-9' },
+              },
+            },
+          }),
+        ],
+      },
+      {
+        ...ctx,
+        quotedInteractivePayloadByStanzaId: { 'FALLBACK-9': payload },
+      }
+    )
+    expect(events[0]).toMatchObject({
+      contentType: 'interactive',
+      interactiveReplyId: 'work',
+      contentText: 'Work',
+      replyToProviderMessageId: 'FALLBACK-9',
+    })
+  })
+})

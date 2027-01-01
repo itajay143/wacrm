@@ -1,4 +1,13 @@
-import type { WorkerErrorCode } from '../src/lib/whatsapp/worker-protocol'
+import type {
+  WorkerErrorCode,
+  WorkerFailure,
+} from '../src/lib/whatsapp/worker-protocol'
+import {
+  baileysErrorMessage,
+  explainBaileysError,
+  type BaileysErrorAction,
+  type BaileysErrorKind,
+} from '../src/lib/whatsapp/baileys-errors'
 
 const DEFAULT_STATUS: Record<WorkerErrorCode, number> = {
   unauthorized: 401,
@@ -13,16 +22,57 @@ const DEFAULT_STATUS: Record<WorkerErrorCode, number> = {
   not_configured: 400,
 }
 
+export interface WorkerErrorOptions {
+  failure?: WorkerFailure | null
+  action?: BaileysErrorAction | null
+  retryable?: boolean | null
+}
+
 export class WorkerError extends Error {
   readonly code: WorkerErrorCode
   readonly httpStatus: number
+  readonly failure: WorkerFailure | null
+  readonly action: BaileysErrorAction | null
+  readonly retryable: boolean | null
 
-  constructor(code: WorkerErrorCode, message: string, httpStatus?: number) {
+  constructor(
+    code: WorkerErrorCode,
+    message: string,
+    httpStatus?: number,
+    options: WorkerErrorOptions = {}
+  ) {
     super(message)
     this.name = 'WorkerError'
     this.code = code
     this.httpStatus = httpStatus ?? DEFAULT_STATUS[code]
+    this.failure = options.failure ?? null
+    this.action = options.action ?? null
+    this.retryable = options.retryable ?? null
   }
+}
+
+/**
+ * Classify a Baileys send/media failure into the stored
+ * `{ code, title, details }` shape (`baileys-errors.ts`) and wrap it in
+ * a `WorkerError` that carries the original message plus the failure
+ * metadata over the internal HTTP protocol.
+ */
+export function sendFailureError(
+  err: unknown,
+  fallbackMessage: string,
+  kind: BaileysErrorKind = 'send'
+): WorkerError {
+  const explanation = explainBaileysError(err, { kind })
+  const original = baileysErrorMessage(err).trim() || fallbackMessage
+  return new WorkerError('send_failed', original, 502, {
+    failure: {
+      code: explanation.code,
+      title: explanation.title,
+      details: explanation.details,
+    },
+    action: explanation.action,
+    retryable: explanation.retryable,
+  })
 }
 
 export function toWorkerError(err: unknown): WorkerError {
@@ -35,11 +85,18 @@ export function workerErrorBody(err: unknown): {
   code: WorkerErrorCode
   message: string
   httpStatus: number
+  failure: WorkerFailure | null
+  action: BaileysErrorAction | null
+  retryable: boolean | null
 } {
   const workerError = toWorkerError(err)
   return {
     code: workerError.code,
     message: workerError.message,
     httpStatus: workerError.httpStatus,
+    failure: workerError.failure,
+    action: workerError.action,
+    retryable: workerError.retryable,
   }
 }
+

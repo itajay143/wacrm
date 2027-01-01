@@ -226,3 +226,106 @@ describe('POST /api/internal/whatsapp/events processing', () => {
     spy.mockRestore()
   })
 })
+
+describe('POST /api/internal/whatsapp/events Phase 3/4 fields', () => {
+  it('accepts rich message and status events and forwards them unchanged', async () => {
+    const message = messageEvent({
+      providerMessageKey: {
+        remoteJid: '15551230000@s.whatsapp.net',
+        id: 'IN-1',
+        fromMe: false,
+      },
+      identity: {
+        phone: '15551230000',
+        waUserId: null,
+        waParentUserId: null,
+        waUsername: null,
+        name: 'Ada',
+        jid: '15551230000@s.whatsapp.net',
+        lid: null,
+      },
+      rawType: 'image',
+      contentType: 'image',
+      contentText: 'Look\n[image — media missing]',
+      mediaUrl: null,
+      mediaType: null,
+      errorCode: 400,
+      errorTitle: 'Media missing',
+      errorDetails: 'The message carried no downloadable media payload.',
+      replyToProviderMessageId: 'IN-0',
+      replyToParticipant: '15551230000@s.whatsapp.net',
+    })
+    const status = statusEvent({
+      status: 'failed',
+      timestamp: 1_700_000_061,
+      failure: { code: 463, title: 'New chats restricted', details: 'timelock' },
+    })
+    const res = await POST(request({ events: [message, status] }))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true, processed: 2 })
+    expect(pipeline.processInboundEvent.mock.calls).toEqual([
+      [fakeDb, message],
+      [fakeDb, status],
+    ])
+  })
+
+  it('accepts interactive replies with a provider key', async () => {
+    const event = messageEvent({
+      contentType: 'interactive',
+      rawType: 'interactive',
+      contentText: 'Work',
+      interactiveReplyId: 'work',
+      providerMessageKey: {
+        remoteJid: '998877665544@lid',
+        id: 'IN-3',
+        fromMe: false,
+      },
+    })
+    const res = await POST(request({ events: [event] }))
+    expect(res.status).toBe(200)
+    expect(pipeline.processInboundEvent).toHaveBeenCalledWith(fakeDb, event)
+  })
+
+  it.each([
+    [
+      'malformed providerMessageKey',
+      messageEvent({ providerMessageKey: { id: 'IN-1' } }),
+      'message event providerMessageKey is malformed',
+    ],
+    [
+      'malformed reaction providerMessageKey',
+      reactionEvent({ providerMessageKey: { remoteJid: '', id: 'R', fromMe: false } }),
+      'reaction event providerMessageKey is malformed',
+    ],
+    [
+      'malformed mediaUrl',
+      messageEvent({ mediaUrl: 42 }),
+      'message event mediaUrl must be a string or null',
+    ],
+    [
+      'malformed errorCode',
+      messageEvent({ errorCode: '400' }),
+      'message event errorCode must be a number or null',
+    ],
+    [
+      'malformed reply participant',
+      messageEvent({ replyToParticipant: 7 }),
+      'message event replyToParticipant must be a string or null',
+    ],
+    [
+      'malformed status failure',
+      statusEvent({ failure: { code: '463', title: 'x', details: null } }),
+      'status event failure must be { code, title, details }',
+    ],
+    [
+      'malformed status failure details',
+      statusEvent({ failure: { code: 463, title: 'x', details: 5 } }),
+      'status event failure must be { code, title, details }',
+    ],
+  ])('rejects %s', async (_label, event, message) => {
+    const res = await POST(request({ events: [event] }))
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: `events[0]: ${message}` })
+    expect(pipeline.processInboundEvent).not.toHaveBeenCalled()
+  })
+})

@@ -255,6 +255,16 @@ function mimeFromFileName(fileName: string | null): string | null {
   return MIME_BY_EXTENSION[match[1].toLowerCase()] ?? null
 }
 
+/**
+ * Guess the MIME type of a stored media file from its filename extension
+ * (or null when unknown). Used by the worker's outbound media loader when
+ * storage does not report a content type.
+ */
+export function mimeTypeForFileName(fileName: string | null | undefined): string | null {
+  const mime = mimeFromFileName(textOrNull(fileName))
+  return mime ? normalizeMimeType(mime) : null
+}
+
 function defaultMimeForKind(kind: BaileysMediaKind): string | null {
   switch (kind) {
     case 'image':

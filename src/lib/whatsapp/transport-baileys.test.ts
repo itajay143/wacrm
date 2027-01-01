@@ -10,6 +10,12 @@ import {
   WorkerUnavailableError,
 } from './worker-client'
 
+const KEY = {
+  remoteJid: '15551230000@s.whatsapp.net',
+  id: 'OUT-1',
+  fromMe: true,
+}
+
 describe('createBaileysTransport', () => {
   it('identifies as the baileys provider', () => {
     const transport = createBaileysTransport({ accountId: 'acc-1', send: vi.fn() })
@@ -52,7 +58,32 @@ describe('createBaileysTransport', () => {
     })
   })
 
-  it('omits contextMessageId and optional result fields when absent', async () => {
+  it('forwards contextKey for quoted text replies', async () => {
+    const send = vi.fn(async () => ({ providerMessageId: 'OUT-1', key: KEY }))
+    const transport = createBaileysTransport({ accountId: 'acc-1', send })
+    await transport.sendText({
+      to: '15551230000',
+      text: 'reply',
+      contextKey: {
+        remoteJid: '15551230000@s.whatsapp.net',
+        id: 'IN-9',
+        fromMe: false,
+      },
+    })
+    expect(send).toHaveBeenCalledWith({
+      accountId: 'acc-1',
+      kind: 'text',
+      to: '15551230000',
+      text: 'reply',
+      contextKey: {
+        remoteJid: '15551230000@s.whatsapp.net',
+        id: 'IN-9',
+        fromMe: false,
+      },
+    })
+  })
+
+  it('omits optional fields when absent', async () => {
     const send = vi.fn(async () => ({ providerMessageId: 'OUT-2' }))
     const transport = createBaileysTransport({ accountId: 'acc-1', send })
     const result = await transport.sendText({ to: '15551230000', text: 'hi' })
@@ -65,16 +96,147 @@ describe('createBaileysTransport', () => {
     expect(result).toEqual({ providerMessageId: 'OUT-2' })
   })
 
-  it('sends reactions through the worker', async () => {
+  it('sends media through the worker with caption, filename and quote context', async () => {
+    const send = vi.fn(async () => ({ providerMessageId: 'OUT-M', key: { ...KEY, id: 'OUT-M' } }))
+    const transport = createBaileysTransport({ accountId: 'acc-1', send })
+    const contextKey = {
+      remoteJid: '15551230000@s.whatsapp.net',
+      id: 'IN-5',
+      fromMe: true,
+    }
+    const result = await transport.sendMedia({
+      to: '15551230000',
+      accountId: 'acc-1',
+      kind: 'document',
+      link: '/api/media/chat-media/account-acc-1/inbound/invoice.pdf',
+      caption: 'Your invoice',
+      filename: 'invoice.pdf',
+      contextMessageId: 'IN-5',
+      contextKey,
+    })
+    expect(send).toHaveBeenCalledWith({
+      accountId: 'acc-1',
+      kind: 'media',
+      to: '15551230000',
+      mediaKind: 'document',
+      link: '/api/media/chat-media/account-acc-1/inbound/invoice.pdf',
+      caption: 'Your invoice',
+      filename: 'invoice.pdf',
+      contextMessageId: 'IN-5',
+      contextKey,
+    })
+    expect(result.providerMessageId).toBe('OUT-M')
+  })
+
+  it('sends templates with the local row snapshot and params', async () => {
+    const send = vi.fn(async () => ({ providerMessageId: 'OUT-T', key: { ...KEY, id: 'OUT-T' } }))
+    const transport = createBaileysTransport({ accountId: 'acc-1', send })
+    const template = {
+      id: 'tpl-1',
+      user_id: 'user-1',
+      name: 'order_update',
+      category: 'Utility' as const,
+      language: 'en_US',
+      body_text: 'Order {{1}} shipped',
+      created_at: '2027-01-01T00:00:00Z',
+    }
+    await transport.sendTemplate({
+      to: '15551230000',
+      accountId: 'acc-1',
+      templateName: 'order_update',
+      language: 'en_US',
+      template,
+      params: ['A1'],
+      messageParams: { headerText: 'Hello' },
+      contextKey: { remoteJid: '15551230000@s.whatsapp.net', id: 'IN-1', fromMe: false },
+    })
+    expect(send).toHaveBeenCalledWith({
+      accountId: 'acc-1',
+      kind: 'template',
+      to: '15551230000',
+      templateName: 'order_update',
+      template,
+      language: 'en_US',
+      params: ['A1'],
+      messageParams: { headerText: 'Hello' },
+      contextKey: { remoteJid: '15551230000@s.whatsapp.net', id: 'IN-1', fromMe: false },
+    })
+  })
+
+  it('builds interactive button and list payloads', async () => {
+    const send = vi.fn(async () => ({ providerMessageId: 'OUT-I', key: { ...KEY, id: 'OUT-I' } }))
+    const transport = createBaileysTransport({ accountId: 'acc-1', send })
+    await transport.sendInteractiveButtons({
+      to: '15551230000',
+      bodyText: 'Confirm?',
+      headerText: 'Order',
+      footerText: 'Acme',
+      buttons: [
+        { id: 'yes', title: 'Yes' },
+        { id: 'no', title: 'No' },
+      ],
+    })
+    expect(send).toHaveBeenLastCalledWith({
+      accountId: 'acc-1',
+      kind: 'interactive',
+      to: '15551230000',
+      payload: {
+        kind: 'buttons',
+        body: 'Confirm?',
+        header: 'Order',
+        footer: 'Acme',
+        buttons: [
+          { id: 'yes', title: 'Yes' },
+          { id: 'no', title: 'No' },
+        ],
+      },
+    })
+
+    await transport.sendInteractiveList({
+      to: '15551230000',
+      bodyText: 'Pick a plan',
+      buttonLabel: 'Plans',
+      sections: [
+        {
+          title: 'Plans',
+          rows: [{ id: 'pro', title: 'Pro', description: 'Everything' }],
+        },
+      ],
+    })
+    expect(send).toHaveBeenLastCalledWith({
+      accountId: 'acc-1',
+      kind: 'interactive',
+      to: '15551230000',
+      payload: {
+        kind: 'list',
+        body: 'Pick a plan',
+        button_label: 'Plans',
+        sections: [
+          {
+            title: 'Plans',
+            rows: [{ id: 'pro', title: 'Pro', description: 'Everything' }],
+          },
+        ],
+      },
+    })
+  })
+
+  it('sends reactions through the worker and forwards targetKey', async () => {
     const send = vi.fn(async () => ({
       providerMessageId: 'OUT-3',
       key: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-3', fromMe: true },
     }))
     const transport = createBaileysTransport({ accountId: 'acc-1', send })
+    const targetKey = {
+      remoteJid: '15551230000@s.whatsapp.net',
+      id: 'IN-1',
+      fromMe: false,
+    }
     const result = await transport.sendReaction({
       to: '15551230000',
       targetMessageId: 'IN-1',
       emoji: '👍',
+      targetKey,
     })
     expect(send).toHaveBeenCalledWith({
       accountId: 'acc-1',
@@ -82,6 +244,7 @@ describe('createBaileysTransport', () => {
       to: '15551230000',
       targetMessageId: 'IN-1',
       emoji: '👍',
+      targetKey,
     })
     expect(result.providerMessageId).toBe('OUT-3')
     expect(result.key).toEqual({
@@ -102,23 +265,11 @@ describe('createBaileysTransport', () => {
     })
   })
 
-  it.each([
-    ['sendMedia', 'Media messages'],
-    ['sendTemplate', 'Template messages'],
-    ['sendInteractiveButtons', 'Interactive buttons'],
-    ['sendInteractiveList', 'Interactive lists'],
-  ] as const)('throws BaileysUnsupportedError for %s without calling the worker', async (method, label) => {
-    const send = vi.fn()
-    const transport = createBaileysTransport({ accountId: 'acc-1', send })
-    const fn = transport[method] as (input: unknown) => Promise<unknown>
-    const err = await fn({ to: '1555', text: 'x' }).catch((e: unknown) => e)
-    expect(err).toBeInstanceOf(BaileysUnsupportedError)
-    expect(err).toMatchObject({
-      code: 'baileys_unsupported',
-      httpStatus: 501,
-      message: expect.stringContaining(label),
-    })
-    expect(send).not.toHaveBeenCalled()
+  it('keeps BaileysUnsupportedError exported for truly unsupported features', () => {
+    const err = new BaileysUnsupportedError('Something')
+    expect(err).toBeInstanceOf(BaileysTransportError)
+    expect(err.code).toBe('baileys_unsupported')
+    expect(err.httpStatus).toBe(501)
   })
 
   it.each([
@@ -144,6 +295,32 @@ describe('createBaileysTransport', () => {
       httpStatus: status,
       message: workerErr.message,
     })
+  })
+
+  it('preserves the mapped failure shape, action and retryability', async () => {
+    const failure = {
+      code: 429,
+      title: 'Rate limited by WhatsApp',
+      details: 'WhatsApp is throttling this number.',
+    }
+    const send = vi.fn(async () => {
+      throw new WorkerClientError('send_failed', 'rate-overlimit', 502, {
+        failure,
+        action: 'retry',
+        retryable: true,
+      })
+    })
+    const transport = createBaileysTransport({ accountId: 'acc-1', send })
+    const err = (await transport
+      .sendText({ to: '1555', text: 'hi' })
+      .catch((e: unknown) => e)) as BaileysTransportError
+    expect(err).toBeInstanceOf(BaileysTransportError)
+    expect(err.failure).toEqual(failure)
+    expect(err.errorCode).toBe(429)
+    expect(err.errorTitle).toBe('Rate limited by WhatsApp')
+    expect(err.errorDetails).toBe('WhatsApp is throttling this number.')
+    expect(err.action).toBe('retry')
+    expect(err.retryable).toBe(true)
   })
 
   it('maps unknown errors to a 502 baileys_error', async () => {

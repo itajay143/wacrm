@@ -22,12 +22,24 @@ import {
 } from 'node:http'
 
 import type {
+  WorkerErrorBody,
   WorkerErrorCode,
+  WorkerMediaKind,
   WorkerSendRequest,
 } from '../src/lib/whatsapp/worker-protocol'
 import { isSessionCommandType } from '../src/lib/whatsapp/worker-protocol'
+import type { ProviderMessageKey } from '../src/lib/whatsapp/events'
+import type { InteractiveMessagePayload } from '../src/lib/whatsapp/interactive'
+import { validateInteractivePayload } from '../src/lib/whatsapp/interactive'
+import { normalizeProviderMessageKey } from '../src/lib/whatsapp/message-keys'
+import { isMessageTemplate } from '../src/lib/whatsapp/template-row-guard'
+import type { MessageTemplate } from '../src/types'
 import type { SessionCommandConsumer } from './command-consumer'
-import { toWorkerError, WorkerError, workerErrorBody } from './errors'
+import {
+  toWorkerError,
+  WorkerError,
+  workerErrorBody,
+} from './errors'
 import type { WorkerLogger } from './logger'
 import type { SessionManager } from './session-manager'
 
@@ -89,9 +101,14 @@ function sendError(
   res: ServerResponse,
   httpStatus: number,
   code: WorkerErrorCode,
-  message: string
+  message: string,
+  extra: Omit<Partial<WorkerErrorBody>, 'code' | 'message'> = {}
 ): void {
-  sendJson(res, httpStatus, { ok: false, error: { code, message } })
+  const error: WorkerErrorBody = { code, message }
+  if (extra.failure) error.failure = extra.failure
+  if (extra.action) error.action = extra.action
+  if (typeof extra.retryable === 'boolean') error.retryable = extra.retryable
+  sendJson(res, httpStatus, { ok: false, error })
 }
 
 export interface InternalServerDeps {
@@ -259,7 +276,11 @@ export function createInternalServer(deps: InternalServerDeps): InternalServer {
           error: err instanceof Error ? err.message : String(err),
         })
       }
-      sendError(res, info.httpStatus, info.code, info.message)
+      sendError(res, info.httpStatus, info.code, info.message, {
+        failure: info.failure,
+        action: info.action,
+        retryable: info.retryable,
+      })
     }
   }
 
@@ -301,13 +322,42 @@ export function createInternalServer(deps: InternalServerDeps): InternalServer {
   }
 }
 
+const MEDIA_KINDS: readonly WorkerMediaKind[] = [
+  'image',
+  'video',
+  'document',
+  'audio',
+]
+
+function trimmedString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function parseContextKey(value: unknown): ProviderMessageKey | undefined {
+  if (value === undefined || value === null) return undefined
+  const normalized = normalizeProviderMessageKey(value)
+  if (!normalized) {
+    throw new WorkerError('bad_request', 'contextKey is malformed')
+  }
+  return normalized
+}
+
+function parseTargetKey(value: unknown) {
+  if (value === undefined || value === null) return undefined
+  const normalized = normalizeProviderMessageKey(value)
+  if (!normalized) {
+    throw new WorkerError('bad_request', 'targetKey is malformed')
+  }
+  return normalized
+}
+
 function parseSendRequest(
   accountId: string,
   body: Record<string, unknown>
 ): WorkerSendRequest {
   const kind = body.kind
   if (kind === 'text') {
-    const to = typeof body.to === 'string' ? body.to.trim() : ''
+    const to = trimmedString(body.to)
     const text = typeof body.text === 'string' ? body.text : ''
     if (!to || !text) {
       throw new WorkerError('bad_request', 'to and text are required for text sends')
@@ -316,12 +366,13 @@ function parseSendRequest(
     if (typeof body.contextMessageId === 'string' && body.contextMessageId) {
       request.contextMessageId = body.contextMessageId
     }
+    const contextKey = parseContextKey(body.contextKey)
+    if (contextKey) request.contextKey = contextKey
     return request
   }
   if (kind === 'reaction') {
-    const to = typeof body.to === 'string' ? body.to.trim() : ''
-    const targetMessageId =
-      typeof body.targetMessageId === 'string' ? body.targetMessageId.trim() : ''
+    const to = trimmedString(body.to)
+    const targetMessageId = trimmedString(body.targetMessageId)
     const emoji = typeof body.emoji === 'string' ? body.emoji : null
     if (!to || !targetMessageId || emoji === null) {
       throw new WorkerError(
@@ -329,15 +380,122 @@ function parseSendRequest(
         'to, targetMessageId and emoji are required for reactions'
       )
     }
-    return { accountId, kind: 'reaction', to, targetMessageId, emoji }
+    const request: WorkerSendRequest = {
+      accountId,
+      kind: 'reaction',
+      to,
+      targetMessageId,
+      emoji,
+    }
+    const targetKey = parseTargetKey(body.targetKey)
+    if (targetKey) request.targetKey = targetKey
+    return request
   }
   if (kind === 'typing') {
-    const messageId =
-      typeof body.messageId === 'string' ? body.messageId.trim() : ''
+    const messageId = trimmedString(body.messageId)
     if (!messageId) {
       throw new WorkerError('bad_request', 'messageId is required for typing')
     }
     return { accountId, kind: 'typing', messageId }
+  }
+  if (kind === 'media') {
+    const to = trimmedString(body.to)
+    const link = trimmedString(body.link)
+    const mediaKind = trimmedString(body.mediaKind) as WorkerMediaKind
+    if (!to || !link || !MEDIA_KINDS.includes(mediaKind)) {
+      throw new WorkerError(
+        'bad_request',
+        'to, mediaKind and link are required for media sends'
+      )
+    }
+    const request: WorkerSendRequest = {
+      accountId,
+      kind: 'media',
+      to,
+      mediaKind,
+      link,
+    }
+    if (typeof body.caption === 'string' && body.caption) {
+      request.caption = body.caption
+    }
+    if (typeof body.filename === 'string' && body.filename) {
+      request.filename = body.filename
+    }
+    if (typeof body.contextMessageId === 'string' && body.contextMessageId) {
+      request.contextMessageId = body.contextMessageId
+    }
+    const contextKey = parseContextKey(body.contextKey)
+    if (contextKey) request.contextKey = contextKey
+    return request
+  }
+  if (kind === 'template') {
+    const to = trimmedString(body.to)
+    const templateName = trimmedString(body.templateName)
+    if (!to || !templateName) {
+      throw new WorkerError(
+        'bad_request',
+        'to and templateName are required for template sends'
+      )
+    }
+    let template: MessageTemplate | null = null
+    if (body.template !== undefined && body.template !== null) {
+      if (!isMessageTemplate(body.template)) {
+        throw new WorkerError('bad_request', 'template snapshot is malformed')
+      }
+      template = body.template
+    }
+    const request: WorkerSendRequest = {
+      accountId,
+      kind: 'template',
+      to,
+      templateName,
+      template,
+    }
+    if (typeof body.language === 'string' && body.language.trim()) {
+      request.language = body.language.trim()
+    }
+    if (Array.isArray(body.params)) {
+      request.params = body.params.filter(
+        (value): value is string => typeof value === 'string'
+      )
+    }
+    if (
+      body.messageParams &&
+      typeof body.messageParams === 'object' &&
+      !Array.isArray(body.messageParams)
+    ) {
+      request.messageParams = body.messageParams as NonNullable<
+        Extract<WorkerSendRequest, { kind: 'template' }>['messageParams']
+      >
+    }
+    if (typeof body.contextMessageId === 'string' && body.contextMessageId) {
+      request.contextMessageId = body.contextMessageId
+    }
+    const contextKey = parseContextKey(body.contextKey)
+    if (contextKey) request.contextKey = contextKey
+    return request
+  }
+  if (kind === 'interactive') {
+    const to = trimmedString(body.to)
+    if (!to) {
+      throw new WorkerError('bad_request', 'to is required for interactive sends')
+    }
+    const validation = validateInteractivePayload(body.payload)
+    if (!validation.ok) {
+      throw new WorkerError('bad_request', validation.error)
+    }
+    const request: WorkerSendRequest = {
+      accountId,
+      kind: 'interactive',
+      to,
+      payload: body.payload as InteractiveMessagePayload,
+    }
+    if (typeof body.contextMessageId === 'string' && body.contextMessageId) {
+      request.contextMessageId = body.contextMessageId
+    }
+    const contextKey = parseContextKey(body.contextKey)
+    if (contextKey) request.contextKey = contextKey
+    return request
   }
   throw new WorkerError('bad_request', 'Unsupported send kind')
 }

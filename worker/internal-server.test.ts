@@ -267,7 +267,7 @@ describe('internal server endpoints', () => {
         message: 'messageId is required for typing',
       },
       {
-        body: { accountId: 'acc-1', kind: 'media' },
+        body: { accountId: 'acc-1', kind: 'carrier-pigeon' },
         message: 'Unsupported send kind',
       },
     ]
@@ -391,5 +391,229 @@ describe('internal server endpoints', () => {
     })
     expect(res.status).toBe(404)
     expect(res.json).toMatchObject({ ok: false, error: { code: 'not_found' } })
+  })
+})
+
+describe('internal server /internal/send Phase 3/4 kinds', () => {
+  const auth = { authorization: `Bearer ${SECRET}` }
+
+  it('parses and forwards media, template and interactive requests with keys', async () => {
+    const { base, manager } = await startServer()
+    const contextKey = {
+      remoteJid: '15551230000@s.whatsapp.net',
+      id: 'IN-1',
+      fromMe: false,
+    }
+    const template = {
+      id: 'tpl-1',
+      user_id: 'user-1',
+      name: 'promo',
+      category: 'Marketing',
+      language: 'en_US',
+      body_text: 'Hi',
+      created_at: '2027-01-01T00:00:00Z',
+    }
+
+    const media = await call(base, '/internal/send', {
+      method: 'POST',
+      headers: auth,
+      body: {
+        accountId: 'acc-1',
+        kind: 'media',
+        to: '15551230000',
+        mediaKind: 'image',
+        link: '/api/media/chat-media/account-acc-1/inbound/x.jpg',
+        caption: 'Look',
+        filename: 'x.jpg',
+        contextMessageId: 'IN-1',
+        contextKey,
+      },
+    })
+    expect(media.status).toBe(200)
+    expect(manager.send).toHaveBeenNthCalledWith(1, 'acc-1', {
+      accountId: 'acc-1',
+      kind: 'media',
+      to: '15551230000',
+      mediaKind: 'image',
+      link: '/api/media/chat-media/account-acc-1/inbound/x.jpg',
+      caption: 'Look',
+      filename: 'x.jpg',
+      contextMessageId: 'IN-1',
+      contextKey,
+    })
+
+    const tpl = await call(base, '/internal/send', {
+      method: 'POST',
+      headers: auth,
+      body: {
+        accountId: 'acc-1',
+        kind: 'template',
+        to: '15551230000',
+        templateName: 'promo',
+        language: 'en_US',
+        template,
+        params: ['Ada', 5],
+        messageParams: { headerText: 'Hello' },
+        contextKey,
+      },
+    })
+    expect(tpl.status).toBe(200)
+    expect(manager.send).toHaveBeenNthCalledWith(2, 'acc-1', {
+      accountId: 'acc-1',
+      kind: 'template',
+      to: '15551230000',
+      templateName: 'promo',
+      template,
+      language: 'en_US',
+      params: ['Ada'],
+      messageParams: { headerText: 'Hello' },
+      contextKey,
+    })
+
+    const interactive = await call(base, '/internal/send', {
+      method: 'POST',
+      headers: auth,
+      body: {
+        accountId: 'acc-1',
+        kind: 'interactive',
+        to: '15551230000',
+        payload: {
+          kind: 'buttons',
+          body: 'Pick one',
+          buttons: [{ id: 'a', title: 'A' }],
+        },
+      },
+    })
+    expect(interactive.status).toBe(200)
+    expect(manager.send).toHaveBeenNthCalledWith(3, 'acc-1', {
+      accountId: 'acc-1',
+      kind: 'interactive',
+      to: '15551230000',
+      payload: {
+        kind: 'buttons',
+        body: 'Pick one',
+        buttons: [{ id: 'a', title: 'A' }],
+      },
+    })
+
+    const reaction = await call(base, '/internal/send', {
+      method: 'POST',
+      headers: auth,
+      body: {
+        accountId: 'acc-1',
+        kind: 'reaction',
+        to: '15551230000',
+        targetMessageId: 'IN-1',
+        emoji: '👍',
+        targetKey: { remoteJid: '15551230000@s.whatsapp.net', id: 'IN-1', fromMe: false },
+      },
+    })
+    expect(reaction.status).toBe(200)
+    expect(manager.send).toHaveBeenNthCalledWith(4, 'acc-1', {
+      accountId: 'acc-1',
+      kind: 'reaction',
+      to: '15551230000',
+      targetMessageId: 'IN-1',
+      emoji: '👍',
+      targetKey: { remoteJid: '15551230000@s.whatsapp.net', id: 'IN-1', fromMe: false },
+    })
+  })
+
+  it('validates the new request kinds', async () => {
+    const { base, manager } = await startServer()
+    const cases: Array<{ body: unknown; message: string }> = [
+      {
+        body: { accountId: 'acc-1', kind: 'media', to: '1555', mediaKind: 'sticker', link: 'x' },
+        message: 'to, mediaKind and link are required for media sends',
+      },
+      {
+        body: { accountId: 'acc-1', kind: 'media', to: '1555', mediaKind: 'image' },
+        message: 'to, mediaKind and link are required for media sends',
+      },
+      {
+        body: { accountId: 'acc-1', kind: 'template', to: '1555' },
+        message: 'to and templateName are required for template sends',
+      },
+      {
+        body: { accountId: 'acc-1', kind: 'template', to: '1555', templateName: 'x', template: { id: 'bad' } },
+        message: 'template snapshot is malformed',
+      },
+      {
+        body: { accountId: 'acc-1', kind: 'interactive', payload: { kind: 'buttons', body: 'x', buttons: [] } },
+        message: 'to is required for interactive sends',
+      },
+      {
+        body: {
+          accountId: 'acc-1',
+          kind: 'interactive',
+          to: '1555',
+          payload: { kind: 'buttons', body: '', buttons: [] },
+        },
+        message: 'Interactive message body text is required.',
+      },
+      {
+        body: { accountId: 'acc-1', kind: 'text', to: '1555', text: 'hi', contextKey: { id: 'x' } },
+        message: 'contextKey is malformed',
+      },
+      {
+        body: {
+          accountId: 'acc-1',
+          kind: 'reaction',
+          to: '1555',
+          targetMessageId: 'IN-1',
+          emoji: '👍',
+          targetKey: { remoteJid: '', id: 'x', fromMe: false },
+        },
+        message: 'targetKey is malformed',
+      },
+    ]
+    for (const testCase of cases) {
+      const res = await call(base, '/internal/send', {
+        method: 'POST',
+        headers: auth,
+        body: testCase.body,
+      })
+      expect(res.status, testCase.message).toBe(400)
+      expect(res.json).toEqual({
+        ok: false,
+        error: { code: 'bad_request', message: testCase.message },
+      })
+    }
+    expect(manager.send).not.toHaveBeenCalled()
+  })
+
+  it('includes mapped failure metadata in error responses', async () => {
+    const { base, manager } = await startServer()
+    manager.send.mockRejectedValueOnce(
+      new WorkerError('send_failed', 'rate-overlimit', 502, {
+        failure: {
+          code: 429,
+          title: 'Rate limited by WhatsApp',
+          details: 'Slow down.',
+        },
+        action: 'retry',
+        retryable: true,
+      })
+    )
+    const res = await call(base, '/internal/send', {
+      method: 'POST',
+      headers: auth,
+      body: { accountId: 'acc-1', kind: 'text', to: '1555', text: 'hi' },
+    })
+    expect(res.status).toBe(502)
+    expect(res.json).toEqual({
+      ok: false,
+      error: {
+        code: 'send_failed',
+        message: 'rate-overlimit',
+        failure: {
+          code: 429,
+          title: 'Rate limited by WhatsApp',
+          details: 'Slow down.',
+        },
+        action: 'retry',
+        retryable: true,
+      },
+    })
   })
 })

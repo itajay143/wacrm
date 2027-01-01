@@ -30,6 +30,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
+function isProviderMessageKey(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  if (typeof value.remoteJid !== 'string' || !value.remoteJid) return false
+  if (typeof value.id !== 'string' || !value.id) return false
+  if (typeof value.fromMe !== 'boolean') return false
+  if (
+    value.participant !== undefined &&
+    value.participant !== null &&
+    typeof value.participant !== 'string'
+  ) {
+    return false
+  }
+  return true
+}
+
+function isStatusFailure(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  if (typeof value.code !== 'number' || !Number.isFinite(value.code)) return false
+  if (typeof value.title !== 'string') return false
+  if (value.details !== null && typeof value.details !== 'string') return false
+  return true
+}
+
+function isOptionalStringOrNull(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === 'string'
+}
+
 function validateEvent(value: unknown): string | null {
   if (!isRecord(value)) return 'event must be an object'
   const kind = value.kind
@@ -48,6 +75,13 @@ function validateEvent(value: unknown): string | null {
     }
     if (value.accountId !== null && typeof value.accountId !== 'string') {
       return 'status event accountId must be a string or null'
+    }
+    if (
+      value.failure !== undefined &&
+      value.failure !== null &&
+      !isStatusFailure(value.failure)
+    ) {
+      return 'status event failure must be { code, title, details }'
     }
     return null
   }
@@ -69,6 +103,13 @@ function validateEvent(value: unknown): string | null {
   if (!isRecord(value.identity)) {
     return `${kind} event needs identity`
   }
+  if (
+    value.providerMessageKey !== undefined &&
+    value.providerMessageKey !== null &&
+    !isProviderMessageKey(value.providerMessageKey)
+  ) {
+    return `${kind} event providerMessageKey is malformed`
+  }
   if (kind === 'reaction') {
     if (
       typeof value.targetProviderMessageId !== 'string' ||
@@ -83,6 +124,34 @@ function validateEvent(value: unknown): string | null {
       return 'message event needs contentType'
     }
     if (typeof value.rawType !== 'string') return 'message event needs rawType'
+    if (!isOptionalStringOrNull(value.mediaUrl)) {
+      return 'message event mediaUrl must be a string or null'
+    }
+    if (!isOptionalStringOrNull(value.mediaType)) {
+      return 'message event mediaType must be a string or null'
+    }
+    if (!isOptionalStringOrNull(value.interactiveReplyId)) {
+      return 'message event interactiveReplyId must be a string or null'
+    }
+    if (!isOptionalStringOrNull(value.replyToProviderMessageId)) {
+      return 'message event replyToProviderMessageId must be a string or null'
+    }
+    if (!isOptionalStringOrNull(value.replyToParticipant)) {
+      return 'message event replyToParticipant must be a string or null'
+    }
+    if (
+      value.errorCode !== undefined &&
+      value.errorCode !== null &&
+      (typeof value.errorCode !== 'number' || !Number.isFinite(value.errorCode))
+    ) {
+      return 'message event errorCode must be a number or null'
+    }
+    if (!isOptionalStringOrNull(value.errorTitle)) {
+      return 'message event errorTitle must be a string or null'
+    }
+    if (!isOptionalStringOrNull(value.errorDetails)) {
+      return 'message event errorDetails must be a string or null'
+    }
   }
   return null
 }

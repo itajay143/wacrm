@@ -34,11 +34,14 @@ class FakeSocket {
     this.status = 'destroyed'
   })
   logout = vi.fn(async () => {})
-  sendMessage = vi.fn(async (): Promise<unknown> => ({
-    key: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-1', fromMe: true },
-    messageTimestamp: 1_700_000_200,
-  }))
+  sendMessage = vi.fn<(jid: string, content: unknown) => Promise<unknown>>(
+    async () => ({
+      key: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-1', fromMe: true },
+      messageTimestamp: 1_700_000_200,
+    })
+  )
   sendPresenceUpdate = vi.fn(async () => {})
+  updateMediaMessage = vi.fn(async (msg: unknown) => msg)
 }
 
 const flush = async () => {
@@ -247,6 +250,7 @@ describe('BaileysSession lifecycle', () => {
         },
       ],
     })
+    await flush()
     expect(ctx.publishEvents).toHaveBeenCalledTimes(1)
     const events = ctx.publishEvents.mock.calls[0][0]
     expect(events).toHaveLength(1)
@@ -520,5 +524,584 @@ describe('BaileysSession sending', () => {
       'composing',
       '15551230000@s.whatsapp.net'
     )
+  })
+})
+
+describe('BaileysSession inbound Phase 3/4 events', () => {
+  let ctx: ReturnType<typeof setup>
+
+  beforeEach(async () => {
+    ctx = setup()
+    await ctx.session.start()
+    ctx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+  })
+
+  it('persists inbound media through chat-media and passes the resolution to the normalizer', async () => {
+    const uploads: Array<{ bucket: string; path: string; contentType: string }> = []
+    const downloadContexts: Array<Record<string, unknown>> = []
+    const mediaCtx = setup({
+      inboundMediaStorage: {
+        from(bucket: string) {
+          return {
+            upload: async (path, _body, options) => {
+              uploads.push({ bucket, path, contentType: options.contentType })
+              return { error: null }
+            },
+          }
+        },
+      },
+      downloadInboundMedia: async (msg, context) => {
+        downloadContexts.push(context as unknown as Record<string, unknown>)
+        await context.reuploadRequest(msg)
+        return Buffer.from('image-bytes')
+      },
+    })
+    await mediaCtx.session.start()
+    mediaCtx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+
+    mediaCtx.sock.ev.emit('messages.upsert', {
+      type: 'notify',
+      messages: [
+        {
+          key: { remoteJid: '15559990000@s.whatsapp.net', fromMe: false, id: 'IMG-1' },
+          messageTimestamp: 1_700_000_050,
+          message: {
+            imageMessage: {
+              mimetype: 'image/jpeg',
+              caption: 'Look',
+              fileLength: 11,
+            },
+          },
+        },
+      ],
+    })
+    await flush()
+
+    expect(uploads).toEqual([
+      {
+        bucket: 'chat-media',
+        path: 'account-acc-1/inbound/IMG-1-image-1700000050.jpg',
+        contentType: 'image/jpeg',
+      },
+    ])
+    expect(downloadContexts).toHaveLength(1)
+    expect(typeof downloadContexts[0].reuploadRequest).toBe('function')
+    expect(mediaCtx.sock.updateMediaMessage).toHaveBeenCalledTimes(1)
+    expect(mediaCtx.publishEvents).toHaveBeenCalledTimes(1)
+    const events = mediaCtx.publishEvents.mock.calls[0][0] as Array<Record<string, unknown>>
+    expect(events[0]).toMatchObject({
+      kind: 'message',
+      contentType: 'image',
+      rawType: 'image',
+      contentText: 'Look',
+      mediaUrl: '/api/media/chat-media/account-acc-1/inbound/IMG-1-image-1700000050.jpg',
+      mediaType: 'image/jpeg',
+      errorCode: null,
+    })
+  })
+
+  it('skips media work for append history batches', async () => {
+    const uploads: string[] = []
+    const mediaCtx = setup({
+      inboundMediaStorage: {
+        from() {
+          return {
+            upload: async (path: string) => {
+              uploads.push(path)
+              return { error: null }
+            },
+          }
+        },
+      },
+      downloadInboundMedia: async () => Buffer.from('x'),
+    })
+    await mediaCtx.session.start()
+    mediaCtx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    mediaCtx.sock.ev.emit('messages.upsert', {
+      type: 'append',
+      messages: [
+        {
+          key: { remoteJid: '15559990000@s.whatsapp.net', fromMe: false, id: 'OLD-1' },
+          message: { imageMessage: { mimetype: 'image/jpeg' } },
+        },
+      ],
+    })
+    await flush()
+    expect(uploads).toEqual([])
+    expect(mediaCtx.publishEvents).not.toHaveBeenCalled()
+  })
+
+  it('publishes reactions and status updates from their Baileys events', async () => {
+    ctx.sock.ev.emit('messages.reaction', [
+      {
+        key: { remoteJid: '15559990000@s.whatsapp.net', id: 'IN-1', fromMe: false },
+        reaction: {
+          key: { remoteJid: '15559990000@s.whatsapp.net', id: 'REACT-1', fromMe: false },
+          text: '👍',
+        },
+      },
+    ])
+    expect(ctx.publishEvents).toHaveBeenCalledTimes(1)
+    const reaction = (ctx.publishEvents.mock.calls[0][0] as Array<Record<string, unknown>>)[0]
+    expect(reaction).toMatchObject({
+      kind: 'reaction',
+      provider: 'baileys',
+      accountId: 'acc-1',
+      targetProviderMessageId: 'IN-1',
+      emoji: '👍',
+    })
+
+    ctx.publishEvents.mockClear()
+    ctx.sock.ev.emit('messages.update', [
+      {
+        key: { remoteJid: '15559990000@s.whatsapp.net', id: 'OUT-1', fromMe: true },
+        update: { status: 0, messageStubParameters: ['463', 'timelock'] },
+      },
+    ])
+    expect(ctx.publishEvents).toHaveBeenCalledTimes(1)
+    const failed = (ctx.publishEvents.mock.calls[0][0] as Array<Record<string, unknown>>)[0]
+    expect(failed).toMatchObject({
+      kind: 'status',
+      accountId: 'acc-1',
+      providerMessageId: 'OUT-1',
+      status: 'failed',
+      failure: { code: 463 },
+    })
+
+    ctx.publishEvents.mockClear()
+    ctx.sock.ev.emit('message-receipt.update', [
+      {
+        key: { remoteJid: '15559990000@s.whatsapp.net', id: 'OUT-1', fromMe: true },
+        receipt: { readTimestamp: 1_700_000_300 },
+      },
+    ])
+    expect(ctx.publishEvents).toHaveBeenCalledTimes(1)
+    const read = (ctx.publishEvents.mock.calls[0][0] as Array<Record<string, unknown>>)[0]
+    expect(read).toMatchObject({
+      kind: 'status',
+      accountId: 'acc-1',
+      providerMessageId: 'OUT-1',
+      status: 'read',
+    })
+  })
+
+  it('resolves numeric replies against the quoted interactive payload', async () => {
+    const quoteCtx = setup({
+      lookupQuotedInteractivePayload: vi.fn(async () => ({
+        kind: 'buttons' as const,
+        body: 'Pick one',
+        buttons: [
+          { id: 'home', title: 'Home' },
+          { id: 'work', title: 'Work' },
+        ],
+      })),
+    })
+    await quoteCtx.session.start()
+    quoteCtx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    quoteCtx.sock.ev.emit('messages.upsert', {
+      type: 'notify',
+      messages: [
+        {
+          key: { remoteJid: '15559990000@s.whatsapp.net', fromMe: false, id: 'REPLY-1' },
+          messageTimestamp: 1_700_000_060,
+          message: {
+            extendedTextMessage: {
+              text: '2',
+              contextInfo: { stanzaId: 'FALLBACK-1' },
+            },
+          },
+        },
+      ],
+    })
+    await flush()
+    expect(quoteCtx.publishEvents).toHaveBeenCalledTimes(1)
+    const events = quoteCtx.publishEvents.mock.calls[0][0] as Array<Record<string, unknown>>
+    expect(events[0]).toMatchObject({
+      kind: 'message',
+      contentType: 'interactive',
+      rawType: 'interactive',
+      contentText: 'Work',
+      interactiveReplyId: 'work',
+      replyToProviderMessageId: 'FALLBACK-1',
+    })
+  })
+})
+
+describe('BaileysSession outbound Phase 3/4 sends', () => {
+  let ctx: ReturnType<typeof setup>
+
+  beforeEach(async () => {
+    ctx = setup({
+      loadOutboundMedia: vi.fn(async ({ kind }) => ({
+        buffer: Buffer.from(`${kind}-bytes`),
+        mimetype:
+          kind === 'image'
+            ? 'image/jpeg'
+            : kind === 'video'
+              ? 'video/mp4'
+              : kind === 'audio'
+                ? 'audio/ogg'
+                : 'application/pdf',
+        fileName: kind === 'document' ? 'stored.pdf' : null,
+        source: 'storage' as const,
+      })),
+    })
+    await ctx.session.start()
+    ctx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+  })
+
+  it('attaches quote contextInfo for text replies', async () => {
+    await ctx.session.sendText({
+      to: '15551230000',
+      text: 'reply',
+      contextKey: {
+        remoteJid: '15551230000@s.whatsapp.net',
+        id: 'IN-1',
+        fromMe: false,
+      },
+    })
+    expect(ctx.sock.sendMessage).toHaveBeenCalledWith('15551230000@s.whatsapp.net', {
+      text: 'reply',
+      contextInfo: {
+        stanzaId: 'IN-1',
+        participant: '15551230000@s.whatsapp.net',
+      },
+    })
+  })
+
+  it('quotes our own message using the session identity as participant', async () => {
+    ctx.sock.user = { id: '15550001111:12@s.whatsapp.net', name: 'Shop' }
+    await ctx.session.restart()
+    await flush()
+    ctx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    await ctx.session.sendText({
+      to: '15551230000',
+      text: 'follow up',
+      contextKey: {
+        remoteJid: '15551230000@s.whatsapp.net',
+        id: 'OUT-9',
+        fromMe: true,
+      },
+    })
+    expect(ctx.sock.sendMessage).toHaveBeenLastCalledWith('15551230000@s.whatsapp.net', {
+      text: 'follow up',
+      contextInfo: {
+        stanzaId: 'OUT-9',
+        participant: '15550001111@s.whatsapp.net',
+      },
+    })
+  })
+
+  it('sends media with captions, filenames and quote context', async () => {
+    await ctx.session.sendMedia({
+      to: '15551230000',
+      kind: 'document',
+      link: '/api/media/chat-media/account-acc-1/inbound/doc.pdf',
+      caption: 'Invoice',
+      filename: 'invoice.pdf',
+      contextKey: {
+        remoteJid: '15551230000@s.whatsapp.net',
+        id: 'IN-2',
+        fromMe: false,
+      },
+    })
+    const content = ctx.sock.sendMessage.mock.calls[0][1] as Record<string, unknown>
+    expect(Buffer.isBuffer(content.document)).toBe(true)
+    expect(Buffer.from(content.document as Buffer).toString()).toBe('document-bytes')
+    expect(content).toMatchObject({
+      mimetype: 'application/pdf',
+      fileName: 'invoice.pdf',
+      caption: 'Invoice',
+      contextInfo: {
+        stanzaId: 'IN-2',
+        participant: '15551230000@s.whatsapp.net',
+      },
+    })
+  })
+
+  it('sends ogg audio as a voice note and images with captions', async () => {
+    await ctx.session.sendMedia({
+      to: '15551230000',
+      kind: 'audio',
+      link: '/api/media/chat-media/account-acc-1/inbound/voice.ogg',
+    })
+    const audio = ctx.sock.sendMessage.mock.calls[0][1] as Record<string, unknown>
+    expect(audio).toMatchObject({ ptt: true, mimetype: 'audio/ogg' })
+
+    await ctx.session.sendMedia({
+      to: '15551230000',
+      kind: 'image',
+      link: '/api/media/chat-media/account-acc-1/inbound/pic.jpg',
+      caption: 'Pic',
+    })
+    const image = ctx.sock.sendMessage.mock.calls[1][1] as Record<string, unknown>
+    expect(image).toMatchObject({ mimetype: 'image/jpeg', caption: 'Pic' })
+  })
+
+  it('renders templates into native buttons or media/text parts and returns the first key', async () => {
+    ctx.sock.sendMessage
+      .mockResolvedValueOnce({
+        key: { remoteJid: '15551230000@s.whatsapp.net', id: 'TPL-1', fromMe: true },
+        messageTimestamp: 1_700_000_200,
+      })
+      .mockResolvedValueOnce({
+        key: { remoteJid: '15551230000@s.whatsapp.net', id: 'TPL-2', fromMe: true },
+        messageTimestamp: 1_700_000_201,
+      })
+    const result = await ctx.session.sendTemplate({
+      to: '15551230000',
+      templateName: 'pick',
+      language: 'en',
+      template: {
+        id: 'tpl-1',
+        user_id: 'user-1',
+        name: 'pick',
+        category: 'Utility',
+        language: 'en',
+        body_text: 'Pick one',
+        buttons: [
+          { type: 'QUICK_REPLY', text: 'Home' },
+          { type: 'QUICK_REPLY', text: 'Work' },
+        ],
+        created_at: '2027-01-01T00:00:00Z',
+      },
+    })
+    expect(result.providerMessageId).toBe('TPL-1')
+    const content = ctx.sock.sendMessage.mock.calls[0][1] as Record<string, unknown>
+    expect(content.replyButtons).toMatchObject({
+      body: 'Pick one',
+      buttons: [
+        { id: 'quick_reply_1', text: 'Home' },
+        { id: 'quick_reply_2', text: 'Work' },
+      ],
+    })
+
+    const mediaResult = await ctx.session.sendTemplate({
+      to: '15551230000',
+      templateName: 'promo',
+      template: {
+        id: 'tpl-2',
+        user_id: 'user-1',
+        name: 'promo',
+        category: 'Marketing',
+        language: 'en',
+        header_type: 'image',
+        header_media_url: '/api/media/chat-media/account-acc-1/inbound/promo.jpg',
+        body_text: 'Sale',
+        footer_text: 'Acme',
+        buttons: [{ type: 'QUICK_REPLY', text: 'Buy' }],
+        created_at: '2027-01-01T00:00:00Z',
+      },
+    })
+    expect(mediaResult.providerMessageId).toBe('TPL-2')
+    const mediaContent = ctx.sock.sendMessage.mock.calls[1][1] as Record<string, unknown>
+    expect(Buffer.isBuffer(mediaContent.image)).toBe(true)
+    expect(mediaContent.caption).toContain('Sale')
+    expect(mediaContent.caption).toContain('1. Buy')
+    expect(mediaContent.caption).toContain('Reply with a number')
+  })
+
+  it('reloads a missing template snapshot through the template loader and fails on render errors', async () => {
+    const loadTemplate = vi.fn(async ({ name }: { name: string }) =>
+      name === 'hello'
+        ? {
+            id: 'tpl-3',
+            user_id: 'user-1',
+            name: 'hello',
+            category: 'Utility' as const,
+            language: 'en',
+            body_text: 'Hello {{1}}',
+            created_at: '2027-01-01T00:00:00Z',
+          }
+        : null
+    )
+    const templateCtx = setup({ loadTemplate })
+    await templateCtx.session.start()
+    templateCtx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    await templateCtx.session.sendTemplate({
+      to: '15551230000',
+      templateName: 'hello',
+      language: 'en',
+      template: null,
+      params: ['Ada'],
+    })
+    expect(loadTemplate).toHaveBeenCalledWith({
+      accountId: 'acc-1',
+      name: 'hello',
+      language: 'en',
+    })
+    expect(templateCtx.sock.sendMessage).toHaveBeenCalledWith(
+      '15551230000@s.whatsapp.net',
+      { text: 'Hello Ada' }
+    )
+
+    await expect(
+      templateCtx.session.sendTemplate({
+        to: '15551230000',
+        templateName: 'missing',
+        template: null,
+      })
+    ).rejects.toMatchObject({ code: 'bad_request' })
+
+    await expect(
+      templateCtx.session.sendTemplate({
+        to: '15551230000',
+        templateName: 'needs_header',
+        template: {
+          id: 'tpl-4',
+          user_id: 'user-1',
+          name: 'needs_header',
+          category: 'Utility',
+          language: 'en',
+          header_type: 'text',
+          header_content: 'Hi {{1}}',
+          body_text: 'Body',
+          created_at: '2027-01-01T00:00:00Z',
+        },
+      })
+    ).rejects.toMatchObject({ code: 'bad_request' })
+  })
+
+  it('sends native interactive buttons/lists and falls back to numbered text on failure', async () => {
+    await ctx.session.sendInteractive({
+      to: '15551230000',
+      payload: {
+        kind: 'buttons',
+        body: 'Confirm?',
+        header: 'Order',
+        footer: 'Acme',
+        buttons: [
+          { id: 'yes', title: 'Yes' },
+          { id: 'no', title: 'No' },
+        ],
+      },
+    })
+    expect(ctx.sock.sendMessage).toHaveBeenCalledWith('15551230000@s.whatsapp.net', {
+      replyButtons: {
+        body: 'Confirm?',
+        header: { title: 'Order' },
+        footer: 'Acme',
+        buttons: [
+          { id: 'yes', text: 'Yes' },
+          { id: 'no', text: 'No' },
+        ],
+      },
+    })
+
+    ctx.sock.sendMessage.mockClear()
+    ctx.sock.sendMessage
+      .mockRejectedValueOnce(new Error('interactive not supported'))
+      .mockResolvedValueOnce({
+        key: { remoteJid: '15551230000@s.whatsapp.net', id: 'FALLBACK-1', fromMe: true },
+        messageTimestamp: 1_700_000_210,
+      })
+    const result = await ctx.session.sendInteractive({
+      to: '15551230000',
+      payload: {
+        kind: 'list',
+        body: 'Pick a plan',
+        button_label: 'Plans',
+        sections: [
+          {
+            title: 'Plans',
+            rows: [
+              { id: 'basic', title: 'Basic', description: 'Starter' },
+              { id: 'pro', title: 'Pro' },
+            ],
+          },
+        ],
+      },
+    })
+    expect(result.providerMessageId).toBe('FALLBACK-1')
+    expect(ctx.sock.sendMessage).toHaveBeenCalledTimes(2)
+    const fallback = ctx.sock.sendMessage.mock.calls[1][1] as Record<string, unknown>
+    expect(fallback.text).toContain('Pick a plan')
+    expect(fallback.text).toContain('1. Basic — Starter')
+    expect(fallback.text).toContain('2. Pro')
+    expect(fallback.text).toContain('Reply with a number')
+  })
+
+  it('sends reactions using a provided targetKey without a lookup', async () => {
+    await ctx.session.sendReaction({
+      to: '15551230000',
+      targetMessageId: 'IN-1',
+      emoji: '',
+      targetKey: {
+        remoteJid: '15551230000@s.whatsapp.net',
+        id: 'OUT-7',
+        fromMe: true,
+      },
+    })
+    expect(ctx.sock.sendMessage).toHaveBeenCalledWith('15551230000@s.whatsapp.net', {
+      react: {
+        text: '',
+        key: {
+          remoteJid: '15551230000@s.whatsapp.net',
+          id: 'OUT-7',
+          fromMe: true,
+        },
+      },
+    })
+  })
+
+  it('maps Boom-like send errors onto the failure shape', async () => {
+    ctx.sock.sendMessage.mockRejectedValueOnce({
+      message: 'rate-overlimit',
+      output: { statusCode: 429 },
+    })
+    const err = (await ctx.session
+      .sendText({ to: '15551230000', text: 'hi' })
+      .catch((e: unknown) => e)) as {
+      code: string
+      failure: { code: number; title: string; details: string | null } | null
+      action: string | null
+      retryable: boolean | null
+      message: string
+    }
+    expect(err.code).toBe('send_failed')
+    expect(err.message).toBe('rate-overlimit')
+    expect(err.failure).toMatchObject({
+      code: 429,
+      title: 'Rate limited by WhatsApp',
+    })
+    expect(err.action).toBe('retry')
+    expect(err.retryable).toBe(true)
+  })
+
+  it('records mapped disconnect failures in device_info', async () => {
+    ctx.persist.mockClear()
+    ctx.sock.ev.emit('connection.update', {
+      connection: 'close',
+      lastDisconnect: { error: { output: { statusCode: 403 }, message: 'forbidden' } },
+    })
+    await flush()
+    expect(ctx.persist).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'banned',
+        device_info: expect.objectContaining({
+          last_failure: expect.objectContaining({
+            code: 403,
+            title: 'WhatsApp account restricted',
+          }),
+        }),
+      })
+    )
+  })
+
+  it('sends to LID-addressed recipients and preserves the LID JID', async () => {
+    await ctx.session.sendText({
+      to: '998877665544@lid',
+      text: 'hello lid',
+    })
+    expect(ctx.sock.sendMessage).toHaveBeenCalledWith('998877665544@lid', {
+      text: 'hello lid',
+    })
   })
 })

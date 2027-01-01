@@ -130,12 +130,21 @@ export interface LegacyTemplateMediaCandidate {
   access_token: string | null
 }
 
+export interface CandidateMediaRow {
+  media_url: string | null | undefined
+  created_at: string | null
+  access_token: string | null
+  message_id?: string
+  template_id?: string
+  account_id?: string
+}
+
 export type CandidateClassification =
   | { action: 'skip'; reason: 'malformed_url' | 'no_meta_token' }
   | { action: 'attempt'; mediaId: string; reason: 'within_retention' | 'likely_expired' }
 
 export function classifyCandidate(
-  row: Pick<LegacyMediaCandidate, 'media_url' | 'created_at' | 'access_token'>,
+  row: CandidateMediaRow,
   nowMs = Date.now(),
 ): CandidateClassification {
   const mediaId = extractLegacyMediaId(row.media_url)

@@ -1153,7 +1153,7 @@ in Phase 10 as far as the VPS allows (no Docker daemon, no real WhatsApp
 number). Status of the earlier reconciliation items:
 
 1. **Docker Compose / Dockerfile** — aligned and statically verified
-   (45 assertions): `worker` target `worker`, `CMD node
+   (46 assertions): `worker` target `worker`, `CMD node
 dist/worker/index.mjs`, no published port, `WHATSAPP_WORKER_HOST=0.0.0.0`,
    `WHATSAPP_WORKER_PORT=3100`, `WHATSAPP_APP_URL=http://app:3000`, app
    `WHATSAPP_WORKER_URL=http://worker:3100`, `depends_on:

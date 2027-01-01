@@ -73,6 +73,14 @@ describe('templateMessageView', () => {
     expect(view.header).toEqual({ type: 'text', text: 'Order update' });
   });
 
+  it('prefers the persisted resolved header text over a {{1}} placeholder', () => {
+    const view = templateMessageView(
+      { template_header_text: 'Order A123 update' },
+      template({ header_type: 'text', header_content: 'Order {{1}} update' })
+    );
+    expect(view.header).toEqual({ type: 'text', text: 'Order A123 update' });
+  });
+
   it('is empty when the template is unknown locally', () => {
     expect(
       templateMessageView({ media_url: 'https://x.example/a.png' }, null)

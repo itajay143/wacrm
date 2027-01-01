@@ -38,10 +38,6 @@ const structuredTemplateParamsSchema = z.object({
     .string()
     .optional()
     .describe('Override the header media URL for this send.'),
-  headerMediaId: z
-    .string()
-    .optional()
-    .describe('Send header media by provider media id.'),
   buttonParams: z
     .record(z.string(), z.string())
     .optional()

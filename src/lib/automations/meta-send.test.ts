@@ -135,6 +135,41 @@ describe('engineSendTemplate — header component', () => {
     },
   )
 
+  it('persists the per-send headerMediaUrl override on the stored message', async () => {
+    state.templateRows = [
+      {
+        ...BASE_ROW,
+        header_type: 'image',
+        header_media_url: 'https://cdn.example.com/static.png',
+      },
+    ]
+
+    await engineSendTemplate({
+      ...SEND_ARGS,
+      messageParams: { headerMediaUrl: 'https://cdn.example.com/override.png' },
+    })
+
+    expect(sentTemplate()).toEqual({
+      name: 'order_update',
+      language: { code: 'en_US' },
+      components: [
+        {
+          type: 'header',
+          parameters: [
+            {
+              type: 'image',
+              image: { link: 'https://cdn.example.com/override.png' },
+            },
+          ],
+        },
+        BODY_COMPONENT,
+      ],
+    })
+    expect(state.insertedMessage?.media_url).toBe(
+      'https://cdn.example.com/override.png',
+    )
+  })
+
   it('fails before calling Meta when a text header variable has no value', async () => {
     state.templateRows = [
       { ...BASE_ROW, header_type: 'text', header_content: 'Hi {{1}}' },
@@ -154,6 +189,24 @@ describe('engineSendTemplate — header component', () => {
     await engineSendTemplate(SEND_ARGS)
 
     expect(sentTemplate().components).toEqual([BODY_COMPONENT])
+    expect(state.insertedMessage?.template_header_text).toBe('Order update')
+  })
+
+  it('persists the resolved variable text header on the stored message', async () => {
+    state.templateRows = [
+      { ...BASE_ROW, header_type: 'text', header_content: 'Order {{1}} update' },
+    ]
+
+    await engineSendTemplate({
+      ...SEND_ARGS,
+      messageParams: { body: ['A123', 'Friday'], headerText: 'A123' },
+    })
+
+    expect(sentTemplate().components).toEqual([
+      { type: 'header', parameters: [{ type: 'text', text: 'A123' }] },
+      BODY_COMPONENT,
+    ])
+    expect(state.insertedMessage?.template_header_text).toBe('Order A123 update')
   })
 })
 

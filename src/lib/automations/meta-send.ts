@@ -17,6 +17,7 @@ import {
   resolveTemplateRow,
   templateContentText,
   templateHeaderMediaUrl,
+  templateHeaderText,
 } from '@/lib/whatsapp/template-body'
 import { templateInteractivePayloadForSend } from '@/lib/whatsapp/template-render'
 import {
@@ -254,6 +255,14 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
       ? input.text
       : templateContentText(templateRow, input.params ?? [])
   const template_name = input.kind === 'template' ? input.templateName : null
+  const template_header_text =
+    input.kind === 'template'
+      ? templateHeaderText(templateRow, input.messageParams)
+      : null
+  const template_header_media_url =
+    input.kind === 'template'
+      ? templateHeaderMediaUrl(templateRow, input.messageParams)
+      : null
   // Template quick replies are rendered locally on WhatsApp Web; keep the
   // interactive payload so quoted numeric replies map back to the button.
   const interactivePayload =
@@ -271,7 +280,8 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
     row: {
       content_type,
       content_text,
-      media_url: templateHeaderMediaUrl(templateRow),
+      media_url: template_header_media_url,
+      template_header_text,
       template_name,
       message_id: waMessageId,
       status: 'sent',

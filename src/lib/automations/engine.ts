@@ -966,13 +966,15 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
       if (!args.contactId) throw new Error(tErr('needsContact', { step: 'assign_conversation' }))
       let agentId = cfg.agent_id
       if (cfg.mode === 'round_robin') {
-        // Pick any member of the account. The existing implementation
-        // only ever returned the automation's author; preserving that
-        // shape until a real round-robin algorithm replaces it.
+        // "First member" mode: deterministically assign the account's
+        // earliest-created teammate. Stored configs keep the legacy
+        // `round_robin` mode value; the builder labels it "First member".
         const { data: profiles } = await db
           .from('profiles')
           .select('user_id')
           .eq('account_id', args.automation.account_id)
+          .order('created_at', { ascending: true })
+          .order('id', { ascending: true })
           .limit(1)
         agentId = profiles?.[0]?.user_id
       }

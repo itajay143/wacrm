@@ -187,6 +187,32 @@ export function templateContentText(
   return renderTemplateBody(row.body_text, params);
 }
 
+/**
+ * Resolved text-header content for a template send: the template's
+ * `header_content` with its {{1}} variable filled from the per-send
+ * `headerText` (or the static content when it has no variables).
+ * Returns null for non-text headers, missing header content, or when a
+ * variable header has no value yet.
+ */
+export function templateHeaderText(
+  row: MessageTemplate | null,
+  templateMessageParams?: unknown
+): string | null {
+  if (!row || row.header_type !== 'text') return null;
+  const content = row.header_content ?? '';
+  if (!content.trim()) return null;
+  const keys = extractTemplateVariables(content);
+  if (keys.length === 0) return content;
+  const params =
+    templateMessageParams && typeof templateMessageParams === 'object'
+      ? (templateMessageParams as { headerText?: unknown })
+      : {};
+  const value =
+    typeof params.headerText === 'string' ? params.headerText.trim() : '';
+  if (!value) return null;
+  return renderTemplateBody(content, [value]);
+}
+
 export function templateHeaderMediaUrl(
   row: MessageTemplate | null,
   templateMessageParams?: unknown
@@ -194,16 +220,10 @@ export function templateHeaderMediaUrl(
   if (!row?.header_type || row.header_type === 'text') return null;
   const params =
     templateMessageParams && typeof templateMessageParams === 'object'
-      ? (templateMessageParams as {
-          headerMediaUrl?: unknown;
-          headerMediaId?: unknown;
-        })
+      ? (templateMessageParams as { headerMediaUrl?: unknown })
       : {};
   if (typeof params.headerMediaUrl === 'string' && params.headerMediaUrl) {
     return params.headerMediaUrl;
-  }
-  if (typeof params.headerMediaId === 'string' && params.headerMediaId) {
-    return null;
   }
   return row.header_media_url || null;
 }

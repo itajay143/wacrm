@@ -34,15 +34,14 @@ export function matchMessageTemplate(
 }
 
 export function templateMessageView(
-  message: Pick<Message, 'media_url'>,
+  message: Pick<Message, 'media_url' | 'template_header_text'>,
   template: MessageTemplate | null
 ): TemplateMessageView {
   const headerType = template?.header_type;
   let header: TemplateMessageHeader | null = null;
   if (headerType === 'text') {
-    header = template?.header_content
-      ? { type: 'text', text: template.header_content }
-      : null;
+    const text = message.template_header_text || template?.header_content;
+    header = text ? { type: 'text', text } : null;
   } else if (headerType) {
     header = {
       type: headerType,

@@ -168,9 +168,6 @@ export function sanitizeTemplateMessageParams(
   if (typeof raw.headerMediaUrl === 'string' && raw.headerMediaUrl.trim()) {
     out.headerMediaUrl = raw.headerMediaUrl.trim();
   }
-  if (typeof raw.headerMediaId === 'string' && raw.headerMediaId.trim()) {
-    out.headerMediaId = raw.headerMediaId.trim();
-  }
   if (raw.buttonParams && typeof raw.buttonParams === 'object') {
     const params: Record<number, string> = {};
     for (const [key, v] of Object.entries(raw.buttonParams as Record<string, unknown>)) {

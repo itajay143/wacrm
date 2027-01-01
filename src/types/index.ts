@@ -258,6 +258,10 @@ export interface Message {
    */
   media_type?: string | null;
   template_name?: string;
+  /** Resolved text-header content of an outbound template send (migration
+   *  093) — the header variable already substituted, so the inbox bubble
+   *  does not render a raw {{1}}. Null for non-text headers. */
+  template_header_text?: string | null;
   message_id?: string;
   /** Provider that carried this message (migration 080): cloud_api or baileys. */
   provider?: WhatsAppProvider;

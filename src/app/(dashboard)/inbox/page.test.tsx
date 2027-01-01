@@ -19,8 +19,8 @@ const mocks = vi.hoisted(() => ({
   convFixtures: [] as Record<string, unknown>[],
   hydratedRows: {} as Record<string, Record<string, unknown>>,
   hydrateError: null as { message: string } | null,
-  configStatus: 'connected' as string | null,
-  profileAccountId: 'acct-1' as string | null,
+  healthState: 'connected' as string | null,
+  healthFailure: null as 'http' | 'network' | null,
 }))
 
 vi.mock('@/lib/supabase/client', () => ({ createClient: mocks.createClient }))
@@ -245,24 +245,33 @@ function conv(id: string, overrides: Record<string, unknown> = {}) {
   }
 }
 
-function setup(options: { status?: string | null; profileAccountId?: string | null } = {}) {
-  mocks.configStatus = options.status === undefined ? 'connected' : options.status
-  mocks.profileAccountId =
-    options.profileAccountId === undefined ? 'acct-1' : options.profileAccountId
+function setup(
+  options: {
+    healthState?: string | null
+    healthFailure?: 'http' | 'network' | null
+  } = {}
+) {
+  mocks.healthState =
+    options.healthState === undefined ? 'connected' : options.healthState
+  mocks.healthFailure = options.healthFailure ?? null
+  const fetchMock = vi.fn(async (input: unknown) => {
+    const url = String(input)
+    if (url === '/api/whatsapp/health') {
+      if (mocks.healthFailure === 'network') throw new Error('network down')
+      if (mocks.healthFailure === 'http') {
+        return { ok: false, status: 503, json: async () => ({}) }
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ state: mocks.healthState }),
+      }
+    }
+    return { ok: false, status: 404, json: async () => ({}) }
+  })
+  vi.stubGlobal('fetch', fetchMock)
   const supabase = createSupabaseMock({
     resolve: (call: QueryCall) => {
-      if (call.table === 'profiles') {
-        return {
-          data: mocks.profileAccountId ? { account_id: mocks.profileAccountId } : null,
-          error: null,
-        }
-      }
-      if (call.table === 'whatsapp_config') {
-        return {
-          data: mocks.configStatus ? { status: mocks.configStatus } : null,
-          error: null,
-        }
-      }
       if (call.table === 'conversations') {
         const eq = findOp(call, 'eq')
         const id = String(eq?.args[1] ?? '')
@@ -273,7 +282,7 @@ function setup(options: { status?: string | null; profileAccountId?: string | nu
     },
   })
   mocks.createClient.mockReturnValue(supabase.client)
-  return supabase
+  return { ...supabase, fetchMock }
 }
 
 let consoleErrorSpy: ReturnType<typeof vi.spyOn>
@@ -327,15 +336,15 @@ function loadConversations() {
 }
 
 describe('InboxPage', () => {
-  it('loads the list, selects a conversation and checks WhatsApp connection by account', async () => {
-    const supabase = setup()
+  it('loads the list, selects a conversation and checks WhatsApp connection through the health endpoint', async () => {
+    const { fetchMock } = setup()
     renderWithIntl(<InboxPage />)
 
     await waitFor(() =>
-      expect(supabase.calls.find((call) => call.table === 'whatsapp_config')).toBeTruthy(),
+      expect(fetchMock).toHaveBeenCalledWith('/api/whatsapp/health', {
+        cache: 'no-store',
+      }),
     )
-    const configQuery = supabase.calls.find((call) => call.table === 'whatsapp_config')!
-    expect(findOp(configQuery, 'eq')!.args).toEqual(['account_id', 'acct-1'])
     expect(screen.queryByText(/WhatsApp® is not connected/)).toBeNull()
 
     loadConversations()
@@ -356,8 +365,8 @@ describe('InboxPage', () => {
     ).toBeTruthy()
   })
 
-  it('shows the WhatsApp connection banner when the account is disconnected or unlinked', async () => {
-    setup({ status: 'disconnected' })
+  it('shows the WhatsApp connection banner when the account is disconnected or the health check fails', async () => {
+    setup({ healthState: 'disconnected' })
     const first = renderWithIntl(<InboxPage />)
     expect(
       await screen.findByText(
@@ -366,7 +375,16 @@ describe('InboxPage', () => {
     ).toBeTruthy()
     first.unmount()
 
-    setup({ profileAccountId: null })
+    setup({ healthFailure: 'http' })
+    const second = renderWithIntl(<InboxPage />)
+    expect(
+      await screen.findByText(
+        'WhatsApp® is not connected. Go to Settings to connect your account.',
+      ),
+    ).toBeTruthy()
+    second.unmount()
+
+    setup({ healthFailure: 'network' })
     renderWithIntl(<InboxPage />)
     expect(
       await screen.findByText(

@@ -7,6 +7,7 @@ import {
   templateBodyParams,
   templateContentText,
   templateHeaderMediaUrl,
+  templateHeaderText,
 } from './template-body';
 import type { MessageTemplate } from '@/types';
 
@@ -235,8 +236,10 @@ describe('templateHeaderMediaUrl', () => {
     ).toBe('https://cdn.example.com/override.png');
   });
 
-  it('returns null when the send used an uploaded media id instead', () => {
-    expect(templateHeaderMediaUrl(image, { headerMediaId: '123' })).toBeNull();
+  it('ignores unsupported per-send params and falls back to the template URL', () => {
+    expect(templateHeaderMediaUrl(image, { headerMediaId: '123' })).toBe(
+      'https://cdn.example.com/banner.png'
+    );
   });
 
   it('returns null for text headers, no header, or no row', () => {
@@ -247,6 +250,40 @@ describe('templateHeaderMediaUrl', () => {
     ).toBeNull();
     expect(templateHeaderMediaUrl(row({}))).toBeNull();
     expect(templateHeaderMediaUrl(null)).toBeNull();
+  });
+});
+
+describe('templateHeaderText', () => {
+  const textHeader = row({
+    header_type: 'text',
+    header_content: 'Order {{1}} update',
+  });
+
+  it('substitutes the per-send headerText into the header variable', () => {
+    expect(templateHeaderText(textHeader, { headerText: '  A123  ' })).toBe(
+      'Order A123 update'
+    );
+  });
+
+  it('returns static text headers unchanged', () => {
+    expect(
+      templateHeaderText(row({ header_type: 'text', header_content: 'Hi there' }))
+    ).toBe('Hi there');
+  });
+
+  it('returns null when a variable header has no value', () => {
+    expect(templateHeaderText(textHeader)).toBeNull();
+    expect(templateHeaderText(textHeader, { headerText: '   ' })).toBeNull();
+  });
+
+  it('returns null for media headers, missing content or no row', () => {
+    expect(
+      templateHeaderText(
+        row({ header_type: 'image', header_media_url: 'https://x.example/a.png' })
+      )
+    ).toBeNull();
+    expect(templateHeaderText(row({ header_type: 'text' }))).toBeNull();
+    expect(templateHeaderText(null)).toBeNull();
   });
 });
 

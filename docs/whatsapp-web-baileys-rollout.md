@@ -1,0 +1,1111 @@
+# WhatsApp Web (Baileys) rollout runbook
+
+> **Status — Phase 6 preparation.** This runbook covers the staged
+> rollout, soak testing, rollback drill, monitoring, auth-state
+> backup/restore, incident handling and the Meta-sunset checklist for
+> the WhatsApp Web (Baileys) provider. It assumes Phases 2–5 (worker,
+> media/receipts/interactive/identity, local templates/broadcast queue,
+> public API/MCP/docs) are merged and deployed. Cloud API accounts keep
+> working unchanged at every step; nothing here is executed in CI.
+>
+> **Related docs:** [WhatsApp Web provider guide](whatsapp-web-baileys.md)
+> (architecture, env vars, disconnect matrix) ·
+> [Operator quick-start](whatsapp-web-baileys-quickstart.md) ·
+> [Verification harness and §8.1 matrix](whatsapp-web-baileys-verification.md) ·
+> [Docker](docker.md) · [Public API](public-api.md) · [MCP](mcp.md) ·
+> [Connection troubleshooting](whatsapp-connection-troubleshooting.md) ·
+> [Encryption key rotation](encryption-key-rotation.md) ·
+> [Multi-WABA (Cloud API legacy)](multi-waba.md)
+
+## 1. Purpose and scope
+
+The migration keeps two providers behind one column,
+`whatsapp_config.provider`:
+
+| Value                 | Meaning                                                |
+| --------------------- | ------------------------------------------------------ |
+| `cloud_api` (default) | Meta official Cloud API — existing behavior, unchanged |
+| `baileys`             | WhatsApp Web session owned by the worker process       |
+
+Rollout is **per account and staged**, never a big-bang switch. The
+runbook's job is to make every stage reversible in minutes, with
+evidence recorded for each check. The audit's "do not break" checklist
+(§8.1 of the audit report) maps to automated and manual verification
+steps in
+[whatsapp-web-baileys-verification.md](whatsapp-web-baileys-verification.md).
+
+What is **out of scope** for this migration (do not enable during
+rollout): full history sync, groups, status broadcasts, newsletters,
+multiple numbers per account.
+
+## 2. Rollout stages
+
+| Stage                          | Scope                                                                                           | Duration (minimum)                                   | Exit criteria                                                                    |
+| ------------------------------ | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------- |
+| 0 — Pre-flight                 | Deploy build + worker, apply migrations, configure env                                          | 1 day                                                | Harness read-only checks pass; backups verified                                  |
+| 1 — Internal test number       | One company-owned test number, paired on a dedicated test phone                                 | ≥ 72 h active soak                                   | Every item in §5 passes; rollback drill done twice; zero open P1/P2              |
+| 2 — Opt-in pilot accounts      | Named accounts that asked for it (written opt-in)                                               | ≥ 14 days per account                                | No P1, no open P2; error/ban metrics within §7 thresholds; rollback drill proven |
+| 3 — Default for new accounts   | New `whatsapp_config` rows default to `baileys` (existing rows stay `cloud_api` until migrated) | until Stage 4 completes                              | New accounts pair and pass the smoke checklist on first try                      |
+| 4 — Migrate remaining accounts | One account at a time from `cloud_api` to `baileys`                                             | 30–60 days stability window after the last migration | All active accounts on `baileys`; zero unplanned rollbacks in the final 30 days  |
+| 5 — Meta sunset                | Retire Meta-only code/docs/env per §6.3 of the audit                                            | separate Captain-approved PR                         | §10 checklist complete                                                           |
+
+### Stage 0 — Pre-flight
+
+**Entry:** Phases 2–5 merged into the deployed branch; change window
+agreed.
+
+**Actions**
+
+1. Confirm the migration set is applied (see §3.1) — `075` through
+   `081`.
+2. Configure app and worker environment (§3.2) and start the worker
+   service (§3.3). Keep `cloud_api` as the provider for every existing
+   account.
+3. Take a database backup and note the restore point (§8).
+4. Run the verification harness read-only from the app container (the
+   worker port is internal only):
+
+   ```bash
+   docker compose exec app node scripts/verify-whatsapp-web.mjs --app-url http://localhost:3000
+   ```
+
+   Every non-smoke check must be `PASS` (warnings only for expected
+   not-yet-used features). Fix anything else before continuing.
+
+5. Confirm the app health endpoint and the worker health endpoint
+   respond, and that the worker port is **not** published on the host.
+
+**Exit:** harness read-only run has zero failures; backup restore
+point recorded; no account is on `baileys` yet.
+
+### Stage 1 — Internal test number
+
+**Entry:** Stage 0 exit met; two test phones available (one to hold the
+linked WhatsApp account, one chat partner) and a test account with admin
+access.
+
+**Actions**
+
+1. Flip the test account to `baileys` (§4.1), pair the number (§4.2).
+2. Run the full soak checklist (§5) — record every check with date,
+   time, operator and evidence (message id, screenshot, log line).
+3. Restart the worker, restart the app, and redeploy the stack at least
+   once each, confirming reconnect without re-scanning (§5 S14–S16).
+4. Run the rollback drill (§6) to `cloud_api` and back at least twice;
+   record the time to rollback (target: under 5 minutes).
+5. Exercise the failure paths on the test number: unlink the device
+   from the phone (401 `logged_out`), run a duplicate socket (440
+   `conflict`), simulate a forbidden number if a sandbox is available
+   (403 `banned`).
+
+**Exit:** all §5 checks pass or are documented with an accepted
+explanation; no open P1/P2; rollback drill under 5 minutes; soak ran
+≥ 72 h with normal message volume and at least one full day of idle
+(no messages) followed by successful send/receive.
+
+**Rollback trigger:** any data loss, duplicate outbound sends, a
+session that cannot reconnect without re-pairing, or a ban/logout that
+the runbook cannot explain.
+
+### Stage 2 — Opt-in pilot accounts
+
+**Entry:** Stage 1 exit met; Captain has approved the pilot list.
+Each pilot account must have Meta credentials and webhook still on file
+(the rollback path) and a named admin who requested the switch.
+
+**Actions**
+
+1. For each pilot account, confirm the Meta configuration is still
+   valid (Cloud API fallback) and a backup exists.
+2. Flip the account to `baileys` and pair the number (§4).
+3. Run the harness smoke test per account (`--smoke`, see
+   [verification doc](whatsapp-web-baileys-verification.md)).
+4. Monitor §7 metrics daily; check the session status and queue depth.
+5. Keep the account's Meta webhook registered and credentials in place
+   for the entire pilot.
+
+**Exit:** ≥ 14 days per pilot account with no P1, no open P2, no
+unplanned rollback, and error/ban metrics within thresholds (§7).
+
+**Rollback trigger:** any P1; a P2 unresolved within one business day;
+any `banned` state; failed sends above threshold; inbound delays over
+the agreed SLO.
+
+### Stage 3 — Default for new accounts
+
+**Entry:** Stage 2 exit met; Captain approval.
+
+**Actions**
+
+1. Change the onboarding/default provider for newly created
+   `whatsapp_config` rows to `baileys` (keep the `cloud_api` option
+   available in the UI and API). Existing accounts are not touched.
+2. Update the operator quick-start and UI copy to point new users at
+   the WhatsApp Web connection flow.
+3. Verify the first new accounts end-to-end with the harness.
+
+**Exit:** new accounts pair and pass the smoke checklist without manual
+SQL or environment changes.
+
+### Stage 4 — Migrate remaining accounts
+
+**Entry:** Stage 3 exit met; Captain approval of the migration list.
+
+**Actions**
+
+1. Work one account at a time: verify Meta fallback is valid → flip to
+   `baileys` → pair → run harness → observe for at least 24 h before
+   the next account.
+2. Prefer low-volume accounts first; keep the highest-volume accounts
+   for the end of the stage.
+3. Track the list of migrated accounts and any rollbacks in the rollout
+   log.
+
+**Exit:** all active accounts on `baileys`; all pass the §8.1 checklist;
+30–60 days stable (see §10) before Stage 5.
+
+### Stage 5 — Meta sunset
+
+Only after §10 criteria are met and Captain approves the cleanup PR.
+See §10.
+
+## 3. Prerequisites
+
+### 3.1 Migrations
+
+Apply every migration before restarting on the new build. All are
+additive and idempotent:
+
+| Migration                            | Adds                                                                                                                     | Phase |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ | ----- |
+| `075_whatsapp_provider.sql`          | `whatsapp_config.provider` (default `cloud_api`), nullable Meta fields, partial unique index, member `SELECT (provider)` | 1     |
+| `076_whatsapp_sessions.sql`          | `whatsapp_sessions` state/lease table + claim/renew/release RPCs                                                         | 2     |
+| `077_whatsapp_auth_state.sql`        | `whatsapp_auth` schema + `wacrm_worker` role, encrypted `whatsapp_auth_creds` / `whatsapp_auth_keys` tables              | 2     |
+| `078_whatsapp_commands_queue.sql`    | `whatsapp_session_commands` + `whatsapp_outbound_queue`                                                                  | 2     |
+| `079_whatsapp_templates_local.sql`   | local-template support on `message_templates`                                                                            | 4     |
+| `080_messages_provider_key.sql`      | `messages.provider`, `messages.whatsapp_message_key` + index                                                             | 1     |
+| `081_contacts_whatsapp_identity.sql` | contact JID/LID identity columns (if Phase 3 uses them)                                                                  | 3     |
+
+Apply with the Supabase CLI (`supabase db push`) or your normal
+migration pipeline. Verify with the harness (`db.provider_columns`,
+`db.worker_tables`, `db.migrations`) or directly:
+
+```sql
+-- provider columns
+select table_name, column_name, column_default
+from information_schema.columns
+where table_schema = 'public'
+  and ((table_name = 'whatsapp_config' and column_name = 'provider')
+    or (table_name = 'messages' and column_name in ('provider', 'whatsapp_message_key')));
+
+-- worker tables
+select to_regclass('public.whatsapp_sessions') as sessions,
+       to_regclass('public.whatsapp_session_commands') as commands,
+       to_regclass('public.whatsapp_outbound_queue') as queue;
+
+-- auth store objects
+select exists(select 1 from information_schema.schemata where schema_name = 'whatsapp_auth') as auth_schema,
+       to_regclass('public.whatsapp_auth_creds') as auth_creds,
+       to_regclass('public.whatsapp_auth_keys') as auth_keys;
+```
+
+> **Note:** exact filenames for `079` and `081` depend on the Phase 3/4
+> implementations — see §12 Integration notes. Version numbers are what
+> the harness checks.
+
+### 3.2 Environment variables
+
+Names only — never commit values. Set the shared values in `.env.local`
+(loaded by Compose `env_file`) and the worker-specific values on the
+worker service.
+
+**Shared / app + worker**
+
+| Variable                             | Required                                | Purpose                                                                                                    |
+| ------------------------------------ | --------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `NEXT_PUBLIC_SUPABASE_URL`           | yes                                     | Supabase project URL (worker also reads `SUPABASE_URL` as fallback)                                        |
+| `SUPABASE_SERVICE_ROLE_KEY`          | yes                                     | Service-role key used by the worker and app server code                                                    |
+| `WHATSAPP_WORKER_SECRET`             | yes                                     | Shared secret for app↔worker internal calls; ≥ 16 chars, long random value. Identical on both services     |
+| `ENCRYPTION_KEY` / `ENCRYPTION_KEYS` | yes (app); yes for encrypted auth store | Existing AES-256-GCM keyring; used for stored secrets and for the `supabase-encrypted` auth store fallback |
+
+**App service**
+
+| Variable                          | Required               | Purpose                                                                                               |
+| --------------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------- |
+| `WHATSAPP_WORKER_URL`             | yes (dedicated worker) | Internal worker URL, e.g. `http://worker:3100` (never public)                                         |
+| `ENABLE_EMBEDDED_WHATSAPP_WORKER` | no (default `false`)   | Embedded single-process fallback; **single replica only**, mutually exclusive with the worker service |
+
+**Worker service**
+
+| Variable                             | Default                        | Purpose                                                                                                                                                        |
+| ------------------------------------ | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `WHATSAPP_APP_URL`                   | — (required in dedicated mode) | Internal app URL for worker→app event callbacks, e.g. `http://app:3000`                                                                                        |
+| `WHATSAPP_WORKER_PORT`               | `3100`                         | Internal listen port                                                                                                                                           |
+| `WHATSAPP_WORKER_HOST`               | `127.0.0.1`                    | Bind address; the Compose worker service must set `0.0.0.0` so the app container can reach it on the internal network                                          |
+| `SUPABASE_DB_URL`                    | —                              | Direct/pooler Postgres connection for the official Baileys Postgres auth store (`whatsapp_auth` schema). When set, the worker uses the `postgres` auth backend |
+| `ENCRYPTION_KEY` / `ENCRYPTION_KEYS` | —                              | Required instead of `SUPABASE_DB_URL` for the `supabase-encrypted` auth store fallback                                                                         |
+| `WHATSAPP_AUTH_SCHEMA`               | `whatsapp_auth`                | Schema used by the official Postgres auth store                                                                                                                |
+| `WHATSAPP_SEND_RATE_PER_SEC`         | `1`                            | Per-account pacing: sustained messages per second                                                                                                              |
+| `WHATSAPP_SEND_BURST`                | `3`                            | Per-account pacing: burst size                                                                                                                                 |
+| `WHATSAPP_SESSION_LEASE_SECONDS`     | `90`                           | Single-socket lease TTL (heartbeat every third)                                                                                                                |
+| `WHATSAPP_WORKER_ID`                 | hostname:pid:random            | Lease owner id (useful to pin in logs)                                                                                                                         |
+| `WHATSAPP_WORKER_LOG_LEVEL`          | `info`                         | `info` / `debug` / `warn` / `error`                                                                                                                            |
+| `WHATSAPP_COMMAND_POLL_MS`           | `2000`                         | Command table poll interval                                                                                                                                    |
+| `WHATSAPP_QUEUE_POLL_MS`             | `1000`                         | Outbound queue poll interval                                                                                                                                   |
+| `WHATSAPP_EVENT_MAX_ATTEMPTS`        | `5`                            | Worker→app event delivery retries                                                                                                                              |
+
+**Legacy (kept while any `cloud_api` account exists)**
+
+`META_APP_SECRET`, `META_APP_ID`, `META_API_VERSION`,
+`WHATSAPP_TEMPLATES_DRY_RUN` stay required/optional exactly as before
+for Cloud API accounts. Do not remove them before Stage 5.
+
+> Worker config is validated at boot: the worker refuses to start with a
+> clear error if `WHATSAPP_WORKER_SECRET` is missing/short, if
+> `WHATSAPP_APP_URL` is missing in dedicated mode, or if neither
+> `SUPABASE_DB_URL` nor an encryption key is configured.
+
+### 3.3 Docker Compose worker service
+
+The worker is a second Compose service (`worker`) built from the same
+repository's `worker` Dockerfile stage (entrypoint
+`dist/worker/index.mjs`, built with `npm run worker:build`). It runs on
+the same internal network as the app and **must not publish a host
+port**:
+
+- App → worker: `http://worker:3100` (`WHATSAPP_WORKER_URL`, set by
+  Compose on the `app` service by default), authenticated with
+  `Authorization: Bearer ${WHATSAPP_WORKER_SECRET}`.
+- Worker → app: `http://app:3000/api/internal/whatsapp/events`
+  (`WHATSAPP_APP_URL`, set by Compose on the `worker` service by
+  default), authenticated with the same secret.
+- Worker health: `GET http://worker:3100/health` (authenticated; returns
+  `{ ok, workerId, authStore, embedded, sessions, uptimeSeconds }`).
+- Compose sets `WHATSAPP_WORKER_HOST=0.0.0.0` and
+  `WHATSAPP_WORKER_PORT=3100` on the worker service, starts it after the
+  app is healthy (`depends_on: service_healthy`) and checks its health
+  with the Bearer secret.
+
+Start both services from the repository root:
+
+```bash
+docker compose --env-file .env.local up -d --build app worker
+docker compose ps
+docker compose logs --tail=100 worker
+```
+
+For local (non-Docker) development: `npm run worker:build && npm run
+worker:start` (or `npm run worker:dev`), with
+`WHATSAPP_APP_URL=http://localhost:3000` and
+`WHATSAPP_WORKER_HOST=127.0.0.1`. See [docker.md](docker.md) for the
+full deployment notes.
+
+**Single-owner rule.** Run **either** the dedicated `worker` service
+**or** embedded mode (`ENABLE_EMBEDDED_WHATSAPP_WORKER=true` in a
+single-replica app), never both for the same account. Two sockets on
+one session trigger `440 connectionReplaced` and mark the session
+`conflict`. The `whatsapp_sessions` lease (`lock_owner` / `locked_until`)
+is a second guard, not a license to run duplicates.
+
+### 3.4 Auth-state store
+
+Two backends are supported; pick one per deployment (the worker chooses
+at boot):
+
+1. **Official Postgres auth store (primary, recommended).** Requires
+   `SUPABASE_DB_URL` — a direct or pooler Postgres connection whose role
+   can create/use tables in the `whatsapp_auth` schema. Migration 077
+   creates the schema and a restricted `wacrm_worker` role (`NOLOGIN` by
+   default — grant it a login/credentials or use a role with `USAGE,
+CREATE` on `whatsapp_auth`). The schema is revoked from
+   `PUBLIC`/`anon`/`authenticated` and is not exposed through PostgREST.
+2. **Encrypted Supabase store (fallback).** Used automatically when
+   `SUPABASE_DB_URL` is not set; requires `ENCRYPTION_KEY` (or
+   `ENCRYPTION_KEYS`) and stores BufferJSON payloads encrypted in
+   `whatsapp_auth_creds` / `whatsapp_auth_keys`. `npm run
+secrets:reencrypt` rotates these along with other encrypted columns
+   (see [encryption-key-rotation.md](encryption-key-rotation.md)).
+
+The worker `/health` response reports the active backend
+(`authStore: "postgres" | "supabase-encrypted"`). Record it in the
+rollout log. Both backends are service-role/worker only — no client
+grants.
+
+### 3.5 Access and test devices
+
+- An **admin or owner** account on the deployment (session actions are
+  admin-only).
+- For Stage 1: two phones — the phone that will hold the linked WhatsApp
+  account, and a separate chat partner phone (used as `WACRM_SMOKE_TO`).
+- For the API smoke test: an API key with `messages:send`,
+  `messages:read` and `conversations:read` scopes.
+- Access to app/worker logs and to the database (for harness DB checks
+  and SQL runbook steps).
+
+### 3.6 Backups before starting
+
+Take a fresh database backup (and confirm storage backups for
+`chat-media`) before Stage 0 and before each stage that flips accounts.
+Auth state is inside the database — see §8 for what that means for
+backup handling.
+
+## 4. Pairing procedure
+
+### 4.1 Enable the provider for the account
+
+Preferred: **Settings → WhatsApp** as an admin — choose **WhatsApp Web**
+and save. The provider is stored on `whatsapp_config.provider`.
+
+SQL fallback (service role only — `authenticated` cannot update
+`provider`, per migrations 067/074/075):
+
+```sql
+-- switch an account to WhatsApp Web
+update whatsapp_config
+set provider = 'baileys'
+where account_id = '<account-uuid>';
+
+-- rollback path
+update whatsapp_config
+set provider = 'cloud_api'
+where account_id = '<account-uuid>';
+```
+
+Keep the account's Meta credentials (`phone_number_id`, encrypted
+`access_token`, webhook) in place while the account is on `baileys` —
+they are the rollback path.
+
+### 4.2 Connect and scan the QR
+
+1. As an admin, open **Settings → WhatsApp** for the account, choose the
+   **WhatsApp Web** provider, then click **Connect** in the WhatsApp Web
+   panel (this queues a `connect` command; the worker starts pairing).
+2. A QR code appears with a short expiry countdown (WhatsApp rotates
+   the code roughly every 20–60 seconds). The worker keeps the QR in
+   memory only; it is never logged or stored long-term.
+3. On the phone that will hold the session: **WhatsApp → Settings →
+   Linked devices → Link a device**, then scan the QR.
+4. The session moves `pairing → connecting → connected`; the panel
+   shows the linked phone number and push name.
+
+Notes:
+
+- If the QR expires, wait for the automatic refresh or click **Refresh
+  QR** / **Connect** again. Never share a QR screenshot — scanning it
+  links a device to the account.
+- A phone can link up to 4 devices; the worker counts as one.
+- If the phone requires a passkey or reports a login failure, the panel
+  shows the reason — resolve on the phone and connect again.
+- Do not run a second worker/embedded instance for the same account
+  (see §3.3).
+
+### 4.3 Confirm the session
+
+```bash
+# inside the app container when using Docker Compose (worker port is internal)
+docker compose exec app node scripts/verify-whatsapp-web.mjs --app-url http://localhost:3000
+```
+
+Expect `accounts.sessions` to report the account as `baileys: connected`
+and `worker.health` to report the worker's `authStore` and active
+session count. The session row is in `whatsapp_sessions`:
+
+```sql
+select account_id, status, phone_e164, push_name, last_connected_at,
+       last_disconnect_code, last_error, reconnect_attempts,
+       lock_owner, locked_until
+from whatsapp_sessions
+where account_id = '<account-uuid>';
+```
+
+### 4.4 First message
+
+Send a text from the dashboard composer to the chat partner phone, then
+reply from the partner phone. Confirm the outbound row goes
+`sending → sent → delivered/read` and the inbound reply appears in the
+inbox. Then run the guarded API smoke test (see
+[verification doc](whatsapp-web-baileys-verification.md)):
+
+```bash
+WACRM_API_KEY=... WACRM_SMOKE_TO=+14155550123 \
+  npm run verify:whatsapp-web -- --smoke --wait-receipt 60 --wait-reply 90
+```
+
+### 4.5 Disconnect vs Log out vs Restart
+
+| Action               | What it does                                             | Auth state | Use when                                                                         |
+| -------------------- | -------------------------------------------------------- | ---------- | -------------------------------------------------------------------------------- |
+| **Disconnect**       | Closes the socket, keeps credentials                     | Kept       | Temporary pause, maintenance, moving the account to another worker/embedded mode |
+| **Restart**          | Closes and reopens the socket with existing credentials  | Kept       | Stuck reconnect, after config change; no QR needed                               |
+| **Log out / unlink** | Calls WhatsApp logout and clears the account's auth rows | Cleared    | Retiring the number, phone lost, or `logged_out` recovery; requires a new QR     |
+
+All three are admin-only and go through the session API
+(`/api/whatsapp/session/*`), recorded in `whatsapp_session_commands`.
+
+### 4.6 Re-pairing after `logged_out` / `401`
+
+When the phone unlinks the device or credentials become invalid:
+
+1. The session stops reconnecting and moves to `logged_out`; auth rows
+   are cleared.
+2. Open **Settings → WhatsApp**, click **Connect WhatsApp**, scan the
+   new QR.
+3. If the session is stuck, use **Restart**; if it still fails, check
+   worker logs for `401`/`411` and see §9.
+
+## 5. Soak-test checklist
+
+Run on the Stage 1 test number first; repeat the relevant items for
+pilot accounts. Record date/time, operator, account, result and evidence
+(message id, screenshot, log line) for every row. "Auto" items can be
+covered by the harness, CI tests or SQL queries; "Manual" items need a
+real phone.
+
+| ID  | Check                                | How                                                                                                                                                                                                         | Auto / Manual                                   |
+| --- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| S1  | App health, worker health, DB schema | Harness `verify:whatsapp-web` (in Compose: `docker compose exec app node scripts/verify-whatsapp-web.mjs --app-url http://localhost:3000`)                                                                  | Auto                                            |
+| S2  | Outbound text — dashboard composer   | Send text; row `sending → sent`; arrives on partner phone                                                                                                                                                   | Manual                                          |
+| S3  | Outbound text — API v1               | `--smoke` run (`POST /api/v1/messages`), response `message_id`, `whatsapp_message_id`, conversation id                                                                                                      | Auto (harness)                                  |
+| S4  | Inbound text                         | Partner replies; contact/conversation/message/unread/preview update; Realtime UI updates; no duplicate on retry                                                                                             | Manual                                          |
+| S5  | Idempotent inbound                   | Worker retries event delivery (restart app during a burst or check pipeline tests); no duplicate messages                                                                                                   | Auto (tests) + Manual                           |
+| S6  | `fromMe` echo                        | Message sent from the linked phone itself does not create a duplicate outbound row                                                                                                                          | Manual                                          |
+| S7  | Outbound media                       | Image, video, audio/voice note (PTT), document with filename + caption; size caps enforced; visible in WhatsApp and CRM history                                                                             | Manual                                          |
+| S8  | Inbound media                        | Image, video, audio, document, sticker download at ingest; stored in `chat-media`; renders via `/api/media/...` after app + worker restart; oversize/failed download shows placeholder/reason               | Manual + SQL                                    |
+| S9  | Receipts                             | `sent → delivered → read` updates for messages and broadcast recipients; out-of-order receipts never downgrade                                                                                              | Manual + SQL                                    |
+| S10 | Reactions                            | Add/remove reaction from UI; inbound reaction adds/removes in CRM; target resolves after reload                                                                                                             | Manual                                          |
+| S11 | Replies / quotes                     | Reply to inbound and outbound message renders a quote in WhatsApp; inbound quotes show reply context in CRM                                                                                                 | Manual                                          |
+| S12 | Interactive messages                 | Buttons (≤3) and lists (≤10 rows) send natively or fall back to numbered text; inbound button/list/numeric replies populate `interactive_payload` and resume flows/automations; validation limits unchanged | Manual                                          |
+| S13 | Local templates                      | Create/edit/delete a local template (text + media header, variables, footer, quick-reply/URL/phone buttons); send from picker, broadcast, automation, flow, API v1 and MCP; variables substitute            | Manual + Auto (tests)                           |
+| S14 | Worker restart                       | `docker compose restart worker` (or `stop`/`start`): session reconnects automatically, no re-scan; queued sends drain                                                                                       | Manual                                          |
+| S15 | App restart                          | `docker compose restart app`: session stays connected; worker→app event delivery resumes without loss                                                                                                       | Manual                                          |
+| S16 | Full deploy / recreate               | `docker compose up -d --build` (recreate both): session reconnects without re-scan; no duplicate sends                                                                                                      | Manual                                          |
+| S17 | Phone unlink (`401 loggedOut`)       | Unlink the linked device on the phone: session becomes `logged_out`, auth state cleared, no reconnect loop, UI prompts a new QR; re-pair works                                                              | Manual                                          |
+| S18 | Duplicate socket (`440 conflict`)    | Start a second worker/embedded instance for the same account: one stops with `conflict`; no message loss; single-owner restored                                                                             | Manual                                          |
+| S19 | Banned/forbidden (`403`)             | Sandbox/blocked number: session stops reconnecting, shows `banned` with guidance; alert fires                                                                                                               | Manual (if sandbox)                             |
+| S20 | Restart required (`515`)             | Observed during pairing/init: socket restarts once with backoff and connects                                                                                                                                | Manual / logs                                   |
+| S21 | Broadcast pacing                     | Create a broadcast to a small test list; recipients send via worker queue at configured rate; statuses/counts/retry/resume work; cancel/stop on disconnect; browser does not drive batches                  | Manual + SQL                                    |
+| S22 | Automations & flows                  | Inbound trigger → `send_message`/`send_buttons`/`send_list`/`send_template`; `wait_for_reply` resumes; `collect_input`; cron drains waits; loop guard intact                                                | Manual                                          |
+| S23 | AI auto-reply                        | Enable auto-reply on a test conversation; typing indicator + reply; max per conversation; handoff; opt-out respected; no duplicate replies                                                                  | Manual                                          |
+| S24 | Identity (PN/LID)                    | Phone-only contact, legacy BSUID/username contact, LID-based inbound resolves/dedupes; send to existing conversation works                                                                                  | Manual + Auto (tests)                           |
+| S25 | Public API v1                        | `/me`, contacts CRUD, conversations list/get/messages, send (text/media/template/interactive), broadcasts create/get, webhooks CRUD; error shapes; rate limit headers                                       | Auto (tests) + Manual smoke                     |
+| S26 | Outbound webhooks                    | `message.received`, `message.status_updated`, `conversation.created` delivered with signature for Baileys events                                                                                            | Manual + Auto (tests)                           |
+| S27 | MCP                                  | `send_message` (text/template/media), read tools, `send_broadcast` against the Baileys-backed account                                                                                                       | Manual                                          |
+| S28 | Dashboard & notifications            | Setup checklist, health chip shows Baileys session state, failed-messages dialog, unread counts, browser notifications, Realtime                                                                            | Manual                                          |
+| S29 | Security                             | Session/auth/queue tables invisible to anon/authenticated; secrets hidden; internal endpoints reject unauthenticated calls; QR never in logs; admin-only session actions                                    | Auto (CI SQL + route tests) + Manual spot-check |
+| S30 | 24h guardrail                        | UI timer/template gate still behaves as before on a Baileys account                                                                                                                                         | Manual                                          |
+| S31 | Embedded fallback                    | Single-replica app with `ENABLE_EMBEDDED_WHATSAPP_WORKER=true` pairs, sends and receives; startup logs the single-replica warning                                                                           | Manual                                          |
+| S32 | Backup/restore drill                 | Restore auth state into a staging copy per §8 and confirm reconnect without re-pair                                                                                                                         | Manual (staging)                                |
+| S33 | Rollback drill                       | Flip to `cloud_api`, stop/ignore the Baileys session, verify Meta send/receive; flip back                                                                                                                   | Manual (§6)                                     |
+| S34 | No Cloud API regression              | On a `cloud_api` account: config save/test, webhook handshake, send, templates submit/sync still work                                                                                                       | Auto (existing tests) + Manual                  |
+
+**Soak durations**
+
+- **Stage 1 test number:** ≥ 72 hours, including at least one idle day
+  followed by successful send/receive, ≥ 2 worker restarts, ≥ 1 app
+  restart, ≥ 1 full redeploy, and 2 rollback drills.
+- **Stage 2 pilots:** ≥ 14 days each.
+- **Stability window before Meta sunset:** 30–60 days after the last
+  account is migrated (§10).
+
+## 6. Rollback drill
+
+Rollback is a configuration change, not a code deploy: the Meta
+adapter, webhook route and credentials are retained while any account
+may still use `cloud_api`.
+
+### 6.1 Procedure
+
+1. **Flip the provider back to `cloud_api`** (UI: Settings → WhatsApp →
+   Cloud API; or service-role SQL):
+
+   ```sql
+   update whatsapp_config
+   set provider = 'cloud_api'
+   where account_id = '<account-uuid>';
+   ```
+
+2. **Stop/ignore the Baileys session** for that account so it does not
+   stay connected as a stray socket: in Settings → WhatsApp click
+   **Disconnect** (keeps credentials for a later retry) or **Log out**
+   (clears credentials — only if you do not plan to re-enable Baileys
+   without a new QR). If the worker is unreachable, stop the worker
+   service or remove its lease once it is down:
+
+   ```sql
+   -- only when the worker is stopped: release a stale single-socket lease
+   update whatsapp_sessions
+   set lock_owner = null, locked_until = null
+   where account_id = '<account-uuid>';
+   ```
+
+3. **Restart the worker if needed** (`docker compose restart worker`)
+   so it drops any in-memory socket and re-reads state. If you use the
+   embedded fallback, restart the app instead.
+4. **Confirm the Meta path is intact:** the account's Meta credentials
+   and webhook are still configured and valid. Inbound messages now
+   arrive via `/api/whatsapp/webhook` (HMAC), and sends go through the
+   Meta adapter.
+5. **Verify:** run the harness (`docker compose exec app node
+scripts/verify-whatsapp-web.mjs --app-url http://localhost:3000` in
+   Compose) — `accounts.sessions` should show the account on `cloud_api`;
+   send/receive a test message
+   through the dashboard and API v1. Check that no new rows are written
+   with `messages.provider = 'baileys'` for the account after the flip.
+
+### 6.2 Drill steps (run on the test number)
+
+| Step | Action                                                               | Expected                                 | Record         |
+| ---- | -------------------------------------------------------------------- | ---------------------------------------- | -------------- |
+| R1   | Note start time; send a Baileys message and confirm receipt          | Baseline works                           | message id     |
+| R2   | Flip provider to `cloud_api`, disconnect the session, restart worker | < 5 minutes total                        | elapsed time   |
+| R3   | Send + receive a message via Cloud API (dashboard + API v1)          | Works; `messages.provider = 'cloud_api'` | message ids    |
+| R4   | Flip back to `baileys`; connect/restart session                      | Reconnects (or re-pair if logged out)    | status         |
+| R5   | Send + receive again; run harness                                    | All checks pass                          | harness output |
+
+Record the elapsed time of R2 in the rollout log. If rollback takes
+longer than 5 minutes, find out why before Stage 2 (usually: Meta
+credentials missing/expired, or the worker lease/socket not stopped).
+
+### 6.3 What rollback does and does not do
+
+- **Does:** route new outbound sends and inbound processing back to the
+  Meta Cloud API for the account; keeps all history, contacts,
+  conversations and message rows.
+- **Does not:** migrate or re-import message history; delete the
+  Baileys auth state (unless you log out); fix an invalid Meta
+  configuration (verify credentials and webhook before flipping back);
+  un-ban a number that WhatsApp blocked.
+
+### 6.4 Rolling forward again
+
+Flip the provider back to `baileys` and connect/restart the session. If
+credentials were kept (Disconnect), the session reconnects without a QR;
+after Log out, pair again with a new QR.
+
+## 7. Monitoring and metrics
+
+### 7.1 Signals
+
+| Signal                 | Source                                                                            | Healthy                                                          | Alert when                                                                      |
+| ---------------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Session status         | `whatsapp_sessions.status`                                                        | `connected` (or idle `disconnected` for accounts not yet paired) | any account `banned`, `logged_out`, `conflict`, `error`; `reconnecting` > 5 min |
+| Disconnect codes       | `whatsapp_sessions.last_disconnect_code`, worker logs                             | occasional `515` after pairing only                              | `401`/`403`/`411`/`440` repeated; `408/428/500/503` reconnect storm             |
+| Reconnect attempts     | `whatsapp_sessions.reconnect_attempts`                                            | 0–2 after a transient blip                                       | > 5 within 15 min for one account                                               |
+| Worker health          | `GET {WHATSAPP_WORKER_URL}/health`                                                | `ok: true`                                                       | non-200 or unreachable for 3 consecutive checks                                 |
+| Outbound queue depth   | `whatsapp_outbound_queue`                                                         | 0 queued, processing transient                                   | queued > 50 or oldest queued > 5 min                                            |
+| Failed sends           | `messages.status = 'failed'`, `error_code` / `error_title`                        | < 1% of outbound                                                 | > 5% over 15 min, or any `whatsapp_provider_unavailable` spike                  |
+| Send latency           | `whatsapp_outbound_queue.sent_at - created_at` (broadcast) / message `created_at` | seconds                                                          | p95 > 60 s                                                                      |
+| Receipts               | `messages.status` delivered/read                                                  | most sends reach delivered/read                                  | delivered rate drops sharply vs baseline                                        |
+| Broadcast progress     | `broadcast_recipients` status counts                                              | progressing                                                      | stalled > 10 min with pending recipients                                        |
+| Rate limits / timelock | worker logs, session diagnostics, failed sends with rate errors                   | none                                                             | reachout timelock / new-chat cap warnings                                       |
+| Worker resources       | container metrics                                                                 | stable memory/CPU                                                | restarts, OOM, event-loop stalls                                                |
+| DB connections         | Supabase dashboard                                                                | within pool limits                                               | auth-store pool errors (`SUPABASE_DB_URL`)                                      |
+| Internal auth failures | worker logs / app logs                                                            | none                                                             | repeated 401 on `/internal/*` or `/api/internal/whatsapp/events`                |
+
+### 7.2 Useful queries
+
+```sql
+-- Session overview (one row per configured account)
+select c.account_id,
+       c.provider,
+       s.status,
+       s.phone_e164,
+       s.push_name,
+       s.last_connected_at,
+       s.last_disconnect_code,
+       s.last_error,
+       s.reconnect_attempts,
+       s.lock_owner,
+       s.locked_until
+from whatsapp_config c
+left join whatsapp_sessions s on s.account_id = c.account_id
+order by c.account_id;
+
+-- Sessions needing attention
+select account_id, status, last_disconnect_code, last_error,
+       reconnect_attempts, updated_at
+from whatsapp_sessions
+where status in ('logged_out', 'banned', 'conflict', 'error', 'reconnecting')
+order by updated_at desc;
+
+-- Outbound queue health
+select account_id, status, count(*) as rows,
+       min(created_at) as oldest_created_at,
+       max(attempts) as max_attempts
+from whatsapp_outbound_queue
+group by account_id, status
+order by account_id, status;
+
+-- Stuck / failing queue rows
+select id, account_id, kind, status, attempts, max_attempts,
+       next_attempt_at, error, created_at
+from whatsapp_outbound_queue
+where status in ('queued', 'processing')
+  and (next_attempt_at < now() - interval '5 minutes'
+       or (lease_until is not null and lease_until < now()))
+order by created_at
+limit 50;
+
+-- Failed sends in the last 24h, grouped by error
+select provider, error_code, error_title, count(*) as failures
+from messages
+where status = 'failed'
+  and created_at > now() - interval '24 hours'
+group by provider, error_code, error_title
+order by failures desc;
+
+-- Provider split of recent outbound messages
+select provider, status, count(*) as messages
+from messages
+where sender_type <> 'customer'
+  and created_at > now() - interval '24 hours'
+group by provider, status
+order by provider, status;
+
+-- Pending session commands (should drain within seconds)
+select id, account_id, type, status, error, created_at, processed_at
+from whatsapp_session_commands
+where status in ('pending', 'processing', 'failed')
+order by created_at desc
+limit 50;
+```
+
+### 7.3 Logs
+
+Worker logs are structured JSON lines with a redaction layer — QR
+strings, auth credentials, keys, tokens and secrets must never appear.
+Useful events to watch: startup/config, session state transitions,
+disconnect codes, reconnect attempts, command handling, queue
+claim/retry/fail, event delivery retries, auth-store errors. Set
+`WHATSAPP_WORKER_LOG_LEVEL=debug` temporarily for diagnosis (never leave
+debug on in production).
+
+### 7.4 Suggested alerts
+
+- Any account in `banned`, `conflict`, or `error`.
+- `logged_out` on a production account (needs re-pairing).
+- Worker `/health` failing or container restarting repeatedly.
+- Outbound queue: `queued > 50` or oldest queued older than 5 minutes.
+- Failed send rate > 5% over 15 minutes.
+- Reconnect attempts > 5 per account in 15 minutes.
+- Internal endpoint 401/403 spike (secret mismatch or misconfigured proxy).
+- Database/auth-store connection errors in worker logs.
+
+## 8. Backup and restore of auth state
+
+### 8.1 What is stored where
+
+| Store                           | Location                                                                                                      | Contents                                                 | Backup                                                                                       | Encryption                                                                                                    |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `postgres` auth store           | `whatsapp_auth` schema (tables created by Baileys `openPostgresAuthStore`, e.g. whatsmeow-style account/keys) | `creds`, Signal keys, LID mappings, app-state keys       | Database backup / PITR; `pg_dump -n whatsapp_auth`                                           | At rest in the database; schema not exposed via PostgREST; access restricted to `wacrm_worker` / service role |
+| `supabase-encrypted` auth store | `public.whatsapp_auth_creds`, `public.whatsapp_auth_keys`                                                     | Encrypted BufferJSON creds + keys                        | Database backup / PITR; `pg_dump -t public.whatsapp_auth_creds -t public.whatsapp_auth_keys` | AES-256-GCM with `ENCRYPTION_KEY` / `ENCRYPTION_KEYS`                                                         |
+| Session state                   | `public.whatsapp_sessions`                                                                                    | Status, identity, lease, diagnostics (no QR, no secrets) | Database backup                                                                              | Not secret, still service-role only                                                                           |
+| Inbound/outbound media          | `chat-media` storage bucket                                                                                   | Attachments                                              | Supabase storage backups                                                                     | Private bucket                                                                                                |
+
+### 8.2 Backup procedure
+
+- Keep Supabase automated backups / PITR enabled; confirm the restore
+  point before each stage.
+- On-demand copy before a risky change (run from a host with `pg_dump`
+  and a read-only/service connection; store encrypted, access
+  restricted):
+
+  ```bash
+  # postgres auth store
+  pg_dump "$SUPABASE_DB_URL" --schema=whatsapp_auth --format=custom \
+    --file=whatsapp-auth-$(date -u +%Y%m%dT%H%M%SZ).dump
+
+  # encrypted fallback store + session state
+  pg_dump "$SUPABASE_DB_URL" \
+    --table=public.whatsapp_auth_creds \
+    --table=public.whatsapp_auth_keys \
+    --table=public.whatsapp_sessions \
+    --format=custom --file=whatsapp-auth-fallback-$(date -u +%Y%m%dT%H%M%SZ).dump
+  ```
+
+- For the encrypted store, also keep the matching `ENCRYPTION_KEY` /
+  `ENCRYPTION_KEYS` in your secret manager — a backup without the key
+  cannot be decrypted.
+
+### 8.3 Restore procedure
+
+Use this for disaster recovery or for the S32 staging drill — not as a
+routine rollback (use §6 for provider rollback).
+
+1. **Stop the worker** (or the app if embedded) so no socket writes auth
+   state while you restore.
+2. Restore the database backup (PITR or dump restore into the target
+   database). For the `postgres` store, ensure the `whatsapp_auth`
+   schema and its tables are owned/accessible by the worker role.
+3. **Clear stale leases** so the restarted worker can claim sessions:
+
+   ```sql
+   update whatsapp_sessions
+   set lock_owner = null, locked_until = null
+   where lock_owner is not null;
+   ```
+
+4. Start the worker. Sessions whose credentials were restored should
+   reconnect without a QR. Verify with the harness (`accounts.sessions`,
+   `worker.health`).
+5. If a session lands in `logged_out` (`401`), the restored credentials
+   were revoked or too old — re-pair with a new QR (§4.2). Never try to
+   restore the same credentials repeatedly.
+
+### 8.4 Security rules for auth state
+
+- **Treat backups as credentials.** Auth state lets whoever holds it
+  impersonate the WhatsApp session. Encrypt backups at rest, restrict
+  access, and delete old copies after the retention window.
+- **Restoring old auth can revive a revoked session** — log out (which
+  clears auth rows) before retiring a number or handing a phone to
+  someone else, and do not restore backups that predate a logout.
+- **Never restore auth rows across accounts or numbers.** The
+  account id is the identity boundary.
+- **Key rotation (encrypted store):** follow
+  [encryption-key-rotation.md](encryption-key-rotation.md). Rotating
+  `ENCRYPTION_KEY`/`ENCRYPTION_KEYS` without re-encrypting first makes
+  the stored auth state unreadable (sessions need a new QR).
+- **Storage quota:** inbound media is persisted for Baileys accounts
+  (mandatory). Monitor the `chat-media` bucket; attachments over the
+  16 MB bucket cap are stored as placeholders with a reason.
+
+## 9. Incident playbook
+
+Use the harness first (`npm run verify:whatsapp-web --json`) and the
+queries in §7.2 to classify. When in doubt, roll back the affected
+account to `cloud_api` (§6) — it is fast and non-destructive.
+
+### 9.1 Worker down / crashloop
+
+- **Detect:** `worker.health` unreachable; container restarting; sends
+  fail with `whatsapp_provider_unavailable` / `worker_unavailable`.
+- **Act:** `docker compose logs --tail=200 worker` — look for config
+  validation errors (missing `WHATSAPP_WORKER_SECRET`, `WHATSAPP_APP_URL`,
+  neither `SUPABASE_DB_URL` nor encryption key), DB connection errors,
+  or port conflicts. Fix env/DB and restart the worker.
+- **Recovery:** worker resumes sessions in `connected`/`reconnecting`
+  state automatically; queued outbound rows drain. Confirm with the
+  harness.
+
+### 9.2 App down / degraded
+
+- **Detect:** `/api/health` 503 or unreachable; worker event delivery
+  retries in logs.
+- **Act:** check app logs and Supabase connectivity. The worker keeps
+  sessions alive and buffers normalized events for retry
+  (`WHATSAPP_EVENT_MAX_ATTEMPTS`); inbound DB writes happen when the app
+  is back. Sends via API/UI fail until the app is up.
+- **Recovery:** once the app is healthy, verify event delivery drained
+  and no duplicate messages appeared (idempotent inserts).
+
+### 9.3 Session `logged_out` (`401`)
+
+- **Detect:** `accounts.sessions` fails with `logged_out`; UI shows the
+  phone unlinked the device.
+- **Act:** this is terminal by design — do not restart in a loop. Open
+  Settings → WhatsApp → **Connect WhatsApp** and scan a new QR (§4.2).
+  Check whether the phone was reset/updated or another admin unlinked
+  the device.
+- **Recovery:** re-pair; confirm send/receive.
+
+### 9.4 Session `banned` (`403 forbidden`)
+
+- **Detect:** status `banned`, `last_disconnect_code = 403`; sends fail.
+- **Act:** stop automation on the number immediately. Roll the account
+  back to `cloud_api` if the Meta configuration is valid (§6), or pause
+  the account. Review pacing settings and recent send patterns
+  (bulk/identical messages, new-chat bursts). Do not reconnect in a
+  loop.
+- **Escalation:** notify Captain with timeline, send volume and
+  disconnect logs.
+
+### 9.5 Session `conflict` (`440 connectionReplaced`)
+
+- **Detect:** status `conflict`; two sockets used the same session.
+- **Act:** find the duplicate owner — usually embedded mode running
+  alongside the worker service, or a second worker replica. Stop the
+  extra process; check `whatsapp_sessions.lock_owner` / `locked_until`.
+  Restart the surviving worker; use **Restart** (or **Connect**) to
+  reopen the socket. If another physical device took over the session,
+  re-pair from the intended phone.
+- **Prevention:** one worker/embedded instance per account (§3.3).
+
+### 9.6 Reconnect loop (`408` / `428` / `500` / `503` / `515`)
+
+- **Detect:** status flapping `reconnecting ↔ connected`; high
+  `reconnect_attempts`; log churn.
+- **Act:** a single `515` right after pairing is normal (restart once).
+  For loops: check worker network/DNS egress to WhatsApp, worker clock
+  skew, proxy interference, and Baileys version. Pause the account
+  (Disconnect) if the loop is hammering; consider rolling back to
+  `cloud_api`.
+- **Escalation:** if the loop persists across restarts, check Baileys
+  release notes/advisories for protocol changes (see the upgrade cadence
+  in [whatsapp-web-baileys.md](whatsapp-web-baileys.md)).
+
+### 9.7 QR not appearing / expired / login failure
+
+- **Detect:** `pairing` with no QR, or repeated expiry; `passkeyRequired`
+  / `loginFailure` shown.
+- **Act:** confirm the worker is running and reachable and that
+  `WHATSAPP_WORKER_SECRET` matches (the app fetches status/QR from the
+  worker over the authenticated internal API). Refresh/connect again.
+  For passkey/login failures resolve on the phone first.
+- **Check:** no QR string appears in logs (it must not).
+
+### 9.8 Sends stuck / queue backlog
+
+- **Detect:** `whatsapp_outbound_queue` queued rows growing or oldest
+  queued > 5 min; UI shows messages stuck in `sending`.
+- **Act:** check worker health, session status, pacing env
+  (`WHATSAPP_SEND_RATE_PER_SEC`, `WHATSAPP_SEND_BURST`), and rate-limit
+  errors in queue rows (`error`). If the session is disconnected, fix
+  the session; queued rows resume. Cancel a broadcast if needed.
+- **Inspect:** `select id, status, attempts, error, next_attempt_at from
+whatsapp_outbound_queue where status in ('queued','processing') order
+by created_at limit 50;`
+
+### 9.9 Sends fail (`whatsapp_provider_unavailable`, `worker_unavailable`)
+
+- **Detect:** API/composer returns 503 with that code.
+- **Act:** for `worker_unavailable` check `WHATSAPP_WORKER_URL` and
+  worker health; for `whatsapp_provider_unavailable` check the worker
+  is running the Baileys transport and the account is on `baileys` (or
+  flip back to `cloud_api` to restore service immediately).
+
+### 9.10 Inbound messages not arriving
+
+- **Detect:** partner sends a message; nothing in the inbox.
+- **Act:** check session status (`connected`?), worker logs for
+  `messages.upsert`/event delivery retries, and whether
+  `POST {WHATSAPP_APP_URL}/api/internal/whatsapp/events` returns 2xx
+  (secret mismatch gives 401). Check the app's inbound pipeline logs and
+  the `messages` table for the account. Confirm the account is not
+  still on `cloud_api` (then messages come via the Meta webhook, not
+  the worker).
+- **Recovery:** fix the hop that fails; worker retries buffered events
+  up to `WHATSAPP_EVENT_MAX_ATTEMPTS`.
+
+### 9.11 Media failures / storage full
+
+- **Detect:** inbound media placeholder with reason; worker log media
+  download/upload errors; storage quota alerts.
+- **Act:** check `chat-media` quota and Supabase storage credentials;
+  check the 16 MB bucket cap (oversize media is expected to be stored as
+  a placeholder). Retry by re-sending the media if needed.
+- **Note:** Baileys media keys are tied to the message; if the download
+  failed at ingest, a later lazy download may not be possible.
+
+### 9.12 Rate-limit / timelock warnings
+
+- **Detect:** worker logs rate errors, reachout timelock or new-chat
+  cap diagnostics; failed sends with rate error codes.
+- **Act:** reduce `WHATSAPP_SEND_RATE_PER_SEC` / `WHATSAPP_SEND_BURST`,
+  pause broadcasts, wait out the timelock. Review recent message volume
+  and broadcast pacing.
+
+### 9.13 Database / auth-store errors
+
+- **Detect:** worker logs auth pool errors, `SUPABASE_DB_URL` connection
+  failures, `whatsapp_auth` permission errors.
+- **Act:** check database availability, connection limits, and that the
+  connection role can use `whatsapp_auth` (migration 077 creates
+  `wacrm_worker` as `NOLOGIN`; grant login/credentials or use a role
+  with `USAGE, CREATE`). For the encrypted fallback, confirm
+  `ENCRYPTION_KEY`/`ENCRYPTION_KEYS` matches the data.
+- **Recovery:** restart the worker; sessions reconnect from persisted
+  auth state.
+
+### 9.14 Duplicate sends
+
+- **Detect:** contact receives the same message twice.
+- **Act:** check whether the same account ran on two sockets (conflict),
+  whether the browser broadcast path was used instead of the worker
+  queue, and whether retries reused the same idempotency key. Preserve
+  logs; roll back the account to `cloud_api` if duplicates continue.
+
+### 9.15 Emergency rollback (any P1)
+
+1. Flip the affected account(s) back to `cloud_api` (§6.1).
+2. Disconnect/log out the Baileys session and restart the worker.
+3. Verify Meta send/receive works; run the harness.
+4. Notify Captain with the timeline and evidence; pause further
+   migrations until resolved.
+
+## 10. Meta sunset criteria and checklist
+
+> **Gate:** retiring Meta-only code/docs/env requires **Captain
+> approval** and a dedicated cleanup PR. Nothing in this section is
+> executed by the rollout itself.
+
+### 10.1 Criteria (all must be true)
+
+1. **All active accounts migrated:** every `whatsapp_config` row with
+   active usage has `provider = 'baileys'`; any remaining `cloud_api`
+   rows are explicitly retired/inactive and documented.
+2. **Every account passes the audit §8.1 checklist** (mapped in
+   [whatsapp-web-baileys-verification.md](whatsapp-web-baileys-verification.md)):
+   no open P1/P2 issues.
+3. **Stability window:** 30–60 days since the last migration with:
+   - zero unplanned rollbacks to `cloud_api` in the final 30 days;
+   - no `banned` incidents attributable to the migration;
+   - failed-send rate and reconnect rates within §7 thresholds;
+   - no open P1, no open P2 older than one business day.
+     Recommended: **60 days**; Captain may accept 30 days with documented
+     evidence.
+4. **Operational readiness verified:** backup/restore drill (§8) and
+   rollback drill (§6) completed on the final deployment; monitoring
+   and alerts active.
+5. **Docs updated:** operator docs describe the Baileys-only world;
+   changelog/migration notes preserved.
+6. **Captain approval recorded** in the rollout log.
+
+### 10.2 Retirement checklist (audit §6.3)
+
+Work through this list in the cleanup PR, in order; each item must be
+covered by tests or a documented reason to keep it:
+
+**Code / modules (Meta-only, remove only when no `cloud_api` account
+remains)**
+
+- [ ] Meta connection/registration helpers: `waba-pairing.ts`,
+      `registration-from-inbound.ts`, `app-binding.ts`, `verify-token.ts`,
+      `meta-version.ts`, `meta-media-url.ts`, `template-header-handle.ts`,
+      `template-webhook.ts`, `template-category-edit.ts`, legacy branch
+      of `template-status-normalize.ts`.
+- [ ] Meta webhook verification/HMAC: `webhook-signature.ts`,
+      `webhook-body.ts`, GET handshake and POST HMAC branch in
+      `src/app/api/whatsapp/webhook/route.ts` (keep the route or remove
+      it entirely once no Meta account exists — document the decision).
+- [ ] Meta template submit/sync/webhook behavior and Meta phone-health
+      chip for Baileys accounts.
+- [ ] `src/lib/whatsapp/meta-api.ts`, `transport-meta.ts`, Meta adapter
+      tests and `META_*` env validation.
+- [ ] Legacy Meta media proxy `/api/whatsapp/media/[mediaId]` after
+      legacy rows expire/migrate (or keep a documented read-only
+      compatibility window).
+- [ ] Meta registration columns usage on `whatsapp_config`
+      (`registered_at`, `subscribed_apps_at`,
+      `last_registration_error`, `phone_number_id`, `access_token`,
+      `waba_id`, `verify_token`) — keep the columns until a separate
+      migration is approved; do not drop columns in the same PR.
+
+**Environment variables**
+
+- [ ] Remove requirements for `META_APP_SECRET`, `META_APP_ID`,
+      `META_API_VERSION`, `WHATSAPP_TEMPLATES_DRY_RUN` from docs,
+      `.env.example` and code validation.
+- [ ] Keep `ENCRYPTION_KEY`/`ENCRYPTION_KEYS` if the encrypted auth
+      store or any encrypted column remains; keep `SUPABASE_DB_URL` if
+      the Postgres auth store is used.
+
+**Docs**
+
+- [ ] `docs/multi-waba.md` → mark legacy-only appendix or archive.
+- [ ] `docs/whatsapp-connection-troubleshooting.md` → Meta section
+      marked legacy/removed.
+- [ ] `docs/public-api.md`, `docs/mcp.md`, `docs/docker.md`,
+      `docs/whatsapp-web-baileys.md`, `README.md` → Baileys-only
+      wording; remove "dual provider" instructions.
+- [ ] `CHANGELOG.md` → record the sunset and migration notes (keep the
+      history of the migration).
+- [ ] `.env.example` → remove retired Meta variables.
+- [ ] `docs/whatsapp-web-baileys-rollout.md` (this file) → mark Stage 5
+      complete and archive the Cloud API rollback sections.
+
+**What is kept**
+
+- `whatsapp_config.provider` and `messages.provider` columns/checks
+  (historical data; drop only in a later, separately approved
+  migration).
+- `messages.whatsapp_message_id` as an opaque provider id;
+  `whatsapp_message_key` for Baileys rows.
+- Local template contract (table/UI/API/MCP), 24h guardrail, inbound
+  media persistence, broadcast queue/pacing, API v1 and webhook
+  contracts, auth-state encryption/rotation.
+- Existing Meta legacy message rows and stored media pointers (read
+  paths stay until data is migrated/expired).
+
+### 10.3 Sunset PR process
+
+1. Draft the cleanup PR against fork main; keep it separate from
+   feature work.
+2. Run the full CI (Lint, typecheck, test, build; Dependency audit;
+   Migrations) and update `supabase/ci/*.sql` assertions if any
+   Meta-only objects are removed.
+3. Tag the last dual-provider release before merging (the final
+   rollback point: restoring that release + keeping Meta credentials
+   would be the only way back after the code is gone).
+4. Captain reviews and approves the PR; merge only with that approval.
+5. Update the rollout log and announce the sunset to operators.
+
+## 11. Verification references
+
+- **Harness:** `npm run verify:whatsapp-web` (read-only) and `--smoke`
+  (guarded API v1 send/receive). Details, flags, env vars and sample
+  output: [whatsapp-web-baileys-verification.md](whatsapp-web-baileys-verification.md).
+- **Audit §8.1 mapping:** every "do not break" item mapped to automated
+  vs manual verification in the same document.
+- **CI:** lint, typecheck, tests, build, production dependency audit,
+  clean-database migration replay + SQL checks run on every PR.
+
+## 12. Integration notes (reconcile after Phases 2–5 merge)
+
+This runbook and the harness were prepared in parallel with Phases 2–5.
+Names below were aligned with the Phase 2 code as it landed
+(`worker/config.ts`, `worker/internal-server.ts`, `worker-protocol.ts`,
+`worker/auth-store.ts`, `docker-compose.yml`, `Dockerfile`, `.env.example`,
+session routes `/api/whatsapp/session/*`, internal events route
+`/api/internal/whatsapp/events`, migrations 076–078); re-check the
+remaining items against fork main before executing the rollout:
+
+1. **Docker Compose / Dockerfile** — aligned with Phase 2: `worker`
+   service (`target: worker`, `dist/worker/index.mjs`, no published
+   port, `WHATSAPP_WORKER_HOST=0.0.0.0`, `WHATSAPP_WORKER_PORT=3100`,
+   `WHATSAPP_APP_URL=http://app:3000`, app gets
+   `WHATSAPP_WORKER_URL=http://worker:3100`, `depends_on: service_healthy`,
+   healthcheck with the Bearer secret). Confirm the merged
+   `docker-compose.yml` matches before the Stage 0 run.
+2. **Session API routes and UI labels** — Phase 2 adds
+   `/api/whatsapp/session/{connect,status,disconnect,logout,restart}`
+   and the Settings → WhatsApp provider selector (**Cloud API** /
+   **WhatsApp Web**) plus the connect panel (**Connect**, **Refresh QR**,
+   **Disconnect**, **Log out**, **Restart**). The harness does not call
+   session routes; it reads `whatsapp_sessions` and worker `/health`.
+3. **Worker `/health` shape** — aligned to
+   `{ ok, workerId, authStore, embedded, sessions, uptimeSeconds }` with
+   `Authorization: Bearer ${WHATSAPP_WORKER_SECRET}`. If Phase 2/5 adds
+   per-session details or queue stats, extend `normalizeWorkerQueue` /
+   `normalizeWorkerSessions` in `scripts/verify-whatsapp-web.mjs`.
+4. **Migration 079 (local templates) and 081 (contacts JID/LID)** —
+   confirm the actual filenames and schema changes; the harness checks
+   versions `079`/`081` as warnings until deployed and expects
+   `075_whatsapp_provider.sql`, `076_whatsapp_sessions.sql`,
+   `077_whatsapp_auth_state.sql`, `078_whatsapp_commands_queue.sql`,
+   `080_messages_provider_key.sql`.
+5. **Broadcast pacing / queue env names** — Phase 2 defines
+   `WHATSAPP_SEND_RATE_PER_SEC` (default 1) and `WHATSAPP_SEND_BURST`
+   (default 3); Phase 4 may add queue-specific settings — update §3.2
+   and `.env.example` references if names change.
+6. **Embedded fallback** — confirm `ENABLE_EMBEDDED_WHATSAPP_WORKER`
+   startup warning and single-replica guard (Phase 2 `worker/embedded.ts`
+   - `src/instrumentation.ts`); confirm the app reaches the embedded
+     server at `127.0.0.1:${WHATSAPP_WORKER_PORT}`.
+7. **Internal events route** — worker posts to
+   `${WHATSAPP_APP_URL}/api/internal/whatsapp/events` with
+   `Authorization: Bearer ${WHATSAPP_WORKER_SECRET}`; Phase 2 adds the
+   route (accepts Bearer or `x-worker-secret`). Confirm it is not
+   reachable publicly through the reverse proxy.
+8. **Monitoring** — worker structured-log field names and any extra
+   diagnostics endpoint from Phase 5 (`worker observability/alerts`);
+   update §7.3/§7.4 if new metrics land.
+9. **Docs owned by Phase 5** — `docs/whatsapp-web-baileys.md`,
+   `docs/docker.md`, `docs/public-api.md`, `docs/mcp.md`,
+   `docs/whatsapp-connection-troubleshooting.md`,
+   `docs/encryption-key-rotation.md`, `docs/multi-waba.md` will be
+   updated by Phase 5; this runbook links to them and should be
+   re-read against them after merge.
+10. **Meta sunset file list** — §10.2 follows audit §6.3; confirm the
+    final file inventory after Phases 3–5 merge before opening the
+    sunset PR.

@@ -1,0 +1,167 @@
+# WhatsApp Web (Baileys) operator quick-start
+
+Shortest path to enable the worker service and pair your first number.
+For the full staged rollout, soak checklist, rollback drill and incident
+playbook see the [rollout runbook](whatsapp-web-baileys-rollout.md);
+for architecture and disconnect codes see the
+[provider guide](whatsapp-web-baileys.md).
+
+> **Before you start:** Baileys is an unofficial WhatsApp Web client.
+> WhatsApp can rate-limit or ban a number that uses it. Keep your Meta
+> Cloud API credentials on file — flipping `whatsapp_config.provider`
+> back to `cloud_api` is the rollback path. Read
+> [whatsapp-web-baileys.md](whatsapp-web-baileys.md#risk-baileys-is-unofficial)
+> first.
+
+## What you need
+
+- A deployed wacrm instance (app + Supabase) with the Phase 2–5 build
+  that includes the `worker` service and the Baileys transport.
+- A phone with WhatsApp (the number to link) and a second phone as a
+  chat partner for verification.
+- An admin/owner account in wacrm.
+- Docker Compose (or the embedded single-process fallback — see below).
+
+## 1. Apply migrations
+
+Apply all pending migrations before restarting on the new build
+(`supabase db push` or your migration pipeline). The relevant ones are
+`075`–`081` (provider columns, sessions, auth state, commands/queue,
+local templates, messages key, contact identity). Confirm
+`whatsapp_config.provider`, `whatsapp_sessions`,
+`whatsapp_session_commands`, `whatsapp_outbound_queue` and the
+`whatsapp_auth` schema exist (queries in the
+[runbook §3.1](whatsapp-web-baileys-rollout.md#31-migrations)); the
+verification harness checks them too once the app and worker are up.
+
+## 2. Configure environment variables
+
+Add these to `.env.local` (Compose loads it with `env_file`; names only
+— never commit values):
+
+```bash
+# Shared by app and worker — generate with: openssl rand -hex 32
+WHATSAPP_WORKER_SECRET=<long-random-secret>
+
+# Worker auth state — choose one:
+#  (a) official Postgres auth store (recommended): direct/pooler connection
+#      whose role can use the whatsapp_auth schema
+SUPABASE_DB_URL=postgresql://...
+#  (b) fallback encrypted Supabase store (no direct DB URL): existing keyring
+# ENCRYPTION_KEY=<64-hex-key>
+
+# Existing vars stay as they are:
+# NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY,
+# SUPABASE_SERVICE_ROLE_KEY, ENCRYPTION_KEY
+```
+
+Docker Compose wires the internal URLs for you: the `app` service gets
+`WHATSAPP_WORKER_URL=http://worker:3100` and the `worker` service gets
+`WHATSAPP_APP_URL=http://app:3000`, `WHATSAPP_WORKER_HOST=0.0.0.0`,
+`WHATSAPP_WORKER_PORT=3100`. Override `WHATSAPP_WORKER_URL` /
+`WHATSAPP_APP_URL` in `.env.local` only if the services run elsewhere.
+
+Optional tuning (defaults are conservative):
+`WHATSAPP_SEND_RATE_PER_SEC=1`, `WHATSAPP_SEND_BURST=3`,
+`WHATSAPP_SESSION_LEASE_SECONDS=90`, `WHATSAPP_WORKER_LOG_LEVEL=info`.
+Meta variables (`META_APP_SECRET` etc.) stay required while any
+`cloud_api` account exists.
+
+## 3. Enable the worker service in Docker Compose
+
+The worker runs as a second Compose service (`worker`, built from the
+`worker` Dockerfile stage, entrypoint `dist/worker/index.mjs`) on the
+internal network with **no published port**. It starts after the app is
+healthy and uses `Authorization: Bearer $WHATSAPP_WORKER_SECRET` for its
+healthcheck and all internal calls. Bring up both services from the
+repository root:
+
+```bash
+docker compose --env-file .env.local up -d --build app worker
+docker compose ps
+docker compose logs --tail=100 worker
+```
+
+Verify from inside the app container (the worker port is not published
+to the host):
+
+```bash
+docker compose exec app node scripts/verify-whatsapp-web.mjs --app-url http://localhost:3000
+```
+
+`worker.health` should report `200 ok`, the active auth store
+(`postgres` or `supabase-encrypted`) and the session count. For local
+(non-Docker) development the worker can be built and started with
+`npm run worker:build && npm run worker:start` (or `npm run worker:dev`),
+with `WHATSAPP_APP_URL=http://localhost:3000` and
+`WHATSAPP_WORKER_HOST=127.0.0.1`; then the harness runs from the host
+with `WHATSAPP_WORKER_URL=http://127.0.0.1:3100`.
+
+> **Single-process hosting (no second container):** set
+> `ENABLE_EMBEDDED_WHATSAPP_WORKER=true` on the app instead and leave
+> `WHATSAPP_WORKER_URL` unset — the app runs the same worker in-process
+> on `127.0.0.1:3100`. This is **single-replica only**: never run it
+> alongside the worker service or a second app replica (duplicate
+> sockets trigger `440 conflict`). Watch the startup warning in the app
+> logs.
+
+## 4. Pair the first number
+
+1. As an admin, open **Settings → WhatsApp**.
+2. In the provider selector choose **WhatsApp Web** (this sets
+   `whatsapp_config.provider = 'baileys'` for the account; keep the
+   Meta credentials on file for rollback).
+3. In the WhatsApp Web panel click **Connect** — a QR code appears with
+   an expiry countdown (kept in worker memory only, never logged).
+4. On the phone: **WhatsApp → Settings → Linked devices → Link a
+   device**, scan the QR.
+5. Wait for status **connected** with the phone number and push name.
+   If the QR expires, click **Refresh QR** or Connect again.
+
+**Disconnect** keeps credentials (the session reconnects later);
+**Log out** unlinks the device and clears auth state (a new QR is
+needed); **Restart** reopens the socket without a QR. All three are
+admin-only and recorded in `whatsapp_session_commands`.
+
+## 5. Verify
+
+```bash
+# Read-only: app, worker, schema, account/session status
+npm run verify:whatsapp-web
+
+# Guarded smoke test: sends ONE tagged text to your test phone and waits
+# for a receipt and a reply from it
+WACRM_API_KEY=wacrm_live_xxx WACRM_SMOKE_TO=+14155550123 \
+  npm run verify:whatsapp-web -- --smoke --wait-receipt 60 --wait-reply 90
+```
+
+The API key needs `messages:send`, `messages:read` and
+`conversations:read` (Settings → API keys). Then send a message from
+the dashboard composer and reply from the test phone to confirm the
+inbox, and run the soak checklist in the
+[rollout runbook §5](whatsapp-web-baileys-rollout.md#5-soak-test-checklist)
+on the test number before switching any customer account.
+
+## 6. Rollback in one step
+
+```sql
+-- service role only (authenticated cannot update provider)
+update whatsapp_config
+set provider = 'cloud_api'
+where account_id = '<account-uuid>';
+```
+
+Then Disconnect/Log out the Baileys session and restart the worker
+(`docker compose restart worker`). Sends and inbound messages return to
+the Meta Cloud API without a code deploy — see
+[runbook §6](whatsapp-web-baileys-rollout.md#6-rollback-drill) for the
+full drill.
+
+## Next
+
+- [Rollout runbook](whatsapp-web-baileys-rollout.md) — stages, soak
+  checklist, monitoring, backups, incidents, Meta sunset.
+- [Live verification](whatsapp-web-baileys-verification.md) — harness
+  flags, output, §8.1 automated/manual matrix.
+- [Provider guide](whatsapp-web-baileys.md) — architecture, disconnect
+  codes, templates/interactive/24h guardrail, upgrade cadence.

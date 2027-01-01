@@ -1172,7 +1172,7 @@ prepared removal branch:
       404 without a Meta token) and backfilled by
       `npm run migrate:legacy-media`; delete it in the schema-drop wave.
 - [x] `whatsapp_config.provider` and `messages.provider` defaults flipped
-      to `baileys` in migration `085_whatsapp_provider_default.sql`
+      to `baileys` in migration `086_whatsapp_provider_default.sql`
       (existing rows converted by `npm run migrate:cloud-api-data`).
 - [x] `META_APP_SECRET`, `META_APP_ID`, `META_API_VERSION`,
       `WHATSAPP_TEMPLATES_DRY_RUN` removed from `.env.example`, CI and

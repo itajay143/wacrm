@@ -24,7 +24,7 @@
 wacrm runs a WhatsApp number through **WhatsApp Web via
 [Baileys](https://github.com/WhiskeySockets/Baileys)** (`provider =
 'baileys'`), the only supported provider and the schema default since
-migration 085. The Meta Cloud API provider was removed on the gated
+migration 086. The Meta Cloud API provider was removed on the gated
 removal branch; an explicit legacy `cloud_api` row fails closed with an
 actionable error until the data migration runs and the account is
 paired by QR in Settings → WhatsApp. See the
@@ -111,11 +111,11 @@ replica only** (with a startup warning and a DB lease).
   npm packages external).
 - **Schema** — additive, idempotent migrations:
   - `075_whatsapp_provider.sql` — `whatsapp_config.provider` (`cloud_api`
-    default until `085_whatsapp_provider_default.sql` flips it to
+    default until `086_whatsapp_provider_default.sql` flips it to
     `baileys`; CHECK still allows both), Meta-only columns nullable,
     partial unique index on `phone_number_id`, member `SELECT (provider)`
     grant.
-  - `085_whatsapp_provider_default.sql` — flips the defaults of
+  - `086_whatsapp_provider_default.sql` — flips the defaults of
     `whatsapp_config.provider` and `messages.provider` to `baileys`
     (existing rows are converted by `npm run migrate:cloud-api-data`).
   - `076_whatsapp_sessions.sql` — `whatsapp_sessions` (safe connection

@@ -22,7 +22,7 @@ The removal branch (`feat/wacr-16-cloud-api-removal-prep`, draft PR):
   longer supported" error.
 - **Defaults**: `normalizeProvider`, `normalizeConfigProvider`,
   `loadAccountProvider`, the worker session manager and the UI default
-  to `baileys`. Migration `085_whatsapp_provider_default.sql` flips the
+  to `baileys`. Migration `086_whatsapp_provider_default.sql` flips the
   database defaults for `whatsapp_config.provider` and
   `messages.provider` to `'baileys'` (no existing row is rewritten by
   the migration; the data script does that).
@@ -64,10 +64,10 @@ and are settled here for the removal and schema-drop waves:
 
 | Question | Decision | Reasoning |
 | --- | --- | --- |
-| `whatsapp_config.mirror_inbound_media` column | **Keep the column until Step 5**, then drop it in `086_whatsapp_cloud_api_schema_drop.sql`. No data conversion. The migration report lists accounts with it enabled as a read-only note. | The mirror-inbound-media module is deleted on the removal branch and nothing reads the flag anymore. Dropping a column is irreversible schema surgery that belongs to the Step 5 schema-drop wave, not to the data-preserving removal branch; the data script reports it so operators can confirm no account relied on it. |
-| Legacy media compatibility window | Keep the guarded read-only `/api/whatsapp/media/[mediaId]` compat proxy (backed by `legacy-meta-media.ts`) for the whole removal wave; it is removed by the Step 5 schema-drop migration (`086`) once the media backfill has run and been verified. Operators should run `migrate:legacy-media -- --apply` inside Meta's ~30-day retention window; the compat proxy must not outlive Step 5 and should be retired no later than ~30 days after the data migration apply (after that Meta has already purged the media). | Meta deletes Cloud API media after about 30 days, so the proxy only buys time to backfill into `chat-media`. Deleting it on the removal branch would break historical chats for accounts still holding a token; leaving it after Step 5 would keep a Meta Graph API dependency and encrypted `access_token` alive. Backfill + a bounded compat window gives zero-downtime history while letting the schema drop remove the token column. |
+| `whatsapp_config.mirror_inbound_media` column | **Keep the column until Step 5**, then drop it in `087_whatsapp_cloud_api_schema_drop.sql`. No data conversion. The migration report lists accounts with it enabled as a read-only note. | The mirror-inbound-media module is deleted on the removal branch and nothing reads the flag anymore. Dropping a column is irreversible schema surgery that belongs to the Step 5 schema-drop wave, not to the data-preserving removal branch; the data script reports it so operators can confirm no account relied on it. |
+| Legacy media compatibility window | Keep the guarded read-only `/api/whatsapp/media/[mediaId]` compat proxy (backed by `legacy-meta-media.ts`) for the whole removal wave; it is removed by the Step 5 schema-drop migration (`087`) once the media backfill has run and been verified. Operators should run `migrate:legacy-media -- --apply` inside Meta's ~30-day retention window; the compat proxy must not outlive Step 5 and should be retired no later than ~30 days after the data migration apply (after that Meta has already purged the media). | Meta deletes Cloud API media after about 30 days, so the proxy only buys time to backfill into `chat-media`. Deleting it on the removal branch would break historical chats for accounts still holding a token; leaving it after Step 5 would keep a Meta Graph API dependency and encrypted `access_token` alive. Backfill + a bounded compat window gives zero-downtime history while letting the schema drop remove the token column. |
 | Historical Meta message identifiers (`messages.message_id`, `broadcast_recipients.whatsapp_message_id`, `pending_message_statuses.wamid`, `flow_runs.last_prompt_message_id`) | **Keep as opaque historical values, no rewrite.** `flow_run_events.payload` is dual-read/dual-written: `migrate-cloud-api-data` backfills `provider_message_id` from `meta_message_id` and the flow runner checks both keys; `messages.whatsapp_message_key` stays for Baileys rows. | These ids are audit/history fields and status-correlation keys, not provider routing. Rewriting them would risk collisions with Baileys ids and break duplicate-inbound detection for rows still in flight; dual-read keeps the flow runner correct across the transition. |
-| `whatsapp_config.provider` and `messages.provider` columns | **Keep both columns and their CHECK constraints** (`'cloud_api' | 'baileys'`). Migration `085` flips only the column defaults to `'baileys'`; legacy `cloud_api` rows fail closed until `migrate-cloud-api-data --apply` flips `whatsapp_config.provider` (preserving `status`). `messages.provider` stays as historical fact. | Keeping the column makes the data migration idempotent, lets the removal build fail closed with an actionable message for unmigrated accounts, and keeps rollback to the old build possible before Step 5. The schema drop removes the columns in `086`. |
+| `whatsapp_config.provider` and `messages.provider` columns | **Keep both columns and their CHECK constraints** (`'cloud_api' | 'baileys'`). Migration `086` flips only the column defaults to `'baileys'`; legacy `cloud_api` rows fail closed until `migrate-cloud-api-data --apply` flips `whatsapp_config.provider` (preserving `status`). `messages.provider` stays as historical fact. | Keeping the column makes the data migration idempotent, lets the removal build fail closed with an actionable message for unmigrated accounts, and keeps rollback to the old build possible before Step 5. The schema drop removes the columns in `087`. |
 | Legacy Meta templates (`message_templates.source='meta'`) | `APPROVED` rows are converted to the local contract (`source='local'`, `status='APPROVED'`, Meta lifecycle columns cleared, `header_media_url` kept); all other statuses are archived as `DISABLED` (source stays `meta`). Runtime template resolution is **local-only** (`resolveTemplateRow` filters `source='local'`). The `source` CHECK/default and the Meta lifecycle columns stay until Step 5. | Local templates are the only sendable templates under Baileys; archiving non-APPROVED rows preserves history without offering broken sends. Converting in place avoids deleting customer content and keeps broadcast/automation references working. |
 | Provider selection surface | Provider lookup (`broadcast-provider.ts`) and the Cloud API UI path are deleted. `GET /api/whatsapp/provider` returns only `{ provider: 'baileys', local_templates: true, enforce_24h_window }`; `PATCH /api/whatsapp/provider` toggles `enforce_24h_window`. `PATCH /api/whatsapp/config` accepts only `{ provider: 'baileys' }` (rejects `cloud_api` with 400) for API compatibility; `DELETE /api/whatsapp/config` resets the session/config. | With one transport there is no provider switch to expose; keeping the tiny GET/PATCH surface avoids breaking existing clients and the settings guardrail toggle. |
 | Template media headers pointing at legacy `/api/whatsapp/media/<id>` | `migrate-cloud-api-data` flags them (`templates.legacyMediaHeaderUrl`); `migrate-legacy-media` downloads/uploads each media id once per run (shared cache with message rows) and rewrites `message_templates.header_media_url` in the same transaction, with rollback SQL and a remaining-row check. | Converted templates keep their `header_media_url`; without backfilling it they would break as soon as the compat proxy is retired in Step 5. Sharing the download cache avoids duplicate Graph API calls when a message and template reference the same media. |
@@ -191,7 +191,7 @@ unavailable once Step 5 drops the token column).
 
 ### Step 4 — Deploy the removal build
 
-1. Apply migration `085_whatsapp_provider_default.sql` (CI runs the
+1. Apply migration `086_whatsapp_provider_default.sql` (CI runs the
    clean-database replay + `verify-schema.sql`).
 2. Deploy the app + worker. Remove the retired Meta env vars
    (`META_APP_SECRET`, `META_APP_ID`, `META_API_VERSION`,
@@ -225,17 +225,17 @@ Pick the rollback that matches the phase:
 
 What was verified while preparing this branch (VPS-only environment):
 
-- Unit/integration suite (`npm test`, 233 files / 2675 tests),
+- Unit/integration suite (`npm test`, 239 files / 2732 tests),
   `npx tsc --noEmit`, `npm run lint` (0 errors), `npm run build`,
   `npm run worker:build`, production `npm audit --omit=dev
   --audit-level=high` (0 vulnerabilities) all pass on the removal
   branch after rebasing onto fork main.
-- All 83 migrations (including `085_whatsapp_provider_default.sql`)
+- All 84 migrations (including `085_broadcast_cancellation.sql` and `086_whatsapp_provider_default.sql`)
   apply on a clean local Postgres 16 replay; `supabase/ci/verify-schema.sql`,
   `automation-loops-checks.sql`, `cross-account-links-checks.sql`,
   `new-project-grants-{before,after}.sql` + `064`, `former-admin-checks.sql`,
   `tenant-write-checks.sql` and `secret-columns-checks.sql` pass; a
-  second run of `085` is idempotent and the checks still pass.
+  second run of `086` is idempotent and the checks still pass.
 - `scripts/migrate-cloud-api-data.mjs` was exercised against local
   Postgres 16 with fixture rows: dry-run (no writes, inventory +
   warnings + archived-template references reported), apply (templates
@@ -270,11 +270,11 @@ What **cannot** be verified on this VPS and therefore gates the merge:
    Cloud API needed, before merging the removal PR and before starting
    the Step 5 schema-drop wave.
 5. **Product decisions** — resolved in §1.1 (WACR-24/Phase 16.3):
-   `mirror_inbound_media` is dropped in Step 5 (`086`), the legacy media
+   `mirror_inbound_media` is dropped in Step 5 (`087`), the legacy media
    compat proxy is retired in Step 5 after backfill verification (and no
    later than ~30 days after migration apply), historical Meta message
    ids stay opaque with dual-read flow events, provider columns stay
-   until `086`, and legacy templates convert/archive in place.
+   until `087`, and legacy templates convert/archive in place.
 
 Only when items 1–4 are satisfied may the draft PR be marked ready and
 merged. Until then this branch stays a draft marked **DO NOT MERGE —

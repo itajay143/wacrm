@@ -190,8 +190,12 @@ correlation id for status updates, replies and webhooks.
 Domain error codes beyond the table above: `whatsapp_not_configured`
 (400), `meta_error` (502 — the request reached the WhatsApp provider and
 it rejected the send; the code name is kept for both providers),
-`whatsapp_provider_unavailable` (503 — the account is on a provider whose
-transport is not available in this build), `template_malformed` (500).
+`whatsapp_provider_unavailable` (503 — the worker for a WhatsApp Web
+account is down or unreachable), `whatsapp_not_connected` (503 — the
+WhatsApp Web session is not connected), `baileys_error` (400/409/502 —
+a WhatsApp Web send failed; 409 when another worker holds the session
+lock), `baileys_unsupported` (501 — the message type is not available
+over WhatsApp Web in this build), `template_malformed` (500).
 
 ### `GET /api/v1/contacts`
 

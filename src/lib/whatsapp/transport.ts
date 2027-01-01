@@ -16,6 +16,7 @@ import type { MessageTemplate } from '@/types'
 import { decrypt } from './encryption'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { createMetaTransport } from './transport-meta'
+import { createBaileysTransport } from './transport-baileys'
 import type { MetaTransportCredentials } from './transport-meta'
 import type { ProviderMessageKey, WhatsAppProvider } from './events'
 import type { InteractiveButton, InteractiveListSection } from './interactive'
@@ -200,7 +201,9 @@ export async function getTransport(
   )
 
   if (provider === 'baileys') {
-    throw new TransportUnavailableError(provider)
+    // WhatsApp Web (Baileys): no Meta credentials required. The adapter
+    // talks to the worker over its authenticated internal RPC.
+    return createBaileysTransport({ accountId })
   }
 
   const credentials = options.credentials ?? resolveMetaCredentials(config)

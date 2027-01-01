@@ -30,6 +30,8 @@ import { resolveVerifyTokenForSave } from '@/lib/whatsapp/verify-token'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { getT } from '@/lib/i18n/translate'
 import { getSessionUser, resolveProfileAccountId } from '@/lib/auth/session-user'
+import { workerSessionCommand } from '@/lib/whatsapp/worker-client'
+import { normalizeConfigProvider } from '@/lib/whatsapp/session-commands'
 
 const t = getT('Api')
 
@@ -101,7 +103,7 @@ export async function GET() {
 
     const { data: config, error: configError } = await supabaseAdmin()
       .from('whatsapp_config')
-      .select('phone_number_id, waba_id, access_token, verify_token, status')
+      .select('phone_number_id, waba_id, access_token, verify_token, status, provider')
       .eq('account_id', accountId)
       .maybeSingle()
 
@@ -125,6 +127,32 @@ export async function GET() {
     }
 
     const has_verify_token = Boolean(config.verify_token)
+    const provider = normalizeConfigProvider(config.provider)
+
+    // WhatsApp Web (Baileys) accounts have no Meta credentials to verify.
+    // Report the stored session state instead of calling Meta.
+    if (provider === 'baileys') {
+      const { data: session } = await supabaseAdmin()
+        .from('whatsapp_sessions')
+        .select('status, phone_e164, push_name')
+        .eq('account_id', accountId)
+        .maybeSingle()
+      const sessionStatus = (session?.status as string | undefined) ?? 'disconnected'
+      return NextResponse.json({
+        connected: sessionStatus === 'connected',
+        provider: 'baileys',
+        has_verify_token,
+        session: {
+          status: sessionStatus,
+          phone_e164: session?.phone_e164 ?? null,
+          push_name: session?.push_name ?? null,
+        },
+        message:
+          sessionStatus === 'connected'
+            ? undefined
+            : t('whatsappSession.notConnected'),
+      })
+    }
 
     // Try to decrypt the stored token with the current ENCRYPTION_KEY.
     // If this fails, the key changed (or was never consistent across envs).
@@ -204,6 +232,7 @@ export async function GET() {
 
     return NextResponse.json({
       connected: true,
+      provider: 'cloud_api',
       phone_info: phoneInfo,
       waba_subscription: wabaSubscription,
       has_verify_token,
@@ -470,6 +499,7 @@ export async function POST(request: Request) {
     // store the credentials and the error so the UI can guide the
     // user through a retry.
     const baseRow = {
+      provider: 'cloud_api',
       phone_number_id,
       waba_id: waba_id || null,
       access_token: encryptedAccessToken,
@@ -549,6 +579,138 @@ export async function POST(request: Request) {
     }
     console.error('Error in WhatsApp config POST:', error)
     return NextResponse.json({ error: t('common.internalServerError') }, { status: 500 })
+  }
+}
+
+/**
+ * PATCH /api/whatsapp/config
+ *
+ * Admin-only provider selection for dual-provider accounts.
+ * Body: { provider: 'cloud_api' | 'baileys' }.
+ *
+ * Switching to `baileys` creates the config row when needed (no Meta
+ * credentials required) and leaves any stored Meta credentials in place
+ * as the rollback path. Switching back to `cloud_api` requires existing
+ * Meta credentials and best-effort disconnects the worker session.
+ */
+export async function PATCH(request: Request) {
+  try {
+    const { accountId, userId } = await requireRole('admin')
+
+    const limit = checkRateLimit(`whatsapp-admin:${userId}`, RATE_LIMITS.whatsappAdmin)
+    if (!limit.success) return rateLimitResponse(limit)
+
+    let body: unknown
+    try {
+      body = await request.json()
+    } catch {
+      return NextResponse.json({ error: t('whatsappSession.invalidBody') }, { status: 400 })
+    }
+    const provider = (body as { provider?: unknown } | null)?.provider
+    if (provider !== 'cloud_api' && provider !== 'baileys') {
+      return NextResponse.json(
+        { error: t('whatsappSession.invalidProvider') },
+        { status: 400 }
+      )
+    }
+
+    const db = supabaseAdmin()
+    const { data: existing, error: loadError } = await db
+      .from('whatsapp_config')
+      .select('id, provider, phone_number_id, access_token')
+      .eq('account_id', accountId)
+      .maybeSingle()
+    if (loadError) {
+      console.error('Error loading whatsapp_config for provider switch:', loadError)
+      return NextResponse.json(
+        { error: t('whatsappConfig.fetchFailed') },
+        { status: 500 }
+      )
+    }
+
+    const previousProvider = existing
+      ? normalizeConfigProvider(existing.provider)
+      : null
+
+    if (provider === 'baileys') {
+      if (existing) {
+        const { error } = await db
+          .from('whatsapp_config')
+          .update({ provider: 'baileys', updated_at: new Date().toISOString() })
+          .eq('account_id', accountId)
+        if (error) {
+          console.error('Error switching provider to baileys:', error)
+          return NextResponse.json(
+            { error: t('whatsappConfig.updateFailed') },
+            { status: 500 }
+          )
+        }
+      } else {
+        const { error } = await db.from('whatsapp_config').insert({
+          account_id: accountId,
+          user_id: userId,
+          provider: 'baileys',
+          status: 'disconnected',
+        })
+        if (error) {
+          console.error('Error creating baileys config row:', error)
+          return NextResponse.json(
+            { error: t('whatsappConfig.saveFailed') },
+            { status: 500 }
+          )
+        }
+      }
+      return NextResponse.json({ success: true, provider: 'baileys' })
+    }
+
+    // Switching back to Cloud API: the stored Meta credentials must exist.
+    if (!existing?.phone_number_id || !existing?.access_token) {
+      return NextResponse.json(
+        { error: t('whatsappConfig.metaCredentialsRequired') },
+        { status: 400 }
+      )
+    }
+    const { error } = await db
+      .from('whatsapp_config')
+      .update({
+        provider: 'cloud_api',
+        status: 'disconnected',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('account_id', accountId)
+    if (error) {
+      console.error('Error switching provider to cloud_api:', error)
+      return NextResponse.json(
+        { error: t('whatsappConfig.updateFailed') },
+        { status: 500 }
+      )
+    }
+
+    if (previousProvider === 'baileys') {
+      // Stop the Baileys socket so it doesn't keep receiving on a number
+      // that has been rolled back to Cloud API. Best-effort: if the
+      // worker is down, mark the session row disconnected so it is not
+      // auto-resumed when the worker comes back.
+      try {
+        await workerSessionCommand('disconnect', accountId)
+      } catch {
+        await db
+          .from('whatsapp_sessions')
+          .update({ status: 'disconnected' })
+          .eq('account_id', accountId)
+      }
+    }
+
+    return NextResponse.json({ success: true, provider: 'cloud_api' })
+  } catch (error) {
+    if (error instanceof UnauthorizedError || error instanceof ForbiddenError) {
+      return toErrorResponse(error)
+    }
+    console.error('Error in WhatsApp config PATCH:', error)
+    return NextResponse.json(
+      { error: t('common.internalServerError') },
+      { status: 500 }
+    )
   }
 }
 

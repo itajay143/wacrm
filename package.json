@@ -38,7 +38,10 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "secrets:reencrypt": "node scripts/require-node.mjs && node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env.local scripts/reencrypt-secrets.mts"
+    "secrets:reencrypt": "node scripts/require-node.mjs && node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env.local scripts/reencrypt-secrets.mts",
+    "worker:build": "node scripts/build-worker.mjs",
+    "worker:start": "node dist/worker/index.mjs",
+    "worker:dev": "node scripts/build-worker.mjs && node dist/worker/index.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -76,6 +79,7 @@
     "@types/qrcode": "1.5.6",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "esbuild": "0.28.2",
     "eslint": "^9",
     "eslint-config-next": "16.3.8",
     "prettier": "^3.10.2",

@@ -1,0 +1,173 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { NextResponse } from 'next/server'
+
+import { supabaseAdmin } from '@/lib/flows/admin-client'
+import { processInboundEvent } from '@/lib/whatsapp/inbound-pipeline'
+import type { NormalizedInboundEvent } from '@/lib/whatsapp/events'
+
+export const maxDuration = 60
+
+const MAX_BODY_BYTES = 1024 * 1024
+const MAX_EVENTS = 200
+
+function safeEqual(provided: string, expected: string): boolean {
+  const a = createHash('sha256').update(provided).digest()
+  const b = createHash('sha256').update(expected).digest()
+  return timingSafeEqual(a, b)
+}
+
+function extractSecret(request: Request): string | null {
+  const auth = request.headers.get('authorization')
+  if (auth) {
+    const match = /^Bearer\s+(.+)$/i.exec(auth.trim())
+    if (match) return match[1].trim()
+  }
+  const direct = request.headers.get('x-worker-secret')
+  return direct?.trim() || null
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function validateEvent(value: unknown): string | null {
+  if (!isRecord(value)) return 'event must be an object'
+  const kind = value.kind
+  if (kind !== 'message' && kind !== 'reaction' && kind !== 'status') {
+    return 'event.kind must be message, reaction or status'
+  }
+  if (value.provider !== 'baileys') {
+    return 'event.provider must be baileys'
+  }
+  if (kind === 'status') {
+    if (typeof value.providerMessageId !== 'string' || !value.providerMessageId) {
+      return 'status event needs providerMessageId'
+    }
+    if (typeof value.status !== 'string' || !value.status) {
+      return 'status event needs status'
+    }
+    if (value.accountId !== null && typeof value.accountId !== 'string') {
+      return 'status event accountId must be a string or null'
+    }
+    return null
+  }
+  if (typeof value.accountId !== 'string' || !value.accountId) {
+    return `${kind} event needs accountId`
+  }
+  if (
+    typeof value.configOwnerUserId !== 'string' ||
+    !value.configOwnerUserId
+  ) {
+    return `${kind} event needs configOwnerUserId`
+  }
+  if (typeof value.providerMessageId !== 'string' || !value.providerMessageId) {
+    return `${kind} event needs providerMessageId`
+  }
+  if (typeof value.timestamp !== 'number' || !Number.isFinite(value.timestamp)) {
+    return `${kind} event needs a numeric timestamp`
+  }
+  if (!isRecord(value.identity)) {
+    return `${kind} event needs identity`
+  }
+  if (kind === 'reaction') {
+    if (
+      typeof value.targetProviderMessageId !== 'string' ||
+      !value.targetProviderMessageId
+    ) {
+      return 'reaction event needs targetProviderMessageId'
+    }
+    if (typeof value.emoji !== 'string') return 'reaction event needs emoji'
+  }
+  if (kind === 'message') {
+    if (typeof value.contentType !== 'string') {
+      return 'message event needs contentType'
+    }
+    if (typeof value.rawType !== 'string') return 'message event needs rawType'
+  }
+  return null
+}
+
+/**
+ * POST /api/internal/whatsapp/events
+ *
+ * Worker → app callback for normalized inbound events. Authenticated
+ * with WHATSAPP_WORKER_SECRET (constant-time compare); the worker is the
+ * only caller and retries non-2xx responses with backoff. Processing is
+ * idempotent: the inbound pipeline upserts on (conversation_id,
+ * message_id) with ON CONFLICT DO NOTHING.
+ */
+export async function POST(request: Request) {
+  const expected = process.env.WHATSAPP_WORKER_SECRET?.trim()
+  if (!expected) {
+    return NextResponse.json(
+      { error: 'Worker events endpoint is not configured' },
+      { status: 503 }
+    )
+  }
+  const provided = extractSecret(request)
+  if (!provided || !safeEqual(provided, expected)) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+
+  let raw: string
+  try {
+    raw = await request.text()
+  } catch {
+    return NextResponse.json({ error: 'Could not read request body' }, { status: 400 })
+  }
+  if (raw.length > MAX_BODY_BYTES) {
+    return NextResponse.json({ error: 'Request body too large' }, { status: 413 })
+  }
+
+  let body: unknown
+  try {
+    body = JSON.parse(raw)
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
+  }
+  if (!isRecord(body) || !Array.isArray(body.events)) {
+    return NextResponse.json(
+      { error: 'Body must be { events: [...] }' },
+      { status: 400 }
+    )
+  }
+  if (body.events.length > MAX_EVENTS) {
+    return NextResponse.json(
+      { error: `At most ${MAX_EVENTS} events per request` },
+      { status: 400 }
+    )
+  }
+
+  const events: NormalizedInboundEvent[] = []
+  for (let i = 0; i < body.events.length; i++) {
+    const invalid = validateEvent(body.events[i])
+    if (invalid) {
+      return NextResponse.json(
+        { error: `events[${i}]: ${invalid}` },
+        { status: 400 }
+      )
+    }
+    events.push(body.events[i] as NormalizedInboundEvent)
+  }
+
+  const db = supabaseAdmin()
+  let processed = 0
+  for (const event of events) {
+    try {
+      await processInboundEvent(db, event)
+      processed += 1
+    } catch (err) {
+      console.error('[internal/whatsapp/events] processing failed:', {
+        kind: event.kind,
+        providerMessageId: event.providerMessageId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return NextResponse.json(
+        { error: 'Event processing failed', processed },
+        { status: 500 }
+      )
+    }
+  }
+
+  return NextResponse.json({ ok: true, processed })
+}

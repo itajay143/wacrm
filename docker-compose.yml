@@ -22,6 +22,10 @@ services:
     # healthcheck below.
     environment:
       PORT: 3000
+      # Internal worker URL on the Compose network (never published).
+      # Override with WHATSAPP_WORKER_URL in .env.local if the worker
+      # runs elsewhere.
+      WHATSAPP_WORKER_URL: ${WHATSAPP_WORKER_URL:-http://worker:3100}
     # Host side only — HOST_PORT=8080 publishes the app on :8080.
     ports:
       - '${HOST_PORT:-3000}:3000'
@@ -38,3 +42,35 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+
+  # WhatsApp Web (Baileys) worker — owns one long-lived socket per
+  # baileys account. Internal only: no `ports:` mapping, every call is
+  # authenticated with WHATSAPP_WORKER_SECRET. Shared secrets come from
+  # .env.local (WHATSAPP_WORKER_SECRET, ENCRYPTION_KEY/ENCRYPTION_KEYS,
+  # optional SUPABASE_DB_URL for the official Postgres auth store).
+  worker:
+    build:
+      context: .
+      target: worker
+    env_file:
+      - .env.local
+    environment:
+      WHATSAPP_WORKER_HOST: 0.0.0.0
+      WHATSAPP_WORKER_PORT: 3100
+      WHATSAPP_APP_URL: ${WHATSAPP_APP_URL:-http://app:3000}
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3100/health',{headers:{authorization:'Bearer '+(process.env.WHATSAPP_WORKER_SECRET||'')}}).then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

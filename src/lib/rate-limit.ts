@@ -209,6 +209,10 @@ export const RATE_LIMITS = {
   aiAutoReplyAccount: { limit: 30, windowMs: 60_000 },
   whatsappAdmin: { limit: 30, windowMs: 60_000 },
   whatsappHealth: { limit: 30, windowMs: 60_000 },
+  /** WhatsApp Web session status polling (admin connect panel polls
+   *  every ~2 s while pairing → 30/min sustained; 120/min gives room
+   *  for a couple of admins refreshing the settings page). */
+  whatsappSessionStatus: { limit: 120, windowMs: 60_000 },
   whatsappMedia: { limit: 240, windowMs: 60_000 },
   automationTrigger: { limit: 30, windowMs: 60_000 },
 } as const;

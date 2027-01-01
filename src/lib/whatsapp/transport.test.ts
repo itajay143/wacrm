@@ -49,7 +49,6 @@ vi.mock('@/lib/flows/admin-client', () => ({
 import {
   getTransport,
   normalizeProvider,
-  TransportUnavailableError,
   WhatsAppNotConfiguredError,
 } from './transport'
 import { createMetaTransport } from './transport-meta'
@@ -146,22 +145,23 @@ describe('getTransport', () => {
     expect(transport.provider).toBe('cloud_api')
   })
 
-  it('rejects a baileys account with a typed unavailable error', async () => {
-    await expect(
-      getTransport('acc-1', {
-        config: { provider: 'baileys', phone_number_id: null, access_token: null },
-      })
-    ).rejects.toBeInstanceOf(TransportUnavailableError)
-    await expect(
-      getTransport('acc-1', {
-        credentials: {
-          provider: 'baileys',
-          phoneNumberId: '',
-          accessToken: '',
-        },
-      })
-    ).rejects.toMatchObject({ provider: 'baileys' })
+  it('returns a baileys transport without requiring Meta credentials', async () => {
+    const transport = await getTransport('acc-1', {
+      config: { provider: 'baileys', phone_number_id: null, access_token: null },
+    })
+    expect(transport.provider).toBe('baileys')
+    expect(h.decrypt).not.toHaveBeenCalled()
     expect(h.sendTextMessage).not.toHaveBeenCalled()
+
+    const fromCredentials = await getTransport('acc-1', {
+      credentials: {
+        provider: 'baileys',
+        phoneNumberId: '',
+        accessToken: '',
+      },
+    })
+    expect(fromCredentials.provider).toBe('baileys')
+    expect(h.decrypt).not.toHaveBeenCalled()
   })
 
   it('throws WhatsAppNotConfiguredError when the account has no config row', async () => {

@@ -10,7 +10,9 @@ BEGIN
       ('whatsapp_config', 'app_secret_binding'),
       ('ai_configs', 'api_key'),
       ('ai_configs', 'embeddings_api_key'),
-      ('webhook_endpoints', 'secret')
+      ('webhook_endpoints', 'secret'),
+      ('whatsapp_auth_creds', 'value'),
+      ('whatsapp_auth_keys', 'value')
     ) AS s(tbl, col)
   LOOP
     IF has_column_privilege('authenticated', ('public.' || secret.tbl)::regclass, secret.col, 'SELECT') THEN
@@ -118,6 +120,26 @@ BEGIN
   BEGIN
     SELECT api_key INTO v_leak FROM public.ai_configs WHERE account_id = v_account;
     RAISE EXCEPTION 'a member read the AI api_key';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- 077: Baileys auth state is service-role only.
+  BEGIN
+    SELECT value INTO v_leak FROM public.whatsapp_auth_creds LIMIT 1;
+    RAISE EXCEPTION 'a member read whatsapp_auth_creds';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  BEGIN
+    SELECT value INTO v_leak FROM public.whatsapp_auth_keys LIMIT 1;
+    RAISE EXCEPTION 'a member read whatsapp_auth_keys';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  BEGIN
+    INSERT INTO public.whatsapp_auth_keys (account_id, key_type, key_id, value)
+    VALUES (v_account, 'session', 'planted', 'v1:pasted:from:another:tenant');
+    RAISE EXCEPTION 'a member planted a whatsapp_auth_keys row';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
 

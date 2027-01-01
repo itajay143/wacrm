@@ -1,8 +1,9 @@
 # Running with Docker
 
 The repo ships a multi-stage `Dockerfile` (Next.js standalone output,
-runs as a non-root user) and a `docker-compose.yml` with a single
-`app` service. Supabase is external — point the app at your hosted
+runs as a non-root user) and a `docker-compose.yml` with an `app`
+service plus an optional internal `worker` service for the WhatsApp Web
+(Baileys) provider. Supabase is external — point the app at your hosted
 (or self-hosted) Supabase project via env vars; no database container
 is included.
 
@@ -65,6 +66,51 @@ is included.
   `env_file` and is never baked into the image — safe to change with
   just a container restart.
 
+## WhatsApp Web (Baileys) worker service
+
+`docker-compose.yml` also defines a `worker` service built from the same
+repository (`Dockerfile` target `worker`, entrypoint
+`node dist/worker/index.mjs`). It owns one long-lived Baileys socket per
+account on the `baileys` provider, holds sessions across app deploys and
+talks to the app over the internal Compose network only.
+
+- **Internal only** — the service publishes no ports. It listens on
+  `0.0.0.0:3100` inside the Compose network; the app reaches it at
+  `http://worker:3100` (Compose sets `WHATSAPP_WORKER_URL` to that by
+  default). Never add a `ports:` mapping for it.
+- **Shared secret** — every call in both directions carries
+  `WHATSAPP_WORKER_SECRET` (min 16 characters) as a Bearer token. Set it
+  in `.env.local`; both services read the same file.
+- **Event callbacks** — the worker posts normalized inbound events to
+  `WHATSAPP_APP_URL` (Compose defaults it to `http://app:3000`) at
+  `/api/internal/whatsapp/events`. The `worker` service waits for the
+  app healthcheck before starting.
+- **Auth state** — set `SUPABASE_DB_URL` in `.env.local` to use
+  Baileys' official Postgres auth store in the `whatsapp_auth` schema
+  (migration 077 creates the schema and `wacrm_worker` role). Without a
+  direct database URL the worker falls back to the encrypted Supabase
+  tables using `ENCRYPTION_KEY` / `ENCRYPTION_KEYS`. The worker refuses
+  to boot when neither is configured.
+- **Healthcheck** — Compose calls `GET /health` on `127.0.0.1:3100`
+  with the shared secret; `docker compose ps` shows the worker
+  unhealthy if it cannot answer.
+- **Single instance** — run one worker replica. A database lease in
+  `whatsapp_sessions` stops two workers from owning the same account
+  (the loser logs a conflict warning), but replicas only add contention.
+- **Logs** — `docker compose logs -f worker`. Logs are structured JSON;
+  the logger redacts credential-like keys and never prints the pairing
+  QR or message bodies. Use `WHATSAPP_WORKER_LOG_LEVEL=debug` only
+  while troubleshooting.
+- **Embedded alternative** — hosts that cannot run a second container
+  can set `ENABLE_EMBEDDED_WHATSAPP_WORKER=true` on the app instead. It
+  starts the same runtime inside the Next.js server on
+  `127.0.0.1:WHATSAPP_WORKER_PORT`, requires **one app replica only**,
+  and is not needed when the `worker` service runs.
+
+Apply migrations `075`–`078` and `080` before starting this version; see
+`docs/whatsapp-web-baileys.md` for the full deployment and manual
+verification checklist.
+
 ## Plain Docker (no Compose)
 
 ```bash
@@ -75,6 +121,21 @@ docker build \
 
 docker run -d --env-file .env.local -e PORT=3000 -p 3000:3000 wacrm
 ```
+
+To run the worker without Compose, build the `worker` target and put it
+on the same private Docker network as the app (never publish its port):
+
+```bash
+docker build --target worker -t wacrm-worker .
+docker run -d --name wacrm-worker --network wacrm-net \
+  --env-file .env.local \
+  -e WHATSAPP_WORKER_HOST=0.0.0.0 \
+  -e WHATSAPP_APP_URL=http://wacrm-app:3000 \
+  wacrm-worker
+```
+
+Set `WHATSAPP_WORKER_URL=http://wacrm-worker:3100` on the app and the
+same `WHATSAPP_WORKER_SECRET` on both.
 
 ## Client IP behind a reverse proxy
 

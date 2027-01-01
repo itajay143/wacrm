@@ -1,0 +1,181 @@
+/**
+ * Wire protocol between the Next.js app and the WhatsApp Web (Baileys)
+ * worker process.
+ *
+ * Types only (plus small const arrays) so both sides can import this
+ * module without pulling any runtime dependency across the boundary:
+ * the app calls the worker's authenticated internal HTTP server and
+ * the worker posts normalized inbound events back to the app's
+ * `/api/internal/whatsapp/events` route.
+ */
+
+export const SESSION_STATUSES = [
+  'disconnected',
+  'pairing',
+  'connecting',
+  'connected',
+  'reconnecting',
+  'logged_out',
+  'banned',
+  'conflict',
+  'error',
+] as const
+
+export type SessionStatus = (typeof SESSION_STATUSES)[number]
+
+export const SESSION_COMMAND_TYPES = [
+  'connect',
+  'disconnect',
+  'logout',
+  'restart',
+] as const
+
+export type SessionCommandType = (typeof SESSION_COMMAND_TYPES)[number]
+
+/** Short-lived pairing QR. Kept in worker memory only — never persisted,
+ *  never logged, never returned outside the admin session status route. */
+export interface WorkerQrSnapshot {
+  value: string
+  expiresAt: string
+}
+
+/** Safe session state returned by the worker and the app's status route.
+ *  Never contains credentials, Signal keys, tokens or auth state. */
+export interface WorkerSessionSnapshot {
+  accountId: string
+  provider: 'baileys'
+  status: SessionStatus
+  qr: WorkerQrSnapshot | null
+  meJid: string | null
+  meLid: string | null
+  phoneE164: string | null
+  pushName: string | null
+  lastConnectedAt: string | null
+  lastDisconnectCode: number | null
+  lastError: string | null
+  reconnectAttempts: number
+  workerId: string | null
+  updatedAt: string
+}
+
+export type WorkerSendRequest =
+  | {
+      accountId: string
+      kind: 'text'
+      to: string
+      text: string
+      contextMessageId?: string
+    }
+  | {
+      accountId: string
+      kind: 'reaction'
+      to: string
+      targetMessageId: string
+      emoji: string
+    }
+  | {
+      accountId: string
+      kind: 'typing'
+      messageId: string
+    }
+
+export interface WorkerSendResult {
+  providerMessageId: string
+  key?: {
+    remoteJid: string
+    id: string
+    fromMe: boolean
+    participant?: string
+  }
+  timestamp?: number
+}
+
+export type WorkerErrorCode =
+  | 'unauthorized'
+  | 'bad_request'
+  | 'not_found'
+  | 'not_connected'
+  | 'locked'
+  | 'unsupported'
+  | 'send_failed'
+  | 'internal'
+  | 'worker_unavailable'
+  | 'not_configured'
+
+export interface WorkerErrorBody {
+  code: WorkerErrorCode
+  message: string
+}
+
+export type WorkerApiResponse<T> =
+  | ({ ok: true } & T)
+  | { ok: false; error: WorkerErrorBody }
+
+export interface WorkerHealthResponse {
+  ok: true
+  workerId: string
+  authStore: 'postgres' | 'supabase-encrypted'
+  embedded: boolean
+  sessions: number
+  uptimeSeconds: number
+}
+
+export interface WorkerSessionStatusResponse {
+  ok: true
+  session: WorkerSessionSnapshot
+}
+
+export interface WorkerSendResponse {
+  ok: true
+  result: WorkerSendResult
+}
+
+export interface WorkerSessionCommandResponse {
+  ok: true
+  session: WorkerSessionSnapshot
+}
+
+/** Body accepted by the app's internal inbound-events route. */
+export interface WorkerInboundEventsRequest {
+  events: unknown[]
+}
+
+export interface WorkerInboundEventsResponse {
+  ok: true
+  processed: number
+}
+
+/** Header carrying the shared secret on every internal call. */
+export const WORKER_SECRET_HEADER = 'authorization'
+
+export function isSessionStatus(value: unknown): value is SessionStatus {
+  return (
+    typeof value === 'string' &&
+    (SESSION_STATUSES as readonly string[]).includes(value)
+  )
+}
+
+export function isSessionCommandType(value: unknown): value is SessionCommandType {
+  return (
+    typeof value === 'string' &&
+    (SESSION_COMMAND_TYPES as readonly string[]).includes(value)
+  )
+}
+
+export function isTerminalSessionStatus(status: SessionStatus): boolean {
+  return (
+    status === 'logged_out' ||
+    status === 'banned' ||
+    status === 'conflict' ||
+    status === 'error'
+  )
+}
+
+export function isActiveSessionStatus(status: SessionStatus): boolean {
+  return (
+    status === 'pairing' ||
+    status === 'connecting' ||
+    status === 'connected' ||
+    status === 'reconnecting'
+  )
+}

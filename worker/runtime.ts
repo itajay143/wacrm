@@ -1,0 +1,179 @@
+/**
+ * Worker runtime assembly: supabase client, auth store, event sink,
+ * SessionManager, command consumer, outbound queue consumer, internal
+ * HTTP server. Shared by the standalone worker (`worker/index.ts`) and
+ * the embedded fallback (`worker/embedded.ts`).
+ */
+
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+
+import type { WorkerAuthStore } from './auth-store'
+import { createWorkerAuthStore } from './auth-store'
+import { SessionCommandConsumer } from './command-consumer'
+import type { WorkerConfig } from './config'
+import { createHttpEventSink, type EventSink } from './event-forwarder'
+import { createInternalServer, type InternalServer } from './internal-server'
+import { createLogger, type WorkerLogger } from './logger'
+import { OutboundQueueConsumer } from './outbound-queue'
+import { TokenBucketPacer } from './pacer'
+import { SessionManager } from './session-manager'
+
+export interface WorkerRuntimeDeps {
+  config: WorkerConfig
+  logger?: WorkerLogger
+  supabase?: SupabaseClient
+  authStore?: WorkerAuthStore
+  eventSink?: EventSink
+  makeSocket?: ConstructorParameters<typeof SessionManager>[0]['makeSocket']
+  now?: () => number
+}
+
+export interface WorkerRuntime {
+  readonly config: WorkerConfig
+  readonly logger: WorkerLogger
+  readonly supabase: SupabaseClient
+  readonly authStore: WorkerAuthStore
+  readonly manager: SessionManager
+  readonly commands: SessionCommandConsumer
+  readonly outboundQueue: OutboundQueueConsumer
+  readonly events: EventSink
+  readonly server: InternalServer
+  start(): Promise<{ host: string; port: number }>
+  stop(): Promise<void>
+}
+
+export function createWorkerRuntime(deps: WorkerRuntimeDeps): WorkerRuntime {
+  const { config } = deps
+  const logger = deps.logger ?? createLogger('worker', { level: config.logLevel })
+
+  const supabase =
+    deps.supabase ??
+    createClient(config.supabaseUrl, config.supabaseServiceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    })
+
+  const authStore =
+    deps.authStore ??
+    createWorkerAuthStore({
+      supabaseDbUrl: config.supabaseDbUrl,
+      authSchema: config.authSchema,
+      supabase,
+      logger: logger.child('auth'),
+    })
+
+  let events = deps.eventSink
+  if (!events) {
+    if (config.embedded) {
+      throw new Error(
+        'Embedded worker requires a direct event sink (see worker/embedded.ts)'
+      )
+    }
+    if (!config.appUrl) {
+      throw new Error('WHATSAPP_APP_URL is required for the dedicated worker')
+    }
+    events = createHttpEventSink({
+      appUrl: config.appUrl,
+      secret: config.workerSecret,
+      logger: logger.child('events'),
+      maxAttempts: config.eventMaxAttempts,
+    })
+  }
+
+  const manager = new SessionManager({
+    config,
+    supabase,
+    authStore,
+    logger: logger.child('manager'),
+    publishEvents: (batch) => events.enqueue(batch),
+    makeSocket: deps.makeSocket,
+    now: deps.now,
+  })
+
+  const commands = new SessionCommandConsumer({
+    supabase,
+    manager,
+    logger: logger.child('commands'),
+    pollIntervalMs: config.commandPollIntervalMs,
+  })
+
+  const pacer = new TokenBucketPacer({
+    ratePerSec: config.sendRatePerSec,
+    burst: config.sendBurst,
+    now: deps.now,
+  })
+
+  const outboundQueue = new OutboundQueueConsumer({
+    supabase,
+    manager,
+    logger: logger.child('queue'),
+    workerId: config.workerId,
+    pollIntervalMs: config.queuePollIntervalMs,
+    pacer,
+    now: deps.now,
+  })
+
+  const server = createInternalServer({
+    manager,
+    commandConsumer: commands,
+    logger: logger.child('http'),
+    secret: config.workerSecret,
+    workerId: config.workerId,
+    authStore: authStore.backend,
+    embedded: config.embedded,
+    host: config.host,
+    port: config.port,
+    now: deps.now,
+  })
+
+  let stopped = false
+
+  return {
+    config,
+    logger,
+    supabase,
+    authStore,
+    manager,
+    commands,
+    outboundQueue,
+    events,
+    server,
+
+    async start() {
+      const address = await server.start()
+      commands.start()
+      outboundQueue.start()
+      manager.startHeartbeat()
+      logger.info('worker started', {
+        workerId: config.workerId,
+        host: address.host,
+        port: address.port,
+        authStore: authStore.backend,
+        embedded: config.embedded,
+      })
+      void manager.resumeAll().catch((err) => {
+        logger.error('resuming sessions failed', {
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
+      return address
+    },
+
+    async stop() {
+      if (stopped) return
+      stopped = true
+      commands.stop()
+      outboundQueue.stop()
+      await manager.stopAll().catch((err) => {
+        logger.warn('stopping sessions failed', { error: err })
+      })
+      await server.stop().catch((err) => {
+        logger.warn('stopping internal server failed', { error: err })
+      })
+      events.stop()
+      await authStore.close().catch((err) => {
+        logger.warn('closing auth store failed', { error: err })
+      })
+      logger.info('worker stopped', { workerId: config.workerId })
+    },
+  }
+}

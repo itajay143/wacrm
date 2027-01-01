@@ -321,6 +321,164 @@ BEGIN
       'idx_messages_whatsapp_message_key_id is missing — migration 080 did not apply';
   END IF;
 
+  -- 076: WhatsApp Web session state (service-role only, QR never stored).
+  IF to_regclass('public.whatsapp_sessions') IS NULL THEN
+    RAISE EXCEPTION 'public.whatsapp_sessions is missing — migration 076 did not apply';
+  END IF;
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.whatsapp_sessions'::regclass) THEN
+    RAISE EXCEPTION 'whatsapp_sessions has RLS disabled — migration 076 did not apply';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'whatsapp_sessions'
+      AND column_name IN ('qr_code', 'qr_expires_at', 'qr')
+  ) THEN
+    RAISE EXCEPTION 'whatsapp_sessions stores a QR column — the QR must stay in worker memory only';
+  END IF;
+  IF (
+    SELECT COUNT(*) FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'whatsapp_sessions'
+      AND column_name IN (
+        'account_id', 'provider', 'status', 'me_jid', 'me_lid', 'phone_e164',
+        'push_name', 'device_info', 'last_connected_at', 'last_disconnect_code',
+        'last_error', 'reconnect_attempts', 'lock_owner', 'locked_until',
+        'created_at', 'updated_at'
+      )
+  ) <> 16 THEN
+    RAISE EXCEPTION 'whatsapp_sessions is missing columns — migration 076 did not apply';
+  END IF;
+  IF coalesce(pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'whatsapp_sessions_status_check'
+          AND conrelid = 'public.whatsapp_sessions'::regclass)
+     ), '') NOT LIKE '%logged_out%'
+     OR pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'whatsapp_sessions_status_check'
+          AND conrelid = 'public.whatsapp_sessions'::regclass)
+     ) NOT LIKE '%conflict%' THEN
+    RAISE EXCEPTION 'whatsapp_sessions_status_check is missing states — migration 076 did not apply';
+  END IF;
+  IF has_table_privilege('anon', 'public.whatsapp_sessions', 'SELECT')
+     OR has_table_privilege('authenticated', 'public.whatsapp_sessions', 'SELECT')
+     OR has_table_privilege('authenticated', 'public.whatsapp_sessions', 'INSERT')
+     OR has_table_privilege('authenticated', 'public.whatsapp_sessions', 'UPDATE')
+     OR has_table_privilege('authenticated', 'public.whatsapp_sessions', 'DELETE') THEN
+    RAISE EXCEPTION 'whatsapp_sessions is readable/writable by client roles — migration 076 grants are wrong';
+  END IF;
+  IF NOT has_table_privilege('service_role', 'public.whatsapp_sessions', 'SELECT')
+     OR NOT has_table_privilege('service_role', 'public.whatsapp_sessions', 'UPDATE') THEN
+    RAISE EXCEPTION 'service_role lacks access to whatsapp_sessions — migration 076 grants are wrong';
+  END IF;
+  IF to_regprocedure('public.claim_whatsapp_session(uuid,text,integer)') IS NULL
+     OR to_regprocedure('public.renew_whatsapp_session_lease(uuid,text,integer)') IS NULL
+     OR to_regprocedure('public.release_whatsapp_session_lock(uuid,text)') IS NULL THEN
+    RAISE EXCEPTION 'whatsapp session lease RPCs are missing — migration 076 did not apply';
+  END IF;
+  IF EXISTS (
+    SELECT 1
+    FROM unnest(ARRAY[
+      'public.claim_whatsapp_session(uuid,text,integer)',
+      'public.renew_whatsapp_session_lease(uuid,text,integer)',
+      'public.release_whatsapp_session_lock(uuid,text)'
+    ]::regprocedure[]) AS f(fn)
+    WHERE has_function_privilege('anon', f.fn, 'EXECUTE')
+       OR has_function_privilege('authenticated', f.fn, 'EXECUTE')
+       OR NOT has_function_privilege('service_role', f.fn, 'EXECUTE')
+       OR NOT (SELECT prosecdef FROM pg_proc WHERE oid = f.fn)
+       OR NOT EXISTS (
+         SELECT 1 FROM pg_proc WHERE oid = f.fn
+           AND 'search_path=public' = ANY(proconfig)
+       )
+  ) THEN
+    RAISE EXCEPTION 'whatsapp session lease RPC grants/definer settings are wrong — migration 076';
+  END IF;
+
+  -- 077: auth-state schema + fallback encrypted tables.
+  IF NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'whatsapp_auth') THEN
+    RAISE EXCEPTION 'schema whatsapp_auth is missing — migration 077 did not apply';
+  END IF;
+  IF has_schema_privilege('anon', 'whatsapp_auth', 'USAGE')
+     OR has_schema_privilege('authenticated', 'whatsapp_auth', 'USAGE') THEN
+    RAISE EXCEPTION 'whatsapp_auth schema is usable by client roles — migration 077 did not apply';
+  END IF;
+  IF to_regclass('public.whatsapp_auth_creds') IS NULL
+     OR to_regclass('public.whatsapp_auth_keys') IS NULL THEN
+    RAISE EXCEPTION 'whatsapp_auth_creds/keys are missing — migration 077 did not apply';
+  END IF;
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.whatsapp_auth_creds'::regclass)
+     OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.whatsapp_auth_keys'::regclass) THEN
+    RAISE EXCEPTION 'whatsapp_auth_creds/keys have RLS disabled — migration 077 did not apply';
+  END IF;
+  IF has_table_privilege('anon', 'public.whatsapp_auth_creds', 'SELECT')
+     OR has_table_privilege('authenticated', 'public.whatsapp_auth_creds', 'SELECT')
+     OR has_table_privilege('authenticated', 'public.whatsapp_auth_creds', 'INSERT')
+     OR has_table_privilege('authenticated', 'public.whatsapp_auth_creds', 'UPDATE')
+     OR has_table_privilege('anon', 'public.whatsapp_auth_keys', 'SELECT')
+     OR has_table_privilege('authenticated', 'public.whatsapp_auth_keys', 'SELECT')
+     OR has_table_privilege('authenticated', 'public.whatsapp_auth_keys', 'INSERT')
+     OR has_table_privilege('authenticated', 'public.whatsapp_auth_keys', 'UPDATE') THEN
+    RAISE EXCEPTION 'whatsapp_auth_creds/keys are readable/writable by client roles — migration 077 grants are wrong';
+  END IF;
+  IF NOT has_table_privilege('service_role', 'public.whatsapp_auth_creds', 'SELECT')
+     OR NOT has_table_privilege('service_role', 'public.whatsapp_auth_keys', 'INSERT') THEN
+    RAISE EXCEPTION 'service_role lacks access to whatsapp_auth_creds/keys — migration 077 grants are wrong';
+  END IF;
+
+  -- 078: durable session commands + outbound queue foundation.
+  IF to_regclass('public.whatsapp_session_commands') IS NULL
+     OR to_regclass('public.whatsapp_outbound_queue') IS NULL THEN
+    RAISE EXCEPTION 'whatsapp_session_commands/outbound_queue are missing — migration 078 did not apply';
+  END IF;
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.whatsapp_session_commands'::regclass)
+     OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.whatsapp_outbound_queue'::regclass) THEN
+    RAISE EXCEPTION 'whatsapp_session_commands/outbound_queue have RLS disabled — migration 078 did not apply';
+  END IF;
+  IF has_table_privilege('anon', 'public.whatsapp_session_commands', 'SELECT')
+     OR has_table_privilege('authenticated', 'public.whatsapp_session_commands', 'SELECT')
+     OR has_table_privilege('authenticated', 'public.whatsapp_session_commands', 'INSERT')
+     OR has_table_privilege('authenticated', 'public.whatsapp_session_commands', 'UPDATE')
+     OR has_table_privilege('anon', 'public.whatsapp_outbound_queue', 'SELECT')
+     OR has_table_privilege('authenticated', 'public.whatsapp_outbound_queue', 'SELECT')
+     OR has_table_privilege('authenticated', 'public.whatsapp_outbound_queue', 'INSERT')
+     OR has_table_privilege('authenticated', 'public.whatsapp_outbound_queue', 'UPDATE') THEN
+    RAISE EXCEPTION 'whatsapp_session_commands/outbound_queue are readable/writable by client roles — migration 078 grants are wrong';
+  END IF;
+  IF NOT has_table_privilege('service_role', 'public.whatsapp_session_commands', 'SELECT')
+     OR NOT has_table_privilege('service_role', 'public.whatsapp_outbound_queue', 'UPDATE') THEN
+    RAISE EXCEPTION 'service_role lacks access to whatsapp_session_commands/outbound_queue — migration 078 grants are wrong';
+  END IF;
+  IF to_regclass('public.whatsapp_outbound_queue_idempotency_key_key') IS NULL THEN
+    RAISE EXCEPTION 'whatsapp_outbound_queue.idempotency_key unique constraint is missing — migration 078 did not apply';
+  END IF;
+  IF to_regprocedure('public.claim_whatsapp_session_commands(integer)') IS NULL
+     OR to_regprocedure('public.claim_whatsapp_session_command(uuid)') IS NULL
+     OR to_regprocedure('public.complete_whatsapp_session_command(uuid,text,text)') IS NULL
+     OR to_regprocedure('public.claim_whatsapp_outbound_queue(text,integer,integer)') IS NULL
+     OR to_regprocedure('public.complete_whatsapp_outbound_queue(uuid,text,text,jsonb,text,timestamptz)') IS NULL THEN
+    RAISE EXCEPTION 'whatsapp command/queue RPCs are missing — migration 078 did not apply';
+  END IF;
+  IF EXISTS (
+    SELECT 1
+    FROM unnest(ARRAY[
+      'public.claim_whatsapp_session_commands(integer)',
+      'public.claim_whatsapp_session_command(uuid)',
+      'public.complete_whatsapp_session_command(uuid,text,text)',
+      'public.claim_whatsapp_outbound_queue(text,integer,integer)',
+      'public.complete_whatsapp_outbound_queue(uuid,text,text,jsonb,text,timestamptz)'
+    ]::regprocedure[]) AS f(fn)
+    WHERE has_function_privilege('anon', f.fn, 'EXECUTE')
+       OR has_function_privilege('authenticated', f.fn, 'EXECUTE')
+       OR NOT has_function_privilege('service_role', f.fn, 'EXECUTE')
+       OR NOT (SELECT prosecdef FROM pg_proc WHERE oid = f.fn)
+       OR NOT EXISTS (
+         SELECT 1 FROM pg_proc WHERE oid = f.fn
+           AND 'search_path=public' = ANY(proconfig)
+       )
+  ) THEN
+    RAISE EXCEPTION 'whatsapp command/queue RPC grants/definer settings are wrong — migration 078';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

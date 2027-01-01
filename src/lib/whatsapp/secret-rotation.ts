@@ -4,6 +4,11 @@ export const ENCRYPTED_COLUMNS = [
   { table: 'whatsapp_config', columns: ['access_token', 'verify_token'] },
   { table: 'ai_configs', columns: ['api_key', 'embeddings_api_key'] },
   { table: 'webhook_endpoints', columns: ['secret'] },
+  // Fallback WhatsApp Web (Baileys) auth-state store (migration 077).
+  // Only used when the worker has no direct Postgres auth store; the
+  // official store keeps its own schema/role instead.
+  { table: 'whatsapp_auth_creds', columns: ['value'] },
+  { table: 'whatsapp_auth_keys', columns: ['value'] },
 ] as const
 
 export type EncryptedTable = {

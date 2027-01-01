@@ -139,6 +139,8 @@ describe('planning', () => {
       'whatsapp_config:access_token,verify_token',
       'ai_configs:api_key,embeddings_api_key',
       'webhook_endpoints:secret',
+      'whatsapp_auth_creds:value',
+      'whatsapp_auth_keys:value',
     ])
   })
 
@@ -235,6 +237,30 @@ describe('rotateTable', () => {
     expect(result.counts.conflicts).toBe(1)
     expect(result.counts.rotated).toBe(0)
     expect(tables.whatsapp_config[0].access_token).toBe('new:saved-by-user')
+  })
+
+  it('rotates the encrypted WhatsApp Web auth-state tables', async () => {
+    const authKeys = ENCRYPTED_COLUMNS.find((entry) => entry.table === 'whatsapp_auth_keys')
+    const authCreds = ENCRYPTED_COLUMNS.find((entry) => entry.table === 'whatsapp_auth_creds')
+    expect(authKeys).toBeDefined()
+    expect(authCreds).toBeDefined()
+
+    const tables = {
+      whatsapp_auth_creds: [{ id: 'c1', account_id: 'acc-1', value: 'old-creds' }],
+      whatsapp_auth_keys: [
+        { id: 'k1', account_id: 'acc-1', key_type: 'session', key_id: '1555', value: 'old-key' },
+        { id: 'k2', account_id: 'acc-1', key_type: 'pre-key', key_id: '7', value: 'new:key' },
+      ],
+    }
+    const fake = createFakeDb(tables)
+
+    const credsResult = await rotateTable(authCreds!, deps(fake.db))
+    const keysResult = await rotateTable(authKeys!, deps(fake.db))
+
+    expect(credsResult.counts.rotated).toBe(1)
+    expect(keysResult.counts).toMatchObject({ scanned: 2, current: 1, rotated: 1, failed: 0 })
+    expect(tables.whatsapp_auth_creds[0].value).toBe('new:old-creds')
+    expect(tables.whatsapp_auth_keys.map((row) => row.value)).toEqual(['new:old-key', 'new:key'])
   })
 
   it('stops with an error code, not row data, when a read fails', async () => {

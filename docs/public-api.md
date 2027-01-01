@@ -354,7 +354,10 @@ API hides the choice behind the same contract:
   (submitted/synced from Meta). `baileys` accounts use locally stored
   templates created in the dashboard — no Meta approval step, active as
   soon as they are saved. Field names, variable substitution
-  (`params`) and the send contract are identical.
+  (`params`) and the send contract are identical; until the WhatsApp Web
+  template/media/interactive wiring pass lands (see
+  [Wiring status](./whatsapp-web-baileys.md#wiring-status-after-phases-14)),
+  those sends over `baileys` return `baileys_unsupported` (501).
 - **24-hour guardrail.** The dashboard keeps its 24-hour
   customer-service timer and template gate for both providers by default
   (per-account `whatsapp_config.enforce_24h_window`, global
@@ -376,7 +379,9 @@ API hides the choice behind the same contract:
 - **Media.** `media_url` accepts a public `https://` URL or an
   `/api/media/…` URL from one of your own messages. The server fetches
   stored files and hands them to the provider (a 24-hour signed link for
-  `cloud_api`; uploaded bytes through the worker for `baileys`).
+  `cloud_api`; for `baileys` the bytes go through the worker once media
+  sending is wired — until then media sends over `baileys` return
+  `baileys_unsupported` (501)).
 
 See [WhatsApp Web (Baileys) provider](./whatsapp-web-baileys.md) for the
 WhatsApp Web setup, risks and limitations.

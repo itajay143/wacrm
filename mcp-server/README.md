@@ -23,7 +23,9 @@ from the account's library: Meta-approved templates for Cloud API
 accounts, locally stored templates (no Meta approval) for WhatsApp Web
 accounts. The 24-hour customer-service window is a product guardrail
 for both providers. Broadcasts on WhatsApp Web accounts are queued and
-paced by the worker, so poll `get_broadcast` for progress.
+paced by the worker, so poll `get_broadcast` for progress. Text sends
+work over WhatsApp Web today; template/media sends over WhatsApp Web
+return `baileys_unsupported` (501) until the post-merge wiring pass.
 
 ## Prerequisites
 

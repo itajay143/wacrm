@@ -14,8 +14,11 @@
  *   3. flow_run_events: payload.meta_message_id is dual-written to
  *      payload.provider_message_id (legacy key kept for dual-read).
  *   4. Reports (no mutation): BSUID-only contacts that Baileys cannot
- *      address, and legacy `/api/whatsapp/media/<id>` rows for the
- *      compat-window / media-backfill script.
+ *      address, legacy `/api/whatsapp/media/<id>` rows for the
+ *      compat-window / media-backfill script, an inventory of
+ *      historical rows (messages/contacts/broadcasts/pending statuses)
+ *      and warnings when archived templates are still referenced by
+ *      automations or in-flight broadcasts.
  *
  * Safe by default: without `--apply` the script only reads and prints
  * the plan. With `--apply` every write runs in one transaction with
@@ -81,20 +84,29 @@ export function isMediaHeaderMissingUrl(row) {
   )
 }
 
+export function hasLegacyMediaHeaderUrl(row) {
+  return (
+    typeof row.header_media_url === 'string' &&
+    row.header_media_url.startsWith(LEGACY_MEDIA_PREFIX)
+  )
+}
+
 export function planTemplates(rows) {
   const convert = []
   const archive = []
   const mediaHeaderMissingUrl = []
+  const legacyMediaHeaderUrl = []
   for (const row of rows) {
     const action = classifyTemplateRow(row)
     if (action === 'convert') {
       convert.push(row)
       if (isMediaHeaderMissingUrl(row)) mediaHeaderMissingUrl.push(row)
+      if (hasLegacyMediaHeaderUrl(row)) legacyMediaHeaderUrl.push(row)
     } else if (action === 'archive') {
       archive.push(row)
     }
   }
-  return { convert, archive, mediaHeaderMissingUrl }
+  return { convert, archive, mediaHeaderMissingUrl, legacyMediaHeaderUrl }
 }
 
 export function isLegacyMediaUrl(url) {
@@ -192,22 +204,78 @@ export function summarizeReport(report) {
   )
   lines.push(
     `  message_templates meta → DISABLED (other statuses): ${report.templates.archive} row(s)` +
-      (report.applied ? ` (${report.templates.archived} archived)` : ''),
+      (report.applied ? ` (${report.templates.archivedCount} archived)` : ''),
   )
   lines.push(
     `  flow_run_events provider_message_id backfill: ${report.flowEvents.planned} row(s)` +
       (report.applied ? ` (${report.flowEvents.updated} updated)` : ''),
   )
-  if (report.templates.mediaHeaderMissingUrl.length > 0) {
+  const mediaHeaderMissing = report.templates.mediaHeaderMissingUrl ?? []
+  const legacyMediaHeaders = report.templates.legacyMediaHeaderUrl ?? []
+  const archivedTemplates = report.templates.archived ?? []
+  if (mediaHeaderMissing.length > 0) {
     lines.push('')
     lines.push(
-      `Warnings — APPROVED media-header templates converted without header_media_url (${report.templates.mediaHeaderMissingUrl.length}):`,
+      `Warnings — APPROVED media-header templates converted without header_media_url (${mediaHeaderMissing.length}):`,
     )
-    for (const row of report.templates.mediaHeaderMissingUrl) {
+    for (const row of mediaHeaderMissing) {
       lines.push(
         `  - ${row.id} (${row.account_id}) ${row.name} [${row.header_type}] — set header_media_url before sending`,
       )
     }
+  }
+  if (legacyMediaHeaders.length > 0) {
+    lines.push('')
+    lines.push(
+      `Warnings — converted templates whose header_media_url is a legacy Meta media pointer (${legacyMediaHeaders.length}):`,
+    )
+    for (const row of legacyMediaHeaders) {
+      lines.push(
+        `  - ${row.id} (${row.account_id}) ${row.name} — run npm run migrate:legacy-media to backfill the header media`,
+      )
+    }
+  }
+  if (archivedTemplates.length > 0) {
+    lines.push('')
+    lines.push(
+      `Archived non-APPROVED legacy templates (${archivedTemplates.length}):`,
+    )
+    for (const row of archivedTemplates) {
+      lines.push(`  - ${row.id} (${row.account_id}) ${row.name} [${row.language}] was ${row.status}`)
+    }
+  }
+  const refs = report.archivedTemplateRefs
+  if (refs && (refs.automationSteps.length > 0 || refs.broadcasts.length > 0)) {
+    lines.push('')
+    lines.push(
+      `Warnings — archived templates still referenced by automations (${refs.automationSteps.length} step(s)) or in-flight broadcasts (${refs.broadcasts.length}):`,
+    )
+    for (const step of refs.automationSteps) {
+      lines.push(
+        `  - automation step ${step.step_id} (automation ${step.automation_id}) uses archived template ${step.template_name}`,
+      )
+    }
+    for (const bc of refs.broadcasts) {
+      lines.push(
+        `  - broadcast ${bc.broadcast_id} (${bc.account_id}, ${bc.status}) uses archived template ${bc.template_name}`,
+      )
+    }
+  }
+  if (report.inventory) {
+    lines.push('')
+    lines.push('Historical data inventory (read-only):')
+    lines.push(
+      `  messages: ${report.inventory.messages.total} total (${report.inventory.messages.cloud_api} cloud_api, ${report.inventory.messages.baileys} baileys, ${report.inventory.messages.legacy_media} legacy media rows)`,
+    )
+    lines.push(
+      `  contacts: ${report.inventory.contacts.total} total (${report.inventory.contacts.with_phone} with phone, ${report.inventory.contacts.with_wa_jid} with wa_jid, ${report.inventory.contacts.with_wa_lid} with wa_lid, ${report.inventory.contacts.with_bsuid} with BSUID, ${report.inventory.contacts.bsuid_only} BSUID-only)`,
+    )
+    lines.push(
+      `  broadcasts: ${report.inventory.broadcasts.total} total (${report.inventory.broadcasts.sending} sending), ${report.inventory.broadcasts.pending_recipients} pending recipient(s)`,
+    )
+    lines.push(
+      `  pending_message_statuses: ${report.inventory.pending_statuses.total} row(s) (${report.inventory.pending_statuses.with_wamid} with a provider id)`,
+    )
   }
   lines.push('')
   lines.push('Reports (no mutation):')
@@ -313,6 +381,63 @@ async function loadLegacyMediaReport(client) {
   return { total, withinRetention, olderThanRetention, withoutToken, accounts }
 }
 
+async function loadInventory(client) {
+  const { rows: msgRows } = await client.query(`
+    SELECT COUNT(*)::int AS total,
+           COUNT(*) FILTER (WHERE provider = 'cloud_api')::int AS cloud_api,
+           COUNT(*) FILTER (WHERE provider = 'baileys')::int AS baileys,
+           COUNT(*) FILTER (WHERE media_url LIKE $1)::int AS legacy_media
+      FROM public.messages
+  `, [`${LEGACY_MEDIA_PREFIX}%`])
+  const { rows: contactRows } = await client.query(`
+    SELECT COUNT(*)::int AS total,
+           COUNT(*) FILTER (WHERE COALESCE(wa_user_id, '') <> '')::int AS with_bsuid,
+           COUNT(*) FILTER (WHERE COALESCE(phone, '') = '' AND wa_jid IS NULL AND wa_lid IS NULL AND COALESCE(wa_user_id, '') <> '')::int AS bsuid_only,
+           COUNT(*) FILTER (WHERE wa_jid IS NOT NULL)::int AS with_wa_jid,
+           COUNT(*) FILTER (WHERE wa_lid IS NOT NULL)::int AS with_wa_lid,
+           COUNT(*) FILTER (WHERE COALESCE(phone, '') <> '')::int AS with_phone
+      FROM public.contacts
+  `)
+  const { rows: bcRows } = await client.query(`
+    SELECT COUNT(*)::int AS total,
+           COUNT(*) FILTER (WHERE status = 'sending')::int AS sending
+      FROM public.broadcasts
+  `)
+  const { rows: pendingRecipients } = await client.query(`
+    SELECT COUNT(*)::int AS n FROM public.broadcast_recipients WHERE status = 'pending'
+  `)
+  const { rows: pendingStatusRows } = await client.query(`
+    SELECT COUNT(*)::int AS total,
+           COUNT(*) FILTER (WHERE COALESCE(wamid, '') <> '')::int AS with_wamid
+      FROM public.pending_message_statuses
+  `)
+  return {
+    messages: msgRows[0],
+    contacts: contactRows[0],
+    broadcasts: { ...bcRows[0], pending_recipients: pendingRecipients[0].n },
+    pending_statuses: pendingStatusRows[0],
+  }
+}
+
+async function loadArchivedTemplateRefs(client, archivedRows) {
+  const names = [...new Set(archivedRows.map((r) => r.name))]
+  if (names.length === 0) return { automationSteps: [], broadcasts: [] }
+  const { rows: automationSteps } = await client.query(`
+    SELECT s.id AS step_id, s.automation_id, s.step_config->>'template_name' AS template_name
+      FROM public.automation_steps s
+     WHERE s.step_config->>'template_name' = ANY($1::text[])
+     ORDER BY s.automation_id, s.id
+  `, [names])
+  const { rows: broadcasts } = await client.query(`
+    SELECT b.id AS broadcast_id, b.account_id, b.name, b.status, b.template_name
+      FROM public.broadcasts b
+     WHERE b.template_name = ANY($1::text[])
+       AND b.status NOT IN ('sent', 'failed')
+     ORDER BY b.created_at, b.id
+  `, [names])
+  return { automationSteps, broadcasts }
+}
+
 function redactDbUrl(url) {
   try {
     const parsed = new URL(url)
@@ -416,6 +541,11 @@ export async function runMigration({ client, apply, nowMs = Date.now() }) {
 
     const bsuidRows = await loadBsuidContacts(client)
     const legacyMedia = await loadLegacyMediaReport(client)
+    const inventory = await loadInventory(client)
+    const archivedTemplateRefs = await loadArchivedTemplateRefs(
+      client,
+      templatePlan.archive,
+    )
 
     const afterCounts = await tableCounts(client)
 
@@ -464,6 +594,22 @@ export async function runMigration({ client, apply, nowMs = Date.now() }) {
         ok: countsPreserved,
         detail: countsPreserved ? 'row counts unchanged' : 'row count drift detected',
       })
+      if (templatePlan.convert.length > 0) {
+        const { rows: leftoverMeta } = await client.query(
+          `SELECT COUNT(*)::int AS n FROM public.message_templates
+            WHERE id = ANY($1::uuid[])
+              AND (meta_template_id IS NOT NULL OR quality_score IS NOT NULL
+                OR rejection_reason IS NOT NULL OR submission_error IS NOT NULL
+                OR last_submitted_at IS NOT NULL OR header_handle IS NOT NULL
+                OR sample_values IS NOT NULL)`,
+          [templatePlan.convert.map((t) => t.id)],
+        )
+        verification.push({
+          name: 'converted templates have Meta lifecycle columns cleared',
+          ok: leftoverMeta[0].n === 0,
+          detail: `${leftoverMeta[0].n} row(s) still carrying Meta metadata`,
+        })
+      }
     }
 
     const rowCounts = {}
@@ -500,12 +646,25 @@ export async function runMigration({ client, apply, nowMs = Date.now() }) {
         convert: templatePlan.convert.length,
         converted: convertedTemplates,
         archive: templatePlan.archive.length,
-        archived: archivedTemplates,
+        archivedCount: archivedTemplates,
         mediaHeaderMissingUrl: templatePlan.mediaHeaderMissingUrl.map((row) => ({
           id: row.id,
           account_id: row.account_id,
           name: row.name,
           header_type: row.header_type,
+        })),
+        legacyMediaHeaderUrl: templatePlan.legacyMediaHeaderUrl.map((row) => ({
+          id: row.id,
+          account_id: row.account_id,
+          name: row.name,
+          header_media_url: row.header_media_url,
+        })),
+        archived: templatePlan.archive.map((row) => ({
+          id: row.id,
+          account_id: row.account_id,
+          name: row.name,
+          language: row.language,
+          status: row.status,
         })),
       },
       flowEvents: { planned: flowEvents.length, updated: updatedFlowEvents },
@@ -515,6 +674,8 @@ export async function runMigration({ client, apply, nowMs = Date.now() }) {
         rows: bsuidRows,
       },
       legacyMedia,
+      archivedTemplateRefs,
+      inventory,
       rowCounts,
       verification,
     }

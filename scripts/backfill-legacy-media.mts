@@ -10,8 +10,10 @@
  * This script downloads every still-reachable legacy media file through
  * the Graph API (using the account's stored, encrypted access token),
  * uploads the bytes into the private `chat-media` bucket under a stable
- * account-scoped path, and rewrites `messages.media_url` to the
- * `/api/media/chat-media/...` proxy URL.
+ * account-scoped path, and rewrites both `messages.media_url` and
+ * `message_templates.header_media_url` to the `/api/media/chat-media/...`
+ * proxy URL. Media referenced by both a message and a template (or by
+ * several templates) is downloaded and uploaded once per run.
  *
  * Safe by default: without `--apply` it only reports what would be
  * backfilled (counts per account, fresh vs likely expired, token
@@ -119,12 +121,21 @@ export interface LegacyMediaCandidate {
   access_token: string | null
 }
 
+export interface LegacyTemplateMediaCandidate {
+  template_id: string
+  account_id: string
+  name: string | null
+  header_media_url: string
+  created_at: string | null
+  access_token: string | null
+}
+
 export type CandidateClassification =
   | { action: 'skip'; reason: 'malformed_url' | 'no_meta_token' }
   | { action: 'attempt'; mediaId: string; reason: 'within_retention' | 'likely_expired' }
 
 export function classifyCandidate(
-  row: LegacyMediaCandidate,
+  row: Pick<LegacyMediaCandidate, 'media_url' | 'created_at' | 'access_token'>,
   nowMs = Date.now(),
 ): CandidateClassification {
   const mediaId = extractLegacyMediaId(row.media_url)
@@ -185,6 +196,10 @@ export interface BackfillReport {
   tooLarge: number
   uploadFailed: number
   remainingLegacyRows: number
+  totalLegacyTemplateRows: number
+  templateAttempted: number
+  templatesBackfilled: number
+  remainingLegacyTemplateRows: number
   accounts: {
     account_id: string
     total: number
@@ -192,8 +207,14 @@ export interface BackfillReport {
     older_than_retention: number
     has_token: boolean
   }[]
-  errors: { message_id: string; media_id: string | null; reason: string }[]
+  errors: {
+    message_id: string | null
+    template_id?: string | null
+    media_id: string | null
+    reason: string
+  }[]
   updates: { message_id: string; old_url: string; new_url: string }[]
+  templateUpdates: { template_id: string; old_url: string; new_url: string }[]
 }
 
 async function collectStreamBytes(
@@ -262,6 +283,14 @@ function errorCode(err: unknown): string | null {
   return null
 }
 
+type ResolvedMedia =
+  | { ok: true; path: string; newUrl: string }
+  | {
+      ok: false
+      kind: 'decrypt_failed' | 'too_large' | 'failed' | 'upload_failed'
+      reason: string
+    }
+
 export async function backfillLegacyMedia(deps: BackfillDeps): Promise<BackfillReport> {
   const nowMs = deps.nowMs ?? Date.now()
   const { rows } = await deps.db.query(
@@ -271,6 +300,14 @@ export async function backfillLegacyMedia(deps: BackfillDeps): Promise<BackfillR
        LEFT JOIN public.whatsapp_config cfg ON cfg.account_id = c.account_id
       WHERE m.media_url LIKE $1
       ORDER BY m.created_at NULLS FIRST, m.id`,
+    [`${LEGACY_MEDIA_PREFIX}%`],
+  )
+  const { rows: templateRows } = await deps.db.query(
+    `SELECT t.id AS template_id, t.account_id, t.name, t.header_media_url, t.created_at, cfg.access_token
+       FROM public.message_templates t
+       LEFT JOIN public.whatsapp_config cfg ON cfg.account_id = t.account_id
+      WHERE t.header_media_url LIKE $1
+      ORDER BY t.account_id, t.id`,
     [`${LEGACY_MEDIA_PREFIX}%`],
   )
 
@@ -285,15 +322,105 @@ export async function backfillLegacyMedia(deps: BackfillDeps): Promise<BackfillR
     tooLarge: 0,
     uploadFailed: 0,
     remainingLegacyRows: rows.length,
+    totalLegacyTemplateRows: templateRows.length,
+    templateAttempted: 0,
+    templatesBackfilled: 0,
+    remainingLegacyTemplateRows: templateRows.length,
     accounts: [],
     errors: [],
     updates: [],
+    templateUpdates: [],
   }
 
   const accountMap = new Map<
     string,
     { account_id: string; total: number; within_retention: number; older_than_retention: number; has_token: boolean }
   >()
+
+  const mediaCache = new Map<string, ResolvedMedia>()
+
+  const resolveMedia = async (
+    accountId: string,
+    mediaId: string,
+    encryptedToken: string,
+  ): Promise<ResolvedMedia> => {
+    const cacheKey = `${accountId}:${mediaId}`
+    const cached = mediaCache.get(cacheKey)
+    if (cached) return cached
+
+    let accessToken: string
+    try {
+      accessToken = deps.decryptToken(encryptedToken)
+    } catch (err) {
+      const resolved: ResolvedMedia = {
+        ok: false,
+        kind: 'decrypt_failed',
+        reason: `decrypt_failed: ${err instanceof Error ? err.message : String(err)}`,
+      }
+      mediaCache.set(cacheKey, resolved)
+      return resolved
+    }
+
+    let download: MediaDownload
+    try {
+      download = await deps.fetchMedia({
+        mediaId,
+        accessToken,
+        maxBytes: CHAT_MEDIA_MAX_BYTES,
+      })
+    } catch (err) {
+      const resolved: ResolvedMedia =
+        errorCode(err) === 'too_large'
+          ? { ok: false, kind: 'too_large', reason: 'too_large' }
+          : {
+              ok: false,
+              kind: 'failed',
+              reason: err instanceof Error ? err.message : String(err),
+            }
+      mediaCache.set(cacheKey, resolved)
+      return resolved
+    }
+
+    const path = buildLegacyMediaPath(accountId, mediaId, download.mimeType)
+    const uploaded = await deps.storage.upload(path, download.bytes, {
+      contentType: download.mimeType,
+      upsert: true,
+    })
+    if (uploaded.error) {
+      const resolved: ResolvedMedia = {
+        ok: false,
+        kind: 'upload_failed',
+        reason: `upload_failed: ${uploaded.error.message}`,
+      }
+      mediaCache.set(cacheKey, resolved)
+      return resolved
+    }
+
+    const resolved: ResolvedMedia = {
+      ok: true,
+      path,
+      newUrl: mediaProxyUrl('chat-media', path),
+    }
+    mediaCache.set(cacheKey, resolved)
+    return resolved
+  }
+
+  const recordFailure = (
+    resolved: Extract<ResolvedMedia, { ok: false }>,
+    target: { message_id?: string; template_id?: string },
+    mediaId: string | null,
+  ) => {
+    if (resolved.kind === 'decrypt_failed') report.skipped.decryptFailed += 1
+    else if (resolved.kind === 'too_large') report.tooLarge += 1
+    else if (resolved.kind === 'upload_failed') report.uploadFailed += 1
+    else report.failed += 1
+    report.errors.push({
+      message_id: target.message_id ?? null,
+      template_id: target.template_id ?? null,
+      media_id: mediaId,
+      reason: resolved.reason,
+    })
+  }
 
   for (const row of rows as unknown as LegacyMediaCandidate[]) {
     const bucket = accountMap.get(row.account_id) ?? {
@@ -321,64 +448,45 @@ export async function backfillLegacyMedia(deps: BackfillDeps): Promise<BackfillR
     report.attempted += 1
     if (!deps.apply) continue
 
-    let accessToken: string
-    try {
-      accessToken = deps.decryptToken(row.access_token!)
-    } catch (err) {
-      report.skipped.decryptFailed += 1
-      report.errors.push({
-        message_id: row.message_id,
-        media_id: classification.mediaId,
-        reason: `decrypt_failed: ${err instanceof Error ? err.message : String(err)}`,
-      })
+    const resolved = await resolveMedia(row.account_id, classification.mediaId, row.access_token!)
+    if (!resolved.ok) {
+      recordFailure(resolved, { message_id: row.message_id }, classification.mediaId)
       continue
     }
-
-    let download: MediaDownload
-    try {
-      download = await deps.fetchMedia({
-        mediaId: classification.mediaId,
-        accessToken,
-        maxBytes: CHAT_MEDIA_MAX_BYTES,
-      })
-    } catch (err) {
-      if (errorCode(err) === 'too_large') {
-        report.tooLarge += 1
-        report.errors.push({
-          message_id: row.message_id,
-          media_id: classification.mediaId,
-          reason: 'too_large',
-        })
-      } else {
-        report.failed += 1
-        report.errors.push({
-          message_id: row.message_id,
-          media_id: classification.mediaId,
-          reason: err instanceof Error ? err.message : String(err),
-        })
-      }
-      continue
-    }
-
-    const path = buildLegacyMediaPath(row.account_id, classification.mediaId, download.mimeType)
-    const uploaded = await deps.storage.upload(path, download.bytes, {
-      contentType: download.mimeType,
-      upsert: true,
-    })
-    if (uploaded.error) {
-      report.uploadFailed += 1
-      report.errors.push({
-        message_id: row.message_id,
-        media_id: classification.mediaId,
-        reason: `upload_failed: ${uploaded.error.message}`,
-      })
-      continue
-    }
-
     report.updates.push({
       message_id: row.message_id,
       old_url: row.media_url,
-      new_url: mediaProxyUrl('chat-media', path),
+      new_url: resolved.newUrl,
+    })
+  }
+
+  for (const row of templateRows as unknown as LegacyTemplateMediaCandidate[]) {
+    const classification = classifyCandidate(
+      {
+        media_url: row.header_media_url,
+        created_at: row.created_at,
+        access_token: row.access_token,
+      },
+      nowMs,
+    )
+    if (classification.action === 'skip') {
+      if (classification.reason === 'malformed_url') report.skipped.malformedUrl += 1
+      else report.skipped.noMetaToken += 1
+      continue
+    }
+
+    report.templateAttempted += 1
+    if (!deps.apply) continue
+
+    const resolved = await resolveMedia(row.account_id, classification.mediaId, row.access_token!)
+    if (!resolved.ok) {
+      recordFailure(resolved, { template_id: row.template_id }, classification.mediaId)
+      continue
+    }
+    report.templateUpdates.push({
+      template_id: row.template_id,
+      old_url: row.header_media_url,
+      new_url: resolved.newUrl,
     })
   }
 
@@ -386,7 +494,7 @@ export async function backfillLegacyMedia(deps: BackfillDeps): Promise<BackfillR
     a.account_id.localeCompare(b.account_id),
   )
 
-  if (deps.apply && report.updates.length > 0) {
+  if (deps.apply && (report.updates.length > 0 || report.templateUpdates.length > 0)) {
     await deps.db.query('BEGIN')
     try {
       let updated = 0
@@ -397,13 +505,20 @@ export async function backfillLegacyMedia(deps: BackfillDeps): Promise<BackfillR
         )
         updated += res.rowCount ?? 0
       }
-      if (updated !== report.updates.length) {
-        throw new Error(
-          `Expected to update ${report.updates.length} message row(s), updated ${updated}`,
+      for (const update of report.templateUpdates) {
+        const res = await deps.db.query(
+          `UPDATE public.message_templates SET header_media_url = $1 WHERE id = $2 AND header_media_url = $3`,
+          [update.new_url, update.template_id, update.old_url],
         )
+        updated += res.rowCount ?? 0
+      }
+      const expected = report.updates.length + report.templateUpdates.length
+      if (updated !== expected) {
+        throw new Error(`Expected to update ${expected} row(s), updated ${updated}`)
       }
       await deps.db.query('COMMIT')
-      report.backfilled = updated
+      report.backfilled = report.updates.length
+      report.templatesBackfilled = report.templateUpdates.length
     } catch (err) {
       await deps.db.query('ROLLBACK').catch(() => {})
       throw err
@@ -416,6 +531,11 @@ export async function backfillLegacyMedia(deps: BackfillDeps): Promise<BackfillR
       [`${LEGACY_MEDIA_PREFIX}%`],
     )
     report.remainingLegacyRows = Number(remaining[0]?.n ?? 0)
+    const { rows: remainingTemplates } = await deps.db.query(
+      `SELECT COUNT(*)::int AS n FROM public.message_templates WHERE header_media_url LIKE $1`,
+      [`${LEGACY_MEDIA_PREFIX}%`],
+    )
+    report.remainingLegacyTemplateRows = Number(remainingTemplates[0]?.n ?? 0)
   }
 
   return report
@@ -424,6 +544,7 @@ export async function backfillLegacyMedia(deps: BackfillDeps): Promise<BackfillR
 export function buildMediaRollbackSql(
   updates: { message_id: string; old_url: string; new_url: string }[],
   generatedAt: string,
+  templateUpdates: { template_id: string; old_url: string; new_url: string }[] = [],
 ): string {
   const lit = (value: string) => `'${value.replace(/'/g, "''")}'`
   const lines = [
@@ -433,6 +554,10 @@ export function buildMediaRollbackSql(
     ...updates.map(
       (u) =>
         `UPDATE public.messages SET media_url = ${lit(u.old_url)} WHERE id = ${lit(u.message_id)} AND media_url = ${lit(u.new_url)};`,
+    ),
+    ...templateUpdates.map(
+      (u) =>
+        `UPDATE public.message_templates SET header_media_url = ${lit(u.old_url)} WHERE id = ${lit(u.template_id)} AND header_media_url = ${lit(u.new_url)};`,
     ),
     'COMMIT;',
     '',
@@ -449,6 +574,13 @@ export function summarizeBackfill(report: BackfillReport): string {
   lines.push(`Skipped: malformed=${report.skipped.malformedUrl}, no_token=${report.skipped.noMetaToken}, decrypt_failed=${report.skipped.decryptFailed}`)
   lines.push(`Failed: ${report.failed}, too_large=${report.tooLarge}, upload_failed=${report.uploadFailed}`)
   lines.push(`Remaining legacy rows: ${report.remainingLegacyRows}`)
+  const totalTemplates = report.totalLegacyTemplateRows ?? 0
+  const templateAttempted = report.templateAttempted ?? 0
+  const templatesBackfilled = report.templatesBackfilled ?? 0
+  const remainingTemplates = report.remainingLegacyTemplateRows ?? 0
+  lines.push(
+    `Legacy template media rows: ${totalTemplates} (attempted=${templateAttempted}, backfilled=${templatesBackfilled}, remaining=${remainingTemplates})`,
+  )
   lines.push('')
   lines.push('Per account:')
   for (const acct of report.accounts) {
@@ -460,7 +592,10 @@ export function summarizeBackfill(report: BackfillReport): string {
     lines.push('')
     lines.push('Errors / skips:')
     for (const e of report.errors) {
-      lines.push(`  - message ${e.message_id} media ${e.media_id ?? '?'}: ${e.reason}`)
+      const target = e.template_id
+        ? `template ${e.template_id}`
+        : `message ${e.message_id ?? '?'}`
+      lines.push(`  - ${target} media ${e.media_id ?? '?'}: ${e.reason}`)
     }
   }
   if (!report.applied) {
@@ -539,7 +674,7 @@ async function main(): Promise<number> {
       const { writeFileSync } = await import('node:fs')
       writeFileSync(
         options.rollbackFile,
-        buildMediaRollbackSql(report.updates, report.generatedAt),
+        buildMediaRollbackSql(report.updates, report.generatedAt, report.templateUpdates),
         'utf8',
       )
       if (!options.json) console.log(`Rollback SQL written to ${options.rollbackFile}`)

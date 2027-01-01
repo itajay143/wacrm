@@ -95,12 +95,20 @@ describe('classifyCandidate', () => {
   })
 })
 
-function fakeDb(rows: Record<string, unknown>[]) {
+function fakeDb(rows: Record<string, unknown>[], templateRows: Record<string, unknown>[] = []) {
   const updates: { text: string; values: unknown[] }[] = []
+  const templateUpdates: { text: string; values: unknown[] }[] = []
   const query = vi.fn(async (text: string, values?: unknown[]) => {
     if (text.startsWith('SELECT m.id')) return { rows, rowCount: rows.length }
+    if (text.startsWith('SELECT t.id AS template_id')) {
+      return { rows: templateRows, rowCount: templateRows.length }
+    }
     if (text.startsWith('UPDATE public.messages')) {
       updates.push({ text, values: values ?? [] })
+      return { rows: [], rowCount: 1 }
+    }
+    if (text.startsWith('UPDATE public.message_templates')) {
+      templateUpdates.push({ text, values: values ?? [] })
       return { rows: [], rowCount: 1 }
     }
     if (text.startsWith('SELECT COUNT(*)')) {
@@ -108,7 +116,7 @@ function fakeDb(rows: Record<string, unknown>[]) {
     }
     return { rows: [], rowCount: 0 }
   })
-  return { db: { query }, query, updates }
+  return { db: { query }, query, updates, templateUpdates }
 }
 
 describe('backfillLegacyMedia', () => {
@@ -148,7 +156,7 @@ describe('backfillLegacyMedia', () => {
     expect(report.backfilled).toBe(0)
     expect(fetchMedia).not.toHaveBeenCalled()
     expect(upload).not.toHaveBeenCalled()
-    expect(query).toHaveBeenCalledTimes(1)
+    expect(query).toHaveBeenCalledTimes(2)
     expect(report.accounts).toEqual([
       { account_id: 'acct-1', total: 2, within_retention: 2, older_than_retention: 0, has_token: true },
     ])
@@ -223,6 +231,123 @@ describe('backfillLegacyMedia', () => {
     expect(updates).toHaveLength(0)
   })
 
+  const TEMPLATE_ROWS = [
+    {
+      template_id: 't1',
+      account_id: 'acct-1',
+      name: 'promo',
+      header_media_url: '/api/whatsapp/media/111',
+      created_at: '2026-12-30T00:00:00Z',
+      access_token: 'enc-1',
+    },
+    {
+      template_id: 't2',
+      account_id: 'acct-1',
+      name: 'no_token',
+      header_media_url: '/api/whatsapp/media/333',
+      created_at: '2026-12-30T00:00:00Z',
+      access_token: null,
+    },
+  ]
+
+  it('dry-run reports legacy template media rows without network calls', async () => {
+    const { db, query } = fakeDb([], TEMPLATE_ROWS)
+    const fetchMedia = vi.fn()
+    const upload = vi.fn()
+
+    const report = await backfillLegacyMedia({
+      db,
+      storage: { upload },
+      decryptToken: (c) => `plain-${c}`,
+      fetchMedia,
+      apply: false,
+      nowMs: Date.parse('2027-01-01T00:00:00Z'),
+    })
+
+    expect(report.totalLegacyTemplateRows).toBe(2)
+    expect(report.templateAttempted).toBe(1)
+    expect(report.skipped.noMetaToken).toBe(1)
+    expect(report.templatesBackfilled).toBe(0)
+    expect(fetchMedia).not.toHaveBeenCalled()
+    expect(upload).not.toHaveBeenCalled()
+    expect(query).toHaveBeenCalledTimes(2)
+  })
+
+  it('apply backfills template header media, reusing one download/upload per media id', async () => {
+    const { db, query, updates, templateUpdates } = fakeDb(ROWS, TEMPLATE_ROWS)
+    const fetchMedia = vi.fn(async ({ mediaId }: { mediaId: string }) => ({
+      mimeType: 'image/jpeg',
+      bytes: new Uint8Array([mediaId.length]),
+    }))
+    const upload = vi.fn(async () => ({ error: null }))
+
+    const report = await backfillLegacyMedia({
+      db,
+      storage: { upload },
+      decryptToken: (c) => `plain-${c}`,
+      fetchMedia,
+      apply: true,
+      nowMs: Date.parse('2027-01-01T00:00:00Z'),
+    })
+
+    // media 111 is referenced by message m1 and template t1
+    expect(fetchMedia).toHaveBeenCalledTimes(2)
+    expect(upload).toHaveBeenCalledTimes(2)
+    expect(report.backfilled).toBe(2)
+    expect(report.templatesBackfilled).toBe(1)
+    expect(report.templateUpdates).toEqual([
+      {
+        template_id: 't1',
+        old_url: '/api/whatsapp/media/111',
+        new_url: '/api/media/chat-media/account-acct-1/legacy-meta-111.jpg',
+      },
+    ])
+    expect(updates).toHaveLength(2)
+    expect(templateUpdates).toHaveLength(1)
+    expect(templateUpdates[0].text).toContain('UPDATE public.message_templates SET header_media_url = $1')
+    expect(templateUpdates[0].values).toEqual([
+      '/api/media/chat-media/account-acct-1/legacy-meta-111.jpg',
+      't1',
+      '/api/whatsapp/media/111',
+    ])
+    expect(query.mock.calls.filter(([sql]) => sql === 'BEGIN')).toHaveLength(1)
+    expect(query.mock.calls.filter(([sql]) => sql === 'COMMIT')).toHaveLength(1)
+    expect(report.remainingLegacyRows).toBe(0)
+    expect(report.remainingLegacyTemplateRows).toBe(0)
+  })
+
+  it('records template download failures without aborting message rows', async () => {
+    const { db } = fakeDb(ROWS, TEMPLATE_ROWS)
+    const fetchMedia = vi.fn(async ({ mediaId }: { mediaId: string }) => {
+      if (mediaId === '111') throw new Error('Media fetch failed: 404')
+      return { mimeType: 'image/jpeg', bytes: new Uint8Array([1]) }
+    })
+    const report = await backfillLegacyMedia({
+      db,
+      storage: { upload: vi.fn(async () => ({ error: null })) },
+      decryptToken: (c) => c,
+      fetchMedia,
+      apply: true,
+      nowMs: Date.parse('2027-01-01T00:00:00Z'),
+    })
+
+    expect(report.failed).toBe(2)
+    expect(report.backfilled).toBe(1)
+    expect(report.templatesBackfilled).toBe(0)
+    expect(report.errors[0]).toMatchObject({
+      message_id: 'm1',
+      template_id: null,
+      media_id: '111',
+      reason: 'Media fetch failed: 404',
+    })
+    // t1 shares media 111 with m1, so the cached failure applies to it too
+    expect(report.errors[1]).toMatchObject({
+      message_id: null,
+      template_id: 't1',
+      media_id: '111',
+    })
+  })
+
   it('records too-large media and download failures without aborting other rows', async () => {
     const { db } = fakeDb(ROWS)
     const fetchMedia = vi.fn(async ({ mediaId }: { mediaId: string }) => {
@@ -267,6 +392,23 @@ describe('rollback and summary', () => {
     expect(sql).toContain('COMMIT;')
   })
 
+  it('includes template header media updates in rollback SQL', () => {
+    const sql = buildMediaRollbackSql(
+      [],
+      '2027-01-01T00:00:00.000Z',
+      [
+        {
+          template_id: 't1',
+          old_url: '/api/whatsapp/media/111',
+          new_url: '/api/media/chat-media/account-acct-1/legacy-meta-111.jpg',
+        },
+      ],
+    )
+    expect(sql).toContain(
+      "UPDATE public.message_templates SET header_media_url = '/api/whatsapp/media/111' WHERE id = 't1' AND header_media_url = '/api/media/chat-media/account-acct-1/legacy-meta-111.jpg';",
+    )
+  })
+
   it('summarizes dry-run vs applied output', () => {
     const report = {
       applied: false,
@@ -279,13 +421,21 @@ describe('rollback and summary', () => {
       tooLarge: 0,
       uploadFailed: 0,
       remainingLegacyRows: 1,
+      totalLegacyTemplateRows: 1,
+      templateAttempted: 1,
+      templatesBackfilled: 0,
+      remainingLegacyTemplateRows: 1,
       accounts: [
         { account_id: 'acct-1', total: 1, within_retention: 1, older_than_retention: 0, has_token: true },
       ],
       errors: [],
       updates: [],
+      templateUpdates: [],
     }
     expect(summarizeBackfill(report)).toContain('DRY RUN (no writes)')
+    expect(summarizeBackfill(report)).toContain(
+      'Legacy template media rows: 1 (attempted=1, backfilled=0, remaining=1)',
+    )
     expect(summarizeBackfill(report)).toContain('account acct-1'.replace('account ', '') + ': total=1') // sanity
     expect(summarizeBackfill(report)).toContain('Dry run: nothing was downloaded')
   })

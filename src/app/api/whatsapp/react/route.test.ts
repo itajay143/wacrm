@@ -208,6 +208,6 @@ describe('POST /api/whatsapp/react — WhatsApp Web (Baileys)', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const res = await POST(request({ message_id: 'msg-1', emoji: '👍' }))
     expect(res.status).toBe(502)
-    expect(await res.json()).toEqual({ error: 'Meta API error: Meta down' })
+    expect(await res.json()).toEqual({ error: 'WhatsApp API error: Meta down' })
   })
 })

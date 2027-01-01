@@ -515,8 +515,8 @@
     },
     "templatePicker": {
       "sendTemplate": "Send template",
-      "fillPlaceholders": "Fill in the placeholders to render this template. Meta requires every variable to be set.",
-      "pickTemplate": "Pick an approved WhatsApp template to send to this contact.",
+      "fillPlaceholders": "Fill in the placeholders to render this template. Every variable must be set.",
+      "pickTemplate": "Pick a WhatsApp template to send to this contact.",
       "noApprovedTemplates": "No approved templates",
       "noApprovedTemplatesHint": "Approve a template in Meta WhatsApp Manager, then sync it from Settings → Templates.",
       "preview": "Preview",
@@ -3146,6 +3146,7 @@
       "deleteFailed": "Failed to delete configuration",
       "noConfigShort": "No WhatsApp configuration saved yet.",
       "tokenUndecryptable": "Stored access token can't be decrypted — likely ENCRYPTION_KEY changed. Re-enter the token to repair.",
+      "notMetaProvider": "Meta registration diagnostics apply only to Cloud API accounts. This account uses WhatsApp Web (Baileys) — manage its session under Settings → WhatsApp.",
       "phoneCheckFailed": "Phone metadata check failed: {message}",
       "wabaNoApps": "WABA has no subscribed apps. Re-save the configuration to subscribe.",
       "wabaCheckFailed": "WABA subscription check failed: {message}",
@@ -3155,15 +3156,16 @@
     "media": {
       "idRequired": "Media ID is required",
       "fetchFailed": "Failed to fetch media",
-      "notFound": "Media not found"
+      "notFound": "Media not found",
+      "legacyUnavailable": "This legacy Meta media link is only available for Cloud API accounts — WhatsApp Web (Baileys) media is served from /api/media."
     },
     "react": {
       "idEmojiRequired": "message_id and emoji are required",
       "messageNotFound": "Message not found",
       "notSent": "Cannot react to a message that has not been sent to WhatsApp",
       "contactNoPhone": "Contact has no phone number or WhatsApp user ID",
-      "unknownMetaError": "Unknown Meta API error",
-      "metaError": "Meta API error: {message}",
+      "unknownMetaError": "Unknown WhatsApp API error",
+      "metaError": "WhatsApp API error: {message}",
       "dbDeleteFailed": "Reaction sent but deleting it locally failed",
       "dbUpsertFailed": "Reaction sent but saving it locally failed",
       "invalidEmoji": "emoji must be a single emoji character"

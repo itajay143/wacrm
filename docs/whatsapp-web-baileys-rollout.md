@@ -506,7 +506,7 @@ real phone.
 | S18 | Duplicate socket (`440 conflict`)    | Start a second worker/embedded instance for the same account: one stops with `conflict`; no message loss; single-owner restored                                                                             | Manual                                          |
 | S19 | Banned/forbidden (`403`)             | Sandbox/blocked number: session stops reconnecting, shows `banned` with guidance; alert fires                                                                                                               | Manual (if sandbox)                             |
 | S20 | Restart required (`515`)             | Observed during pairing/init: socket restarts once with backoff and connects                                                                                                                                | Manual / logs                                   |
-| S21 | Broadcast pacing                     | Create a broadcast to a small test list; recipients send via worker queue at configured rate; statuses/counts/retry/resume work; cancel/stop on disconnect; browser does not drive batches                  | Manual + SQL                                    |
+| S21 | Broadcast pacing                     | Create a broadcast to a small test list; recipients send via worker queue at configured rate; statuses/counts/retry/resume (incl. force-resume) work; queue pauses on disconnect; browser does not drive batches                  | Manual + SQL                                    |
 | S22 | Automations & flows                  | Inbound trigger → `send_message`/`send_buttons`/`send_list`/`send_template`; `wait_for_reply` resumes; `collect_input`; cron drains waits; loop guard intact                                                | Manual                                          |
 | S23 | AI auto-reply                        | Enable auto-reply on a test conversation; typing indicator + reply; max per conversation; handoff; opt-out respected; no duplicate replies                                                                  | Manual                                          |
 | S24 | Identity (PN/LID)                    | Phone-only contact, legacy BSUID/username contact, LID-based inbound resolves/dedupes; send to existing conversation works                                                                                  | Manual + Auto (tests)                           |
@@ -956,7 +956,9 @@ account to `cloud_api` (§6) — it is fast and non-destructive.
 - **Act:** check worker health, session status, pacing env
   (`WHATSAPP_SEND_RATE_PER_SEC`, `WHATSAPP_SEND_BURST`), and rate-limit
   errors in queue rows (`error`). If the session is disconnected, fix
-  the session; queued rows resume. Cancel a broadcast if needed.
+  the session; queued rows resume. To clear a stuck delivery pass, use
+  force-resume on the broadcast detail page (`/resume` with `force: true`);
+  there is no cancel endpoint.
 - **Inspect:** `select id, status, attempts, error, next_attempt_at from
 whatsapp_outbound_queue where status in ('queued','processing') order
 by created_at limit 50;`
@@ -1067,33 +1069,61 @@ remains)**
 - [ ] Meta connection/registration helpers: `waba-pairing.ts`,
       `registration-from-inbound.ts`, `app-binding.ts`, `verify-token.ts`,
       `meta-version.ts`, `meta-media-url.ts`, `template-header-handle.ts`,
-      `template-webhook.ts`, `template-category-edit.ts`, legacy branch
-      of `template-status-normalize.ts`.
+      `template-webhook.ts`, `template-category-edit.ts`, `phone-health.ts`,
+      legacy branch of `template-status-normalize.ts`.
 - [ ] Meta webhook verification/HMAC: `webhook-signature.ts`,
       `webhook-body.ts`, GET handshake and POST HMAC branch in
       `src/app/api/whatsapp/webhook/route.ts` (keep the route or remove
       it entirely once no Meta account exists — document the decision).
 - [ ] Meta template submit/sync/webhook behavior and Meta phone-health
-      chip for Baileys accounts.
-- [ ] `src/lib/whatsapp/meta-api.ts`, `transport-meta.ts`, Meta adapter
-      tests and `META_*` env validation.
-- [ ] Legacy Meta media proxy `/api/whatsapp/media/[mediaId]` after
-      legacy rows expire/migrate (or keep a documented read-only
-      compatibility window).
+      chip for Baileys accounts: `template-components.ts`,
+      `template-send-builder.ts` (move the shared `SendTimeParams` type
+      first), Meta branches of
+      `src/app/api/whatsapp/templates/{submit,sync,[id]}`,
+      `meta-error-explain.ts`.
+- [ ] `src/lib/whatsapp/meta-api.ts`, `transport-meta.ts`,
+      `mirror-inbound-media.ts`, Meta adapter tests and `META_*` env
+      validation.
+- [ ] Meta-only routes to delete or turn into explicit 410s:
+      `GET/POST /api/whatsapp/webhook`,
+      `GET /api/whatsapp/config/verify-registration`,
+      `GET /api/whatsapp/health`,
+      `GET /api/whatsapp/media/[mediaId]` (legacy proxy — keep a
+      documented read-only compatibility window only while unmigrated
+      `/api/whatsapp/media/<id>` rows remain), the Meta branches of
+      `POST/PATCH /api/whatsapp/config` and the inline Cloud API fan-out
+      in `POST /api/whatsapp/broadcast`.
+- [ ] Meta-only UI surfaces: Meta credentials form/registration/reset in
+      `src/components/settings/whatsapp-config.tsx`,
+      `whatsapp-health-chip.tsx`, Meta lifecycle UI in
+      `template-manager.tsx`, Meta empty states in `template-picker.tsx`
+      and `step1-choose-template.tsx`.
 - [ ] Meta registration columns usage on `whatsapp_config`
       (`registered_at`, `subscribed_apps_at`,
       `last_registration_error`, `phone_number_id`, `access_token`,
-      `waba_id`, `verify_token`) — keep the columns until a separate
-      migration is approved; do not drop columns in the same PR.
+      `waba_id`, `verify_token`, `app_secret_binding`,
+      `mirror_inbound_media`, `connected_at`) — keep the columns until a
+      separate migration is approved; do not drop columns in the same PR.
+- [ ] Meta-only tests and CI assertions: `meta-*.test.ts`,
+      `mirror-inbound-media.test.ts`, `registration*.test.ts`,
+      `template-{header-handle,lifecycle,send-builder,components,webhook,category-edit}.test.ts`,
+      `waba-pairing.test.ts`, `verify-token.test.ts`,
+      `webhook-{body,signature}.test.ts`,
+      `api/whatsapp/webhook/route.test.ts`,
+      `webhook/account-scope.test.ts`, `health/route.test.ts`, and the
+      Meta assertions in
+      `supabase/ci/{verify-schema,secret-columns-checks,tenant-write-checks}.sql`.
 
 **Environment variables**
 
 - [ ] Remove requirements for `META_APP_SECRET`, `META_APP_ID`,
       `META_API_VERSION`, `WHATSAPP_TEMPLATES_DRY_RUN` from docs,
-      `.env.example` and code validation.
+      `.env.example`, `.github/workflows/ci.yml`, `vitest.config.ts` and
+      code validation.
 - [ ] Keep `ENCRYPTION_KEY`/`ENCRYPTION_KEYS` if the encrypted auth
-      store or any encrypted column remains; keep `SUPABASE_DB_URL` if
-      the Postgres auth store is used.
+      store or any encrypted column remains (`ai_configs`,
+      `webhook_endpoints.secret`, auth-state tables); keep
+      `SUPABASE_DB_URL` if the Postgres auth store is used.
 
 **Docs**
 
@@ -1109,18 +1139,38 @@ remains)**
 - [ ] `docs/whatsapp-web-baileys-rollout.md` (this file) → mark Stage 5
       complete and archive the Cloud API rollback sections.
 
-**What is kept**
+**What is kept (and why)**
 
-- `whatsapp_config.provider` and `messages.provider` columns/checks
-  (historical data; drop only in a later, separately approved
-  migration).
-- `messages.whatsapp_message_id` as an opaque provider id;
-  `whatsapp_message_key` for Baileys rows.
-- Local template contract (table/UI/API/MCP), 24h guardrail, inbound
-  media persistence, broadcast queue/pacing, API v1 and webhook
-  contracts, auth-state encryption/rotation.
+- Provider/history columns: `whatsapp_config.provider` and
+  `messages.provider` (historical values; drop only in a later,
+  separately approved migration), `messages.whatsapp_message_key` for
+  Baileys rows, `whatsapp_config.enforce_24h_window` (product
+  guardrail), `whatsapp_config.status` (shared status flag used by the
+  worker mirror, inbox banner and `dashboard_overview` RPC).
+- Message identifiers: `messages.message_id` is the opaque provider id
+  for both providers (`messages.whatsapp_message_id` does **not** exist);
+  `broadcast_recipients.whatsapp_message_id` is the per-recipient
+  provider id. Keep both.
+- Other historical/dual-provider data: `messages.error_code` /
+  `error_title` / `error_details` (also written by Baileys),
+  `pending_message_statuses.wamid` (provider ids for both providers;
+  rename only with a compatibility migration), `contacts.wa_user_id` /
+  `wa_parent_user_id` / `wa_username` (legacy BSUID identity),
+  `contacts.referral_source` / `referral_received_at` (Click-to-WhatsApp
+  history), flow/automation JSON `meta_message_id` idempotency keys
+  (dual-read or backfill before renaming), and `message_templates.source`
+  (`meta` / `local`).
+- Meta-only columns to drop only in the separate Step 5 migration after
+  code removal: `whatsapp_config.{phone_number_id,waba_id,access_token,verify_token,app_secret_binding,registered_at,subscribed_apps_at,last_registration_error,connected_at,mirror_inbound_media}`;
+  `message_templates.{meta_template_id,quality_score,rejection_reason,submission_error,header_handle,sample_values,last_submitted_at}`
+  and its Meta status check/index.
+- Local template contract (table/UI/API/MCP), server-side 24h guardrail
+  (shared send paths + inbox UI), inbound media persistence, broadcast
+  queue/pacing, API v1 and webhook contracts, auth-state
+  encryption/rotation (`whatsapp_auth_creds` / `whatsapp_auth_keys`).
 - Existing Meta legacy message rows and stored media pointers (read
-  paths stay until data is migrated/expired).
+  paths stay until data is migrated/expired — legacy media compat window
+  documented in `docs/whatsapp-web-baileys-cloud-api-removal.md`).
 
 ### 10.3 Sunset PR process
 

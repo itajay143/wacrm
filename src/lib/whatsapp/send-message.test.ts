@@ -10,6 +10,7 @@ import { decrypt, isLegacyFormat } from './encryption';
 
 afterEach(() => {
   adminConfig.provider = undefined;
+  adminConfig.enforce24hWindow = undefined;
   vi.mocked(isLegacyFormat).mockReset().mockReturnValue(false);
   vi.mocked(decrypt).mockReset().mockImplementation((v: string) => v);
 });
@@ -215,6 +216,7 @@ vi.mock('./worker-client', () => ({
 
 const adminConfig = vi.hoisted(() => ({
   provider: undefined as string | undefined,
+  enforce24hWindow: undefined as boolean | undefined,
 }));
 vi.mock('@/lib/flows/admin-client', () => ({
   supabaseAdmin: () => ({
@@ -231,6 +233,9 @@ vi.mock('@/lib/flows/admin-client', () => ({
                 phone_number_id: 'pn-1',
                 access_token: 'token',
                 ...(adminConfig.provider ? { provider: adminConfig.provider } : {}),
+                ...(adminConfig.enforce24hWindow !== undefined
+                  ? { enforce_24h_window: adminConfig.enforce24hWindow }
+                  : {}),
               },
               error: null,
             }
@@ -262,11 +267,14 @@ function sendPathDb(
   templateRows: unknown[],
   captured: CapturedWrites,
   contact: Record<string, unknown> = { id: 'ct-1', phone: '+15551234567' },
-  configOverrides: Record<string, unknown> = {}
+  configOverrides: Record<string, unknown> = {},
+  conversationOverrides: Record<string, unknown> = {}
 ): SupabaseClient {
   const conversation = {
     id: 'cv-1',
     contact,
+    last_inbound_at: new Date().toISOString(),
+    ...conversationOverrides,
   };
   const config = {
     id: 'cfg-1',
@@ -645,5 +653,74 @@ describe('sendMessageToConversation — Baileys provider and retained Meta token
       )
     ).rejects.toMatchObject({ code: 'template_not_found', status: 400 });
     expect(workerSendMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('sendMessageToConversation — server-side 24-hour guardrail', () => {
+  const OLD = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+
+  it('rejects a free-form send outside the window with 403 window_expired', async () => {
+    const { sendTextMessage } = await import('@/lib/whatsapp/meta-api');
+    vi.mocked(sendTextMessage).mockClear();
+    const captured: CapturedWrites = {};
+    await expect(
+      sendMessageToConversation(
+        sendPathDb([], captured, undefined, {}, { last_inbound_at: OLD }),
+        'acct-1',
+        { conversationId: 'cv-1', messageType: 'text', contentText: 'hi' }
+      )
+    ).rejects.toMatchObject({
+      code: 'window_expired',
+      status: 403,
+      message: expect.stringContaining('24-hour customer service window'),
+    });
+    expect(vi.mocked(sendTextMessage)).not.toHaveBeenCalled();
+    expect(captured.message).toBeUndefined();
+  });
+
+  it('treats a conversation with no inbound message as expired', async () => {
+    const captured: CapturedWrites = {};
+    await expect(
+      sendMessageToConversation(
+        sendPathDb([], captured, undefined, {}, { last_inbound_at: null }),
+        'acct-1',
+        { conversationId: 'cv-1', messageType: 'text', contentText: 'hi' }
+      )
+    ).rejects.toMatchObject({ code: 'window_expired', status: 403 });
+  });
+
+  it('still allows templates outside the window', async () => {
+    const captured: CapturedWrites = {};
+    const result = await sendMessageToConversation(
+      sendPathDb([TEMPLATE_ROW], captured, undefined, {}, { last_inbound_at: OLD }),
+      'acct-1',
+      {
+        conversationId: 'cv-1',
+        messageType: 'template',
+        templateName: 'order_update',
+        templateParams: ['A123', 'Friday'],
+      }
+    );
+    expect(result.whatsappMessageId).toBe('wamid.1');
+  });
+
+  it('honours the Baileys per-account guardrail switch', async () => {
+    adminConfig.provider = 'baileys';
+    adminConfig.enforce24hWindow = false;
+    workerSendMock.mockClear();
+    const captured: CapturedWrites = {};
+    const result = await sendMessageToConversation(
+      sendPathDb(
+        [],
+        captured,
+        { id: 'ct-1', phone: '+15551234567' },
+        { provider: 'baileys', enforce_24h_window: false },
+        { last_inbound_at: OLD }
+      ),
+      'acct-1',
+      { conversationId: 'cv-1', messageType: 'text', contentText: 'hello' }
+    );
+    expect(result.whatsappMessageId).toBe('OUT-W');
+    expect(workerSendMock).toHaveBeenCalled();
   });
 });

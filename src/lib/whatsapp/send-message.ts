@@ -53,6 +53,10 @@ import {
   templateHeaderMediaUrl,
 } from '@/lib/whatsapp/template-body';
 import { templateInteractivePayloadForSend } from '@/lib/whatsapp/template-render';
+import {
+  checkFreeFormSendGuardrail,
+  windowExpiredMessage,
+} from '@/lib/whatsapp/session-window';
 import type { SendTimeParams } from '@/lib/whatsapp/template-send-builder';
 
 export const MEDIA_KINDS = ['image', 'video', 'document', 'audio'] as const;
@@ -292,6 +296,23 @@ export async function sendMessageToConversation(
       throw new SendMessageError('whatsapp_not_configured', err.message, 400);
     }
     throw err;
+  }
+
+  // Server-side 24-hour guardrail: free-form sends outside the window
+  // are rejected for both providers unless the account/env switch turns
+  // the product guardrail off. Templates reopen the window and are exempt.
+  const guardrail = checkFreeFormSendGuardrail({
+    provider: transport.provider,
+    enforce24hWindow: config.enforce_24h_window,
+    messageType,
+    lastInboundAt: conversation.last_inbound_at,
+  });
+  if (!guardrail.allowed) {
+    throw new SendMessageError(
+      'window_expired',
+      windowExpiredMessage(transport.provider),
+      403
+    );
   }
 
   // Self-heal legacy CBC ciphertexts for Cloud API accounts. Never

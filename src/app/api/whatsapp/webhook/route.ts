@@ -15,6 +15,7 @@ import {
   type WebhookSigner,
 } from '@/lib/whatsapp/webhook-signature'
 import { isSignedByAccountApp } from '@/lib/whatsapp/app-binding'
+import { normalizeProvider } from '@/lib/whatsapp/transport'
 import { readCappedBody } from '@/lib/whatsapp/webhook-body'
 import {
   handleTemplateWebhookChange,
@@ -170,10 +171,12 @@ export async function GET(request: Request) {
       )
     }
 
-    // Fetch all whatsapp configs to check verify tokens
+    // Fetch Cloud API configs to check verify tokens. WhatsApp Web
+    // accounts keep rollback Meta identifiers, but the handshake is a
+    // Meta-only path and must not accept a Baileys account's token.
     const { data: configs, error: configError } = await supabaseAdmin()
       .from('whatsapp_config')
-      .select('id, verify_token')
+      .select('id, verify_token, provider')
 
     if (configError || !configs) {
       console.error('Error fetching configs for verification:', configError)
@@ -189,6 +192,7 @@ export async function GET(request: Request) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let matchedConfig: any = null
     for (const config of configs) {
+      if (normalizeProvider(config.provider) !== 'cloud_api') continue
       if (!config.verify_token) continue
       try {
         if (verifyTokenMatches(decrypt(config.verify_token), verifyToken)) {
@@ -310,7 +314,7 @@ async function resolveAccountForPhoneNumber(
     return null
   }
   const config = data[0]
-  if (config.provider === 'baileys') return null
+  if (normalizeProvider(config.provider) !== 'cloud_api') return null
   if (!(await isSignedByAccountApp(supabaseAdmin(), config, signer))) return null
   return config.account_id
 }
@@ -550,14 +554,25 @@ async function processWebhook(
       // delivering webhooks for a number whose account moved to the
       // Baileys provider. Those deliveries must not be ingested a second
       // time alongside the worker's events.
-      if (config.provider === 'baileys') continue
+      if (normalizeProvider(config.provider) !== 'cloud_api') continue
       if (!(await isSignedByAccountApp(supabaseAdmin(), config, signer))) continue
 
       if (!config.registered_at) {
         await markRegisteredFromInbound(supabaseAdmin(), config.id)
       }
 
-      const decryptedAccessToken = decrypt(config.access_token)
+      if (!config.access_token) continue
+      let decryptedAccessToken: string
+      try {
+        decryptedAccessToken = decrypt(config.access_token)
+      } catch {
+        console.error(
+          'Unable to decrypt access_token for phone_number_id:',
+          phoneNumberId,
+          '— inbound message dropped.'
+        )
+        continue
+      }
 
       for (let i = 0; i < value.messages.length; i++) {
         const message = value.messages[i]

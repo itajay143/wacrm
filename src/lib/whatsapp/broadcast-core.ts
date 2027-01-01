@@ -25,6 +25,7 @@ import {
 } from '@/lib/whatsapp/transport';
 import { decrypt } from '@/lib/whatsapp/encryption';
 import {
+  normalizePhone,
   parseInternationalPhone,
   phoneVariants,
   isRecipientNotAllowedError,
@@ -37,6 +38,7 @@ import {
 import { finalizeBroadcastStatus } from '@/lib/whatsapp/broadcast-status';
 import type { MessageTemplate } from '@/types';
 import { findOrCreateContact } from '@/lib/api/v1/contacts';
+import { isUniqueViolation, normalizeKey, pickBestPhoneMatch } from '@/lib/contacts/dedupe';
 
 /** Thrown by createBroadcast on a caller-visible failure; route maps it. */
 export class BroadcastError extends Error {
@@ -92,6 +94,101 @@ export interface CreatedBroadcastPlan extends BroadcastPlan {
 }
 
 const MAX_RECIPIENTS = 1000;
+const CONTACT_LOOKUP_CHUNK = 100;
+
+/**
+ * Resolve broadcast recipients to contact ids in bulk. Keeps the same
+ * fuzzy phone-variant matching as `findOrCreateContact` (and its
+ * unique-violation race backstop) while avoiding one query per
+ * recipient inside the request timeout.
+ */
+async function resolveBroadcastContacts(
+  db: SupabaseClient,
+  accountId: string,
+  auditUserId: string,
+  recipients: { phone: string; params: string[] }[]
+): Promise<{ contactId: string; phone: string; params: string[] }[]> {
+  const uniquePhones = [...new Set(recipients.map((r) => r.phone))];
+  const candidates: { id: string; phone: string }[] = [];
+
+  for (let i = 0; i < uniquePhones.length; i += CONTACT_LOOKUP_CHUNK) {
+    const slice = uniquePhones.slice(i, i + CONTACT_LOOKUP_CHUNK);
+    const variants = [
+      ...new Set(slice.flatMap((phone) => phoneVariants(normalizePhone(phone)))),
+    ];
+    const { data, error } = await db
+      .from('contacts')
+      .select('id, phone')
+      .eq('account_id', accountId)
+      .in('phone_normalized', variants);
+    if (error) {
+      console.error('[broadcast-core] contact preload failed:', error.message);
+      throw new BroadcastError('internal', 'Failed to resolve broadcast contacts', 500);
+    }
+    for (const row of (data ?? []) as { id: string; phone: string }[]) {
+      candidates.push(row);
+    }
+  }
+
+  const matched = new Map<string, string>();
+  const missing: string[] = [];
+  for (const phone of uniquePhones) {
+    const best = pickBestPhoneMatch(candidates, phone);
+    if (best) matched.set(phone, best.id);
+    else missing.push(phone);
+  }
+
+  if (missing.length > 0) {
+    const { data: created, error } = await db
+      .from('contacts')
+      .insert(
+        missing.map((phone) => ({
+          account_id: accountId,
+          user_id: auditUserId,
+          phone,
+          name: phone,
+          email: null,
+          company: null,
+        }))
+      )
+      .select('id, phone');
+
+    if (!error && Array.isArray(created)) {
+      const createdByKey = new Map<string, string>();
+      for (const row of created as { id: string; phone: string }[]) {
+        createdByKey.set(normalizeKey(row.phone), row.id);
+      }
+      for (const phone of missing) {
+        const id = createdByKey.get(normalizeKey(phone));
+        if (id) matched.set(phone, id);
+        else {
+          const fallback = await findOrCreateContact(db, accountId, auditUserId, {
+            phone: `+${phone}`,
+          });
+          matched.set(phone, fallback.id);
+        }
+      }
+    } else if (error && isUniqueViolation(error)) {
+      // Lost a race against a concurrent create — fall back to the
+      // per-phone dedupe path, which re-resolves the winner.
+      for (const phone of missing) {
+        const fallback = await findOrCreateContact(db, accountId, auditUserId, {
+          phone: `+${phone}`,
+        });
+        matched.set(phone, fallback.id);
+      }
+    } else {
+      console.error('[broadcast-core] contact bulk insert failed:', error);
+      throw new BroadcastError('internal', 'Failed to resolve broadcast contacts', 500);
+    }
+  }
+
+  return recipients.map((r) => ({
+    contactId: matched.get(r.phone)!,
+    phone: r.phone,
+    params: r.params,
+  }));
+}
 
 /**
  * Validate + persist a broadcast, resolving each recipient to a
@@ -140,13 +237,35 @@ export async function createBroadcast(
     );
   }
   const provider = normalizeProvider(config.provider);
-  // Provider switching keeps the Meta token for rollback. Only Cloud API
-  // sends need it — a Baileys account must keep sending even when the
-  // keyring that encrypted the retained token is unavailable.
-  const accessToken =
-    provider === 'cloud_api' && config.access_token
-      ? decrypt(config.access_token)
-      : '';
+  // Validate Cloud API credentials up front: without a phone number id
+  // and a decryptable token every recipient would fail later with an
+  // opaque Meta error after the caller already got a 202.
+  let accessToken = '';
+  if (provider === 'cloud_api') {
+    if (!config.phone_number_id) {
+      throw new BroadcastError(
+        'whatsapp_not_configured',
+        'Cloud API phone number id is missing — finish WhatsApp setup before broadcasting.',
+        400
+      );
+    }
+    if (!config.access_token) {
+      throw new BroadcastError(
+        'whatsapp_not_configured',
+        'Cloud API access token is missing — finish WhatsApp setup before broadcasting.',
+        400
+      );
+    }
+    try {
+      accessToken = decrypt(config.access_token);
+    } catch {
+      throw new BroadcastError(
+        'whatsapp_not_configured',
+        'Cloud API access token cannot be decrypted — re-enter it in Settings → WhatsApp.',
+        400
+      );
+    }
+  }
 
   // Template row (once) for header/button components; guard a
   // malformed local row rather than N identical opaque failures.
@@ -182,7 +301,7 @@ export async function createBroadcast(
   // `to` is raw integrator input, so the leading `+` is required — a
   // national-format number would otherwise be delivered to whichever
   // country its leading digits spell (issue #586).
-  const resolved: { contactId: string; phone: string; params: string[] }[] = [];
+  const validRecipients: { phone: string; params: string[] }[] = [];
   let rejected = 0;
   for (const r of recipients) {
     const to = typeof r.to === 'string' ? r.to : '';
@@ -191,17 +310,24 @@ export async function createBroadcast(
       rejected++;
       continue;
     }
-    const { id } = await findOrCreateContact(db, accountId, auditUserId, {
-      phone: to,
-    });
-    resolved.push({
-      contactId: id,
+    validRecipients.push({
       phone: sanitized,
       params: Array.isArray(r.params)
         ? r.params.filter((p): p is string => typeof p === 'string')
         : [],
     });
   }
+
+  // Resolve every recipient to a contact in bulk (one preload query per
+  // 100 phones + one insert for the new ones) instead of ~2 round trips
+  // per recipient, which could exhaust maxDuration on a 1 000-recipient
+  // broadcast before the broadcast row was even persisted.
+  const resolved = await resolveBroadcastContacts(
+    db,
+    accountId,
+    auditUserId,
+    validRecipients
+  );
 
   // Collapse recipients that resolved to the SAME contact (the caller
   // listed a phone twice, or two numbers fuzzy-matched to one contact).

@@ -270,31 +270,31 @@ error. Do not keep retrying: the worker stops the session on 403.
 - If single sends fail immediately with `whatsapp_provider_unavailable`,
   the worker is down or unreachable; check the worker container and its
   `/health` endpoint on the internal network.
-- `baileys_unsupported` (501) means the message type (media, template or
-  interactive) is not available over WhatsApp Web in this build yet —
-  see the wiring status in
-  [WhatsApp Web (Baileys)](./whatsapp-web-baileys.md#wiring-status-after-phases-14).
-  Text, outbound reactions and typing work today.
+- `baileys_unsupported` (501) means the worker reported `unsupported`
+  for that message type. Text, media, templates, interactive
+  buttons/lists, outbound reactions and typing are all wired over
+  WhatsApp Web through the worker RPC (see the
+  [wiring status](./whatsapp-web-baileys.md#wiring-status-phases-16-complete));
+  501 is reserved for message kinds the Baileys transport cannot send.
 - Broadcast sends are paced per account (rate limit + randomized delay
   + retry/backoff); a large broadcast draining slowly is expected. Poll
   the broadcast status in the dashboard or `GET /api/v1/broadcasts/{id}`.
-  Until the post-merge wiring pass renders template queue rows, the
-  worker records queued template sends as failed (`unsupported`) — see
-  the wiring status in
-  [WhatsApp Web (Baileys)](./whatsapp-web-baileys.md#wiring-status-after-phases-14).
+  The worker renders and dispatches queued template rows and updates
+  `broadcast_recipients` / finalizes the broadcast; `media`/`interactive`
+  queue rows still fail terminally as `unsupported`, but the app does not
+  enqueue those kinds today.
 
 ### Messages arrive in the CRM but media is missing
 
-Inbound media persistence is implemented (`worker/media.ts`: download +
+Inbound media persistence is wired (`worker/media.ts`: download +
 decrypt, upload to the private `chat-media` bucket at ingest, 16 MB cap,
-MIME allow-list, placeholder with the reason on failure), but the
-worker's text-only event normalizer only calls it once the post-merge
-wiring pass lands — today non-text messages arrive as placeholders with
-their type and no file is stored. Check the wiring status in
-[WhatsApp Web (Baileys)](./whatsapp-web-baileys.md#wiring-status-after-phases-14).
-Once wired, a failed download (expired keys, oversize, unsupported type)
-is stored as a placeholder with the reason; check the worker logs for
-the message id. Files over the 16 MB bucket cap are not stored.
+MIME allow-list, placeholder with the reason on failure). The worker's
+inbound normalizer calls it for non-text messages, so an image, video,
+audio or document arrives as a stored `/api/media/...` file. A failed
+download (expired keys, oversize, unsupported type) is stored as a
+placeholder with the reason — check the worker logs for the message id.
+Files over the 16 MB bucket cap are not stored. See the
+[wiring status](./whatsapp-web-baileys.md#wiring-status-phases-16-complete).
 
 ### Where the Baileys mapping lives
 

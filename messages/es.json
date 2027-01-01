@@ -515,8 +515,8 @@
     },
     "templatePicker": {
       "sendTemplate": "Enviar plantilla",
-      "fillPlaceholders": "Completa las variables para renderizar esta plantilla. Meta exige que todas las variables estén definidas.",
-      "pickTemplate": "Elige una plantilla aprobada de WhatsApp para enviar a este contacto.",
+      "fillPlaceholders": "Completa las variables para renderizar esta plantilla. Todas las variables deben estar definidas.",
+      "pickTemplate": "Elige una plantilla de WhatsApp para enviar a este contacto.",
       "noApprovedTemplates": "No hay plantillas aprobadas",
       "noApprovedTemplatesHint": "Aprueba una plantilla en el Administrador de WhatsApp de Meta y luego sincronízala desde Configuración → Plantillas.",
       "preview": "Vista previa",
@@ -3146,6 +3146,7 @@
       "deleteFailed": "Error al eliminar la configuración",
       "noConfigShort": "Aún no hay ninguna configuración de WhatsApp guardada.",
       "tokenUndecryptable": "No se puede descifrar el token de acceso guardado; probablemente cambió ENCRYPTION_KEY. Vuelve a ingresar el token para repararlo.",
+      "notMetaProvider": "El diagnóstico de registro de Meta solo aplica a cuentas de Cloud API. Esta cuenta usa WhatsApp Web (Baileys): gestiona su sesión en Configuración → WhatsApp.",
       "phoneCheckFailed": "Falló la verificación de los datos del número: {message}",
       "wabaNoApps": "La WABA no tiene apps suscritas. Vuelve a guardar la configuración para suscribirla.",
       "wabaCheckFailed": "Falló la verificación de la suscripción de la WABA: {message}",
@@ -3155,15 +3156,16 @@
     "media": {
       "idRequired": "El ID del archivo multimedia es obligatorio",
       "fetchFailed": "Error al obtener el archivo multimedia",
-      "notFound": "Archivo multimedia no encontrado"
+      "notFound": "Archivo multimedia no encontrado",
+      "legacyUnavailable": "Este enlace multimedia heredado de Meta solo está disponible para cuentas de Cloud API: los archivos de WhatsApp Web (Baileys) se sirven desde /api/media."
     },
     "react": {
       "idEmojiRequired": "message_id y emoji son obligatorios",
       "messageNotFound": "Mensaje no encontrado",
       "notSent": "No se puede reaccionar a un mensaje que no se ha enviado a WhatsApp",
       "contactNoPhone": "El contacto no tiene número de teléfono ni ID de usuario de WhatsApp",
-      "unknownMetaError": "Error desconocido de la API de Meta",
-      "metaError": "Error de la API de Meta: {message}",
+      "unknownMetaError": "Error desconocido de la API de WhatsApp",
+      "metaError": "Error de la API de WhatsApp: {message}",
       "dbDeleteFailed": "Reacción enviada, pero falló su eliminación local",
       "dbUpsertFailed": "Reacción enviada, pero falló al guardarla localmente",
       "invalidEmoji": "emoji debe ser un único emoji"

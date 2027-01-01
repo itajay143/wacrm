@@ -102,6 +102,24 @@ function createDb(opts: {
         };
         return chain;
       }
+      if (table === 'contacts') {
+        let insertedRows: { phone: string }[] = [];
+        const chain: Record<string, unknown> = {
+          select: () => chain,
+          eq: () => chain,
+          in: () => chain,
+          insert: (rows: { phone: string }[]) => {
+            insertedRows = rows;
+            return chain;
+          },
+          then: (resolve: (r: { data: unknown; error: null }) => unknown) =>
+            resolve({
+              data: insertedRows.map((row) => ({ id: 'c1', phone: row.phone })),
+              error: null,
+            }),
+        };
+        return chain;
+      }
       throw new Error(`unexpected table: ${table}`);
     },
     rpc(name: string, args: unknown) {

@@ -81,6 +81,24 @@ function makeDb(rpcResult: { data: unknown; error: unknown }) {
         };
         return chain;
       }
+      if (table === 'contacts') {
+        let insertedRows: { phone: string }[] = [];
+        const chain: Record<string, unknown> = {
+          select: () => chain,
+          eq: () => chain,
+          in: () => chain,
+          insert: (rows: { phone: string }[]) => {
+            insertedRows = rows;
+            return chain;
+          },
+          then: (resolve: (r: { data: unknown; error: null }) => unknown) =>
+            resolve({
+              data: insertedRows.map((row) => ({ id: 'c1', phone: row.phone })),
+              error: null,
+            }),
+        };
+        return chain;
+      }
       if (table === 'broadcasts' || table === 'broadcast_recipients') {
         calls.usedDirectInsert++;
         return {
@@ -291,5 +309,75 @@ describe('finalizeBroadcastStatus', () => {
       'b-1',
     );
     expect(writes.update?.status).toBe('sent');
+  });
+});
+
+describe('createBroadcast Cloud API credential validation', () => {
+  it('rejects a Cloud API broadcast with no phone_number_id before persisting', async () => {
+    const { db, calls } = makeDb({ data: [], error: null });
+    const missingPhoneDb = {
+      ...(db as object),
+      from(table: string) {
+        if (table === 'whatsapp_config') {
+          return {
+            select: () => ({
+              eq: () => ({
+                single: () =>
+                  Promise.resolve({
+                    data: { phone_number_id: null, access_token: 'enc' },
+                    error: null,
+                  }),
+              }),
+            }),
+          };
+        }
+        return (db as unknown as { from: (t: string) => unknown }).from(table);
+      },
+    } as unknown as SupabaseClient;
+
+    await expect(
+      createBroadcast(missingPhoneDb, 'acc', 'user', {
+        templateName: 'promo',
+        recipients: [{ to: '+14155550123' }],
+      })
+    ).rejects.toMatchObject({
+      code: 'whatsapp_not_configured',
+      status: 400,
+    });
+    expect(calls.rpc).toHaveLength(0);
+  });
+
+  it('rejects a Cloud API broadcast with no access token', async () => {
+    const { db, calls } = makeDb({ data: [], error: null });
+    const missingTokenDb = {
+      ...(db as object),
+      from(table: string) {
+        if (table === 'whatsapp_config') {
+          return {
+            select: () => ({
+              eq: () => ({
+                single: () =>
+                  Promise.resolve({
+                    data: { phone_number_id: 'pn-1', access_token: null },
+                    error: null,
+                  }),
+              }),
+            }),
+          };
+        }
+        return (db as unknown as { from: (t: string) => unknown }).from(table);
+      },
+    } as unknown as SupabaseClient;
+
+    await expect(
+      createBroadcast(missingTokenDb, 'acc', 'user', {
+        templateName: 'promo',
+        recipients: [{ to: '+14155550123' }],
+      })
+    ).rejects.toMatchObject({
+      code: 'whatsapp_not_configured',
+      status: 400,
+    });
+    expect(calls.rpc).toHaveLength(0);
   });
 });

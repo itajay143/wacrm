@@ -89,7 +89,7 @@ function db(): SupabaseClient {
       b.single = async () => {
         if (table === 'conversations') {
           return {
-            data: { id: 'cv-1', account_id: 'acct-1', contact: h.contact },
+            data: { id: 'cv-1', account_id: 'acct-1', contact: h.contact, last_inbound_at: new Date().toISOString() },
             error: null,
           };
         }

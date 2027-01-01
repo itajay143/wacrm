@@ -15,7 +15,7 @@ for architecture and disconnect codes see the
 
 ## What you need
 
-- A deployed wacrm instance (app + Supabase) with the Phase 2–5 build
+- A deployed wacrm instance (app + Supabase) with the Phases 1–6 build
   that includes the `worker` service and the Baileys transport.
 - A phone with WhatsApp (the number to link) and a second phone as a
   chat partner for verification.
@@ -63,7 +63,9 @@ Docker Compose wires the internal URLs for you: the `app` service gets
 
 Optional tuning (defaults are conservative):
 `WHATSAPP_SEND_RATE_PER_SEC=1`, `WHATSAPP_SEND_BURST=3`,
-`WHATSAPP_SESSION_LEASE_SECONDS=90`, `WHATSAPP_WORKER_LOG_LEVEL=info`.
+`WHATSAPP_SESSION_LEASE_SECONDS=90`, `WHATSAPP_WORKER_LOG_LEVEL=info`,
+`WHATSAPP_AUTH_SCHEMA=whatsapp_auth`, `WHATSAPP_COMMAND_POLL_MS=2000`,
+`WHATSAPP_QUEUE_POLL_MS=1000`, `WHATSAPP_EVENT_MAX_ATTEMPTS=5`.
 Meta variables (`META_APP_SECRET` etc.) stay required while any
 `cloud_api` account exists.
 
@@ -73,7 +75,10 @@ The worker runs as a second Compose service (`worker`, built from the
 `worker` Dockerfile stage, entrypoint `dist/worker/index.mjs`) on the
 internal network with **no published port**. It starts after the app is
 healthy and uses `Authorization: Bearer $WHATSAPP_WORKER_SECRET` for its
-healthcheck and all internal calls. Bring up both services from the
+healthcheck and all internal calls. The service is in the opt-in Compose
+profile `whatsapp-web`, so plain `docker compose up` starts only the app
+(Cloud API-only deployments never crash-loop the worker when the optional
+worker env vars are unset). Bring up both services explicitly from the
 repository root:
 
 ```bash
@@ -147,6 +152,12 @@ the dashboard composer and reply from the test phone to confirm the
 inbox, and run the soak checklist in the
 [rollout runbook §5](whatsapp-web-baileys-rollout.md#5-soak-test-checklist)
 on the test number before switching any customer account.
+
+Everything executable without a Docker daemon or a real phone — image
+recipe simulation, migrations replay, worker/auth-store/protocol checks,
+embedded fallback, harness runs and the per-item S1–S34 status — is
+recorded in
+[whatsapp-web-baileys-verification.md](whatsapp-web-baileys-verification.md#local-verification-status-phase-10).
 
 ## 6. Rollback in one step
 

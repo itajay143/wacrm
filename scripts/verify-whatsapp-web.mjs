@@ -6,8 +6,8 @@
 //   1. App   GET {app}/api/health
 //   2. Worker GET {worker}/health (sessions + queue snapshot)
 //   3. Endpoint guards: unauthenticated GETs are rejected (session,
-//      provider health/settings, legacy media, verify-registration,
-//      internal events, Meta webhook, API v1)
+//      provider health/settings, legacy media compat proxy, internal
+//      events, API v1)
 //   4. Database schema facts for the WhatsApp Web migrations (provider
 //      + guardrail columns, session/command/queue tables, auth-state
 //      store, feature schema/RPCs/constraints, migration history,
@@ -148,6 +148,12 @@ export const MIGRATION_EXPECTATIONS = [
     file: '089_whatsapp_message_parts.sql',
     requirement: 'required',
     description: 'all-part template keys and ids',
+  },
+  {
+    version: '090',
+    file: '090_whatsapp_provider_default.sql',
+    requirement: 'required',
+    description: 'provider defaults flipped to baileys',
   },
   {
     version: '092',
@@ -410,19 +416,9 @@ export const GUARD_PROBES = [
     description: 'legacy media route requires auth before provider checks',
   },
   {
-    path: '/api/whatsapp/config/verify-registration',
-    accepted: [401],
-    description: 'verify-registration diagnostic requires auth',
-  },
-  {
     path: '/api/internal/whatsapp/events',
     accepted: [405],
     description: 'internal events route exists and accepts POST only',
-  },
-  {
-    path: '/api/whatsapp/webhook',
-    accepted: [400],
-    description: 'Meta webhook GET rejects missing verification params',
   },
   {
     path: '/api/v1/me',
@@ -1019,7 +1015,7 @@ export function hintForSendError(code) {
     case 'window_expired':
       return 'The 24-hour customer-service window is closed: have the test phone message the business first, or disable the guardrail for this test account (enforce_24h_window=false) / set WHATSAPP_ENFORCE_24H_WINDOW=false.';
     case 'meta_error':
-      return 'Meta rejected the send — check the Cloud API credentials or whether the account should be on baileys.';
+      return 'Legacy Cloud API error — Cloud API has been removed. Run the data migration to move this account to WhatsApp Web (baileys), then reconnect.';
     default:
       return undefined;
   }
@@ -2279,11 +2275,16 @@ export async function runVerification(input = {}) {
         push(
           'accounts.sessions',
           'Account providers and session status',
-          'pass',
-          `${accountsSummary.total} account(s): all cloud_api (no Baileys accounts yet)`
+          'fail',
+          `${accountsSummary.total} account(s): all cloud_api — Cloud API was removed; run npm run migrate:cloud-api-data -- --apply and re-pair via QR`,
+          'Legacy cloud_api rows fail closed on the removal build. Run the data migration (dry-run first, then --apply) and pair each account in Settings → WhatsApp.'
         );
       } else {
         const counts = `${accountsSummary.total} account(s): ${accountsSummary.cloudApi} cloud_api, ${accountsSummary.baileys} baileys`;
+        const legacyNote =
+          accountsSummary.cloudApi > 0
+            ? '; legacy cloud_api account(s) need npm run migrate:cloud-api-data -- --apply'
+            : '';
         if (accountsSummary.attention.length > 0) {
           const listed = accountsSummary.attention
             .slice(0, 5)
@@ -2319,15 +2320,18 @@ export async function runVerification(input = {}) {
               5
                 ? ', …'
                 : ''
-            }`,
+            }${legacyNote}`,
             'Start the worker and pair the account via Settings → WhatsApp (session connect → scan QR).'
           );
         } else {
           push(
             'accounts.sessions',
             'Account providers and session status',
-            'pass',
-            `${counts}, all connected`
+            accountsSummary.cloudApi > 0 ? 'warn' : 'pass',
+            `${counts}, all connected${legacyNote}`,
+            accountsSummary.cloudApi > 0
+              ? 'Legacy cloud_api rows fail closed on the removal build. Run the data migration (dry-run first, then --apply) and pair each account in Settings → WhatsApp.'
+              : undefined
           );
         }
       }

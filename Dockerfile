@@ -14,7 +14,7 @@ RUN npm ci
 # NEXT_PUBLIC_* values are inlined into the client bundle at build
 # time, so they must be provided as build args (docker-compose.yml
 # forwards them from .env.local). Server-only secrets (service role
-# key, ENCRYPTION_KEY, META_APP_SECRET, ...) are read at runtime and
+# key, ENCRYPTION_KEY, WHATSAPP_WORKER_SECRET, ...) are read at runtime and
 # must NOT be baked into the image.
 # ---------------------------------------------------------------
 FROM node:22-alpine AS builder

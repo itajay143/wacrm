@@ -26,7 +26,7 @@ export function registerBroadcastTools(server: McpServer, client: WacrmClient): 
         template_name: z
           .string()
           .describe(
-            "Template name from the account's template library (Meta-approved for Cloud API accounts, locally stored for WhatsApp Web accounts).",
+            "Template name from the account's local template library (stored locally and rendered by the WhatsApp Web worker).",
           ),
         template_language: z.string().describe('Template language code, e.g. "en_US".'),
         recipients: z

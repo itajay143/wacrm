@@ -1,9 +1,9 @@
 # Rotating the encryption key
 
-wacrm stores WhatsApp access and verify tokens, AI provider keys,
-outbound webhook signing secrets and — when the encrypted fallback
-WhatsApp Web auth-state store is used — session credentials and Signal
-keys encrypted with AES-256-GCM. Nothing changes for existing
+wacrm stores AI provider keys, outbound webhook signing secrets,
+legacy Meta access/verify tokens (kept until the gated Step 5 schema
+drop) and — when the encrypted fallback WhatsApp Web auth-state store is
+used — session credentials and Signal keys encrypted with AES-256-GCM. Nothing changes for existing
 deployments: a single `ENCRYPTION_KEY` keeps working exactly as before.
 This page is for when you want to replace that key, for example after it
 may have leaked.

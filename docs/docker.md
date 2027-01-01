@@ -2,11 +2,11 @@
 
 The repo ships a multi-stage `Dockerfile` (Next.js standalone output,
 runs as a non-root user) and a `docker-compose.yml` with an `app`
-service plus an internal `worker` service for the WhatsApp Web (Baileys)
-provider. Cloud API accounts need only `app`; the `worker` service is
-internal-only and can be left running unused. Supabase is external —
-point the app at your hosted (or self-hosted) Supabase project via env
-vars; no database container is included.
+service plus an internal `worker` service for WhatsApp Web (Baileys),
+the only supported provider. The `worker` service is internal-only and
+required for WhatsApp messaging. Supabase is external — point the app at
+your hosted (or self-hosted) Supabase project via env vars; no database
+container is included.
 
 ## Quick start
 
@@ -83,11 +83,10 @@ vars; no database container is included.
   `NEXT_PUBLIC_APP_LOCALE` (`en | ko | pt | es`), so the UI language is
   fixed per image.
 - Everything else (`SUPABASE_SERVICE_ROLE_KEY`, `ENCRYPTION_KEY`,
-  `META_APP_SECRET`, …) is read at **runtime** from `.env.local` via
-  `env_file` and is never baked into the image — safe to change with
-  just a container restart. `META_*` variables are only needed while a
-  Cloud API account exists; WhatsApp Web (Baileys) accounts use the
-  worker variables documented below and in
+  `WHATSAPP_WORKER_SECRET`, …) is read at **runtime** from `.env.local`
+  via `env_file` and is never baked into the image — safe to change with
+  just a container restart. WhatsApp Web (Baileys) uses the worker
+  variables documented below and in
   [docs/whatsapp-web-baileys.md](./whatsapp-web-baileys.md).
 
 ## WhatsApp Web (Baileys) worker service
@@ -255,16 +254,11 @@ app reads it from a header your proxy sets. Choose that header with
   container — apply them with the Supabase CLI as described in the
   README.
 - Received attachments are copied into the `chat-media` Supabase
-  Storage bucket. For Cloud API accounts this is optional (Settings →
-  WhatsApp → Attachment Storage) because Meta deletes media roughly 30
-  days after it arrives and the copy is the only thing that outlives
-  that; attachments received while it's off become unviewable once Meta
-  drops them. For WhatsApp Web (Baileys) accounts persistence is
-  **mandatory** — the message keys needed to decrypt the media are only
-  available at ingest — so the copy always happens regardless of the
-  toggle. It grows with inbound volume, so it's worth watching your
-  project's storage quota. Files over 16 MB (the bucket's limit) are
-  never copied.
+  Storage bucket. Persistence is **mandatory** for WhatsApp Web
+  (Baileys) — the message keys needed to decrypt the media are only
+  available at ingest — so the copy always happens. It grows with
+  inbound volume, so it's worth watching your project's storage quota.
+  Files over 16 MB (the bucket's limit) are never copied.
 - The `avatars`, `flow-media` and `chat-media` buckets are private
   (migration 069). The app serves their files through
   `GET /api/media/<bucket>/<path>`, which checks that the signed-in user

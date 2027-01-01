@@ -114,16 +114,17 @@ describe('MCP server tool contract', () => {
   });
 });
 
-describe('MCP server provider-neutral wording', () => {
-  it('does not describe templates as Meta-only in tool schemas', () => {
-    // The old wording said templates were "Meta-approved" — false for
-    // WhatsApp Web (Baileys) accounts, which use locally stored
-    // templates. Descriptions must not imply Meta is the only provider.
+describe('MCP server wording after Cloud API removal', () => {
+  it('describes templates as locally stored, never Meta-approved', () => {
+    // The Cloud API lifecycle is gone: every account uses locally
+    // stored templates rendered by the WhatsApp Web worker.
     expect(writeTool).not.toMatch(/Meta-approved template name/i);
     expect(broadcastTool).not.toMatch(/Meta-approved template name/i);
     expect(writeTool).not.toMatch(/send an approved template/i);
-    expect(writeTool).toContain('template library');
-    expect(broadcastTool).toContain('template library');
+    expect(writeTool).not.toMatch(/Cloud API accounts/i);
+    expect(broadcastTool).not.toMatch(/Cloud API accounts/i);
+    expect(writeTool).toMatch(/local template library/i);
+    expect(broadcastTool).toMatch(/local template library/i);
   });
 
   it('validates media_url as an http(s) URL or an /api/media path from the account', () => {
@@ -149,25 +150,26 @@ describe('MCP server provider-neutral wording', () => {
     expect(writeTool).toMatch(/company: z\.string\(\)\.nullable\(\)\.optional\(\)/);
   });
 
-  it('documents the 24-hour guardrail and broadcast pacing for both providers', () => {
+  it('documents the 24-hour guardrail and broadcast pacing for WhatsApp Web', () => {
     expect(writeTool).toMatch(/24-hour/);
-    expect(writeTool).toMatch(/Cloud API/);
     expect(writeTool).toMatch(/WhatsApp Web/);
     expect(broadcastTool).toMatch(/paced|queue/i);
   });
 
-  it('docs/mcp.md and mcp-server/README.md describe both providers and opaque ids', () => {
+  it('docs/mcp.md and mcp-server/README.md describe WhatsApp Web, the removal and opaque ids', () => {
     for (const doc of [mcpReadme, mcpDocs]) {
-      expect(doc).toMatch(/Cloud API/);
+      expect(doc).toMatch(/Cloud\s+API provider has been removed/i);
       expect(doc).toMatch(/WhatsApp Web\s+\(Baileys\)/);
       expect(doc).toMatch(/opaque/);
       expect(doc).toMatch(/template/i);
       expect(doc).toMatch(/24-hour/);
+      expect(doc).not.toMatch(/Meta-approved templates for Cloud API/i);
     }
   });
 
-  it('docs/public-api.md documents the provider-neutral contract', () => {
+  it('docs/public-api.md documents the WhatsApp Web contract', () => {
     expect(publicApiDocs).toContain('## Providers');
+    expect(publicApiDocs).toMatch(/Cloud\s+API provider has been removed/i);
     expect(publicApiDocs).toMatch(/opaque provider id/i);
     expect(publicApiDocs).toContain('whatsapp_provider_unavailable');
     expect(publicApiDocs).toMatch(/24-hour guardrail/i);

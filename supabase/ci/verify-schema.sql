@@ -255,10 +255,10 @@ BEGIN
     WHERE table_schema = 'public' AND table_name = 'whatsapp_config'
       AND column_name = 'provider'
       AND is_nullable = 'NO'
-      AND column_default = '''cloud_api''::text'
+      AND column_default = '''baileys''::text'
   ) THEN
     RAISE EXCEPTION
-      'whatsapp_config.provider is missing or not NOT NULL DEFAULT cloud_api — migration 075 did not apply';
+      'whatsapp_config.provider is missing or not NOT NULL DEFAULT baileys — migration 085 did not apply';
   END IF;
   IF coalesce(pg_get_constraintdef(
        (SELECT oid FROM pg_constraint
@@ -305,10 +305,10 @@ BEGIN
     WHERE table_schema = 'public' AND table_name = 'messages'
       AND column_name = 'provider'
       AND is_nullable = 'NO'
-      AND column_default = '''cloud_api''::text'
+      AND column_default = '''baileys''::text'
   ) THEN
     RAISE EXCEPTION
-      'messages.provider is not NOT NULL DEFAULT cloud_api — migration 080 did not apply';
+      'messages.provider is not NOT NULL DEFAULT baileys — migration 085 did not apply';
   END IF;
   IF coalesce(pg_get_constraintdef(
        (SELECT oid FROM pg_constraint

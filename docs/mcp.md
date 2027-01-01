@@ -14,22 +14,20 @@ it's a thin wrapper over the [public API](./public-api.md), so every
 request is authenticated and scoped by your instance exactly like any
 other API call.
 
-The tools are provider-neutral — they work the same against an account
-on the official **Meta Cloud API** or on **WhatsApp Web (Baileys)**
+The tools drive accounts connected through **WhatsApp Web (Baileys)**
 (see [Providers](./public-api.md#providers) and
-[WhatsApp Web (Baileys)](./whatsapp-web-baileys.md)). In short:
-`whatsapp_message_id` values are opaque provider ids; templates resolve
-from the account's library (Meta-approved for Cloud API accounts,
-locally stored for WhatsApp Web accounts — rendered locally by the
-worker); the 24-hour window is a product guardrail for both; and
-`send_broadcast` on WhatsApp Web accounts is queued and paced by the
-worker, so poll `get_broadcast` for progress; `cancel_broadcast` stops a
-queued or active campaign (pending recipients become `cancelled` and
-messages already sent are kept). Text, template and media
-sends all work over WhatsApp Web; `media_url` accepts a public
-`https://` URL or an `/api/media/...` URL from one of your own
-messages. WhatsApp Web message receipts/status updates reach the same
-API fields and webhooks as Cloud API accounts.
+[WhatsApp Web (Baileys)](./whatsapp-web-baileys.md)). The Meta Cloud
+API provider has been removed. In short: `whatsapp_message_id` values
+are opaque provider ids; templates resolve from the account's local
+template library (stored locally and rendered by the worker); the
+24-hour window is a product guardrail; and `send_broadcast` is queued
+and paced by the worker, so poll `get_broadcast` for progress;
+`cancel_broadcast` stops a queued or active campaign (pending
+recipients become `cancelled` and messages already sent are kept). Text,
+template and media sends all work over WhatsApp Web; `media_url` accepts
+a public `https://` URL or an `/api/media/...` URL from one of your own
+messages. WhatsApp Web receipts/status updates reach the same API fields
+and webhooks.
 
 ## Quick start
 

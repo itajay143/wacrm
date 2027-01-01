@@ -371,6 +371,35 @@ describe('enqueueBroadcastRecipients', () => {
     expect(keys[1]).toMatch(/^broadcast:bc-1:r-1:retry:/);
   });
 
+  it('skips a retry recipient the worker already finished (sent queue row + sent recipient)', async () => {
+    const { db, state } = makeDb({
+      [OUTBOUND_QUEUE_TABLE]: [
+        {
+          id: 'q-sent',
+          account_id: 'acct-1',
+          broadcast_id: 'bc-1',
+          idempotency_key: 'broadcast:bc-1:r-1',
+          status: 'sent',
+        },
+      ],
+      broadcast_recipients: [
+        { id: 'r-1', broadcast_id: 'bc-1', status: 'sent' },
+      ],
+    });
+
+    const result = await enqueueBroadcastRecipients(db, {
+      ...baseInput,
+      resetRecipientsToPending: true,
+      recipients: [
+        { recipientRowId: 'r-1', phone: '14155550123', params: ['Ann'] },
+      ],
+    });
+
+    expect(result).toEqual({ enqueued: 0, requeued: 0, skipped: 1 });
+    expect(state.upserts).toHaveLength(0);
+    expect(state.tables[OUTBOUND_QUEUE_TABLE]).toHaveLength(1);
+  });
+
   it('re-queues failed/cancelled rows and resets their recipients to pending', async () => {
     const { db, state } = makeDb({
       [OUTBOUND_QUEUE_TABLE]: [
@@ -884,23 +913,89 @@ describe('getBroadcastQueueStatus', () => {
 });
 
 describe('cancelActiveBroadcastQueueRows', () => {
-  it('cancels only active rows of the given account and broadcast', async () => {
+  it('cancels only queued rows of the given account and broadcast', async () => {
     const { db, state } = makeDb({
       [OUTBOUND_QUEUE_TABLE]: [
         { id: 'q-1', account_id: 'acct-1', broadcast_id: 'bc-1', status: 'queued' },
-        { id: 'q-2', account_id: 'acct-1', broadcast_id: 'bc-1', status: 'processing' },
+        {
+          id: 'q-2',
+          account_id: 'acct-1',
+          broadcast_id: 'bc-1',
+          status: 'processing',
+          lease_owner: 'worker-1',
+          lease_until: '2027-01-01T00:00:00Z',
+        },
         { id: 'q-3', account_id: 'acct-1', broadcast_id: 'bc-1', status: 'sent' },
         { id: 'q-4', account_id: 'acct-2', broadcast_id: 'bc-2', status: 'queued' },
       ],
     });
     const cancelled = await cancelActiveBroadcastQueueRows(db, 'acct-1', 'bc-1');
-    expect(cancelled).toBe(2);
+    expect(cancelled).toBe(1);
     const byId = new Map(
       state.tables[OUTBOUND_QUEUE_TABLE].map((r) => [r.id as string, r]),
     );
     expect(byId.get('q-1')).toMatchObject({ status: 'cancelled', lease_owner: null });
-    expect(byId.get('q-2')).toMatchObject({ status: 'cancelled', lease_owner: null });
+    // Processing rows keep their worker lease so the in-flight send can
+    // still complete through the lease-checked completion RPC.
+    expect(byId.get('q-2')).toMatchObject({
+      status: 'processing',
+      lease_owner: 'worker-1',
+    });
     expect(byId.get('q-3')).toMatchObject({ status: 'sent' });
     expect(byId.get('q-4')).toMatchObject({ status: 'queued' });
+  });
+
+  it('lets a force-resume re-enqueue queued recipients without touching an in-flight row', async () => {
+    const { db, state } = makeDb({
+      [OUTBOUND_QUEUE_TABLE]: [
+        {
+          id: 'q-queued',
+          account_id: 'acct-1',
+          broadcast_id: 'bc-1',
+          idempotency_key: 'broadcast:bc-1:r-1',
+          status: 'queued',
+        },
+        {
+          id: 'q-processing',
+          account_id: 'acct-1',
+          broadcast_id: 'bc-1',
+          idempotency_key: 'broadcast:bc-1:r-2',
+          status: 'processing',
+          lease_owner: 'worker-1',
+          lease_until: '2027-01-01T00:00:00Z',
+        },
+      ],
+      broadcast_recipients: [
+        { id: 'r-1', broadcast_id: 'bc-1', status: 'pending' },
+        { id: 'r-2', broadcast_id: 'bc-1', status: 'pending' },
+      ],
+    });
+
+    await cancelActiveBroadcastQueueRows(db, 'acct-1', 'bc-1');
+    const result = await enqueueBroadcastRecipients(db, {
+      accountId: 'acct-1',
+      broadcastId: 'bc-1',
+      templateName: 'promo',
+      templateLanguage: 'en_US',
+      templateRow: TEMPLATE,
+      resetRecipientsToPending: true,
+      recipients: [
+        { recipientRowId: 'r-1', phone: '14155550123', params: ['Ann'] },
+        { recipientRowId: 'r-2', phone: '14155550124', params: ['Bob'] },
+      ],
+    });
+
+    expect(result).toEqual({ enqueued: 0, requeued: 1, skipped: 1 });
+    const byKey = new Map(
+      state.tables[OUTBOUND_QUEUE_TABLE].map((r) => [
+        r.idempotency_key as string,
+        r,
+      ]),
+    );
+    expect(byKey.get('broadcast:bc-1:r-1')).toMatchObject({ status: 'queued' });
+    expect(byKey.get('broadcast:bc-1:r-2')).toMatchObject({
+      status: 'processing',
+      lease_owner: 'worker-1',
+    });
   });
 });

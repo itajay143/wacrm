@@ -549,6 +549,26 @@ docker compose restart worker
 | No deployed instance / credentials     | App, worker, hosted Supabase, API key and test phone are not provisioned for this project on this VPS                                                                       | Standalone app + worker + local PostgreSQL 16 + simulated Supabase REST/API v1                                                                 |
 | No authorized deployment environment   | Live soak S1–S45 and the 30–60 day stability window require an operator-owned staging/production deployment                                                                   | Everything executable locally is documented above; live items stay **blocked-live**                                                            |
 
+## Local verification status (Phase 20)
+
+Phase 20 re-verified main after fixing the Phase 18 audit findings P1–P11 (P12 is removal-branch only and skipped on main), adding migrations `092`/`093` and updating docs; Phase 21 then removed dead files, exports and unused i18n keys. Local only: no deployed app/worker, paired number or Docker daemon was available, so live checks remain blocked as listed above.
+
+### Local verification executed in Phase 20/21
+
+- **Full suite:** `npm test` — 324 files / 3,707 tests passed; `npx tsc --noEmit` clean; `npm run lint` — 0 errors, 23 pre-existing warnings; `mcp-server` `npm run typecheck` clean.
+- **Builds:** `npm run build` passed with CI dummy env; `npm run worker:build` — 276,970 bytes (270.5 kb), 45 modules.
+- **Dependency audit:** `npm audit --omit=dev --audit-level=high` — 0 vulnerabilities; no new dependencies.
+- **PostgreSQL 16 replay:** all **89 migrations** (`001`–`089`, `092`, `093`) applied from the clean baseline; all seven `supabase/ci/*.sql` suites passed; `092`/`093` re-ran idempotently and `verify-schema.sql` + checks passed afterwards.
+- **Migration 092 drill:** dashboard KPIs include `cancelled` broadcasts in the current and previous periods; setup connectivity is provider-aware (`baileys` reads the connected `whatsapp_sessions` row, `cloud_api` reads `whatsapp_config.status`).
+- **Harness:** required migrations `075`–`089`, `092`–`093`; 29 feature schema probes (11 in REST mode); harness tests pass.
+
+### Security and performance notes
+
+- Flow `handoff` now sets `ai_autoreply_disabled` on both the explicit and fallback paths, and assignee handoff awaits `conversation_assigned` automations scoped by the run's account/contact; AI auto-reply additionally requires `conversations.status === 'open'`. The AI take-over route fires `conversation_assigned` only after an account-scoped update succeeds (route tests cover cross-account 404 and failed update).
+- `headerMediaId` was removed from the provider-neutral API/MCP/render contract while the Meta Cloud API builder keeps its internal `MetaSendTimeParams`; no Cloud API capability was removed and the default provider was not flipped.
+- Migrations `092`/`093` keep `SECURITY DEFINER` + `search_path` and re-apply grants; `messages.template_header_text` is covered by the existing table grants/RLS. No secrets or credentials were added.
+- Worker bundle grew by 1.2 kb (275,758 → 276,970 bytes, 45 modules) for the lease-renewal map/timers; timers are `unref()`ed, `stopAll` shuts down sessions in parallel, and no dependencies were added.
+
 ## Fixing failures
 
 | Check                 | Typical cause                                                                                                                                                          | Fix                                                                                                                                   |

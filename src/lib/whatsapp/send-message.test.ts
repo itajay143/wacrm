@@ -178,6 +178,9 @@ vi.mock('@/lib/whatsapp/transport', async (importOriginal) => {
   };
 });
 
+const adminConfig = vi.hoisted(() => ({
+  enforce24hWindow: undefined as boolean | undefined,
+}));
 vi.mock('@/lib/flows/admin-client', () => ({
   supabaseAdmin: () => ({
     from: (table: string) => {
@@ -188,7 +191,13 @@ vi.mock('@/lib/flows/admin-client', () => ({
       b.single = async () =>
         table === 'whatsapp_config'
           ? {
-              data: { id: 'cfg-1', provider: 'baileys' },
+              data: {
+                id: 'cfg-1',
+                provider: 'baileys',
+                ...(adminConfig.enforce24hWindow !== undefined
+                  ? { enforce_24h_window: adminConfig.enforce24hWindow }
+                  : {}),
+              },
               error: null,
             }
           : { data: null, error: null };
@@ -277,6 +286,7 @@ const TEMPLATE_ROW = {
   category: 'Utility',
   language: 'en',
   body_text: 'Your order {{1}} ships on {{2}}',
+  source: 'local',
   created_at: '2026-01-01T00:00:00Z',
 };
 
@@ -609,6 +619,7 @@ describe('sendMessageToConversation — server-side 24-hour guardrail', () => {
   });
 
   it('honours the per-account guardrail switch', async () => {
+    adminConfig.enforce24hWindow = false;
     h.sendText.mockClear();
     const captured: CapturedWrites = {};
     const result = await sendMessageToConversation(
@@ -624,5 +635,6 @@ describe('sendMessageToConversation — server-side 24-hour guardrail', () => {
     );
     expect(result.whatsappMessageId).toBe('wamid.text');
     expect(h.sendText).toHaveBeenCalled();
+    adminConfig.enforce24hWindow = undefined;
   });
 });

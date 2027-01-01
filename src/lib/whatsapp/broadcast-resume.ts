@@ -316,8 +316,7 @@ export async function planBroadcastResume(
     db,
     accountId,
     broadcast.template_name,
-    broadcast.template_language,
-    provider
+    broadcast.template_language
   );
   if (resolvedTemplate.malformed) {
     throw new BroadcastError(

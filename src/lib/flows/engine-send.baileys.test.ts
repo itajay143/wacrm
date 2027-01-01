@@ -82,8 +82,7 @@ import {
   engineSendInteractiveButtons,
   engineSendMedia,
   engineSendText,
-  loadAccountMetaCredentials,
-} from './meta-send';
+} from './engine-send';
 
 const ARGS = {
   accountId: 'acct-1',
@@ -174,61 +173,6 @@ describe('flows engine sends — Baileys key persistence', () => {
     });
   });
 
-  it('never decrypts a retained Meta token for a Baileys account', async () => {
-    h.decryptThrows = true;
-    h.config = {
-      provider: 'baileys',
-      phone_number_id: null,
-      access_token: 'retained-meta-token',
-    };
-
-    const creds = await loadAccountMetaCredentials(
-      {
-        from: () => {
-          const b: Record<string, unknown> = {};
-          b.select = () => b;
-          b.eq = () => b;
-          b.single = async () => ({ data: h.config, error: null });
-          return b;
-        },
-      } as never,
-      'acct-1',
-    );
-    expect(creds).toEqual({
-      provider: 'baileys',
-      phoneNumberId: '',
-      accessToken: '',
-      enforce24hWindow: null,
-    });
-  });
-
-  it('leaves Cloud API rows without a whatsapp_message_key column', async () => {
-    h.config = {
-      provider: 'cloud_api',
-      phone_number_id: 'pn-1',
-      access_token: 'token',
-    };
-    h.contact = {
-      id: 'ct-1',
-      phone: '15551230000',
-      wa_user_id: null,
-      wa_jid: null,
-      wa_lid: null,
-    };
-    h.transport.provider = 'cloud_api';
-    h.transport.sendText = vi.fn(async (args: Record<string, unknown>) => {
-      h.sent.push({ method: 'sendText', args });
-      return { providerMessageId: 'wamid.cloud' };
-    });
-
-    await engineSendText({ ...ARGS, text: 'hi' });
-
-    expect(h.inserted[0]).toMatchObject({
-      message_id: 'wamid.cloud',
-      provider: 'cloud_api',
-    });
-    expect(h.inserted[0]).not.toHaveProperty('whatsapp_message_key');
-  });
 });
 
 describe('flows engine sends — 24-hour guardrail', () => {

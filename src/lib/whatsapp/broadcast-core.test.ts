@@ -419,10 +419,10 @@ describe('finalizeBroadcastStatus', () => {
   });
 });
 
-describe('createBroadcast Cloud API credential validation', () => {
-  it('rejects a Cloud API broadcast with no phone_number_id before persisting', async () => {
+describe('createBroadcast legacy provider guard', () => {
+  it('rejects an unmigrated cloud_api config before persisting', async () => {
     const { db, calls } = makeDb({ data: [], error: null });
-    const missingPhoneDb = {
+    const legacyDb = {
       ...(db as object),
       from(table: string) {
         if (table === 'whatsapp_config') {
@@ -431,7 +431,7 @@ describe('createBroadcast Cloud API credential validation', () => {
               eq: () => ({
                 single: () =>
                   Promise.resolve({
-                    data: { phone_number_id: null, access_token: 'enc' },
+                    data: { provider: 'cloud_api' },
                     error: null,
                   }),
               }),
@@ -443,41 +443,7 @@ describe('createBroadcast Cloud API credential validation', () => {
     } as unknown as SupabaseClient;
 
     await expect(
-      createBroadcast(missingPhoneDb, 'acc', 'user', {
-        templateName: 'promo',
-        recipients: [{ to: '+14155550123' }],
-      })
-    ).rejects.toMatchObject({
-      code: 'whatsapp_not_configured',
-      status: 400,
-    });
-    expect(calls.rpc).toHaveLength(0);
-  });
-
-  it('rejects a Cloud API broadcast with no access token', async () => {
-    const { db, calls } = makeDb({ data: [], error: null });
-    const missingTokenDb = {
-      ...(db as object),
-      from(table: string) {
-        if (table === 'whatsapp_config') {
-          return {
-            select: () => ({
-              eq: () => ({
-                single: () =>
-                  Promise.resolve({
-                    data: { phone_number_id: 'pn-1', access_token: null },
-                    error: null,
-                  }),
-              }),
-            }),
-          };
-        }
-        return (db as unknown as { from: (t: string) => unknown }).from(table);
-      },
-    } as unknown as SupabaseClient;
-
-    await expect(
-      createBroadcast(missingTokenDb, 'acc', 'user', {
+      createBroadcast(legacyDb, 'acc', 'user', {
         templateName: 'promo',
         recipients: [{ to: '+14155550123' }],
       })

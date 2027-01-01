@@ -524,25 +524,31 @@ describe('planBroadcastResume', () => {
     });
   });
 
-  it('keeps Cloud API phone-only (a JID-only contact is unsendable)', async () => {
-    await expect(
-      planBroadcastResume(
-        planDb({
-          broadcast: BROADCAST,
-          config: CONFIG,
-          recipients: [
-            {
-              id: 'r-lid',
-              template_params: [],
-              contact: { phone: '', wa_lid: '123456789012345@lid' },
-            },
-          ],
-        }),
-        'acct-1',
-        'bc-1',
-        'pending',
-      ),
-    ).rejects.toMatchObject({ code: 'nothing_to_resume' });
+  it('plans a JID-only contact through its WhatsApp Web address', async () => {
+    const { plan } = await planBroadcastResume(
+      planDb({
+        broadcast: BROADCAST,
+        config: { provider: 'baileys' },
+        recipients: [
+          {
+            id: 'r-lid',
+            template_params: [],
+            contact: { phone: '', wa_lid: '123456789012345@lid' },
+          },
+        ],
+      }),
+      'acct-1',
+      'bc-1',
+      'pending',
+    );
+    expect(plan.planned).toEqual([
+      {
+        recipientRowId: 'r-lid',
+        phone: '',
+        target: '123456789012345@lid',
+        params: [],
+      },
+    ]);
   });
 
   it('caps one pass and reports the leftover', async () => {
@@ -713,6 +719,7 @@ describe('planBroadcastResume', () => {
             // Synced from Meta as bare 'en' — the resolver bridges it.
             language: 'en',
             body_text: 'Your order {{1}} ships on {{2}}',
+            source: 'local',
           },
         ],
       }),

@@ -95,8 +95,7 @@ export async function resolveTemplateRow(
   db: SupabaseClient,
   accountId: string,
   templateName: string,
-  requestedLanguage?: string | null,
-  provider?: string | null
+  requestedLanguage?: string | null
 ): Promise<ResolvedTemplate> {
   const { data } = await db
     .from('message_templates')
@@ -114,15 +113,9 @@ export async function resolveTemplateRow(
     .slice()
     .sort((a, b) => (a.language ?? '').localeCompare(b.language ?? ''));
 
-  // Provider/source separation: WhatsApp Web renders templates locally
-  // (`source='local'`), Cloud API sends Meta-approved rows. Offering the
-  // other provider's rows makes sends fail (local rows rejected by Meta,
-  // Meta media-header rows without a public URL fail local rendering).
-  if (provider === 'baileys') {
-    rows = rows.filter((r) => r.source === 'local');
-  } else if (provider === 'cloud_api') {
-    rows = rows.filter((r) => r.source !== 'local');
-  }
+  // Templates are local-only on WhatsApp Web: archived legacy Meta rows
+  // (`source='meta'`, DISABLED) must never be offered for sending.
+  rows = rows.filter((r) => r.source === 'local');
   const fallbackLanguage = requestedLanguage || 'en_US';
 
   if (rows.length === 0) {

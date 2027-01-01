@@ -82,12 +82,12 @@ function setupCalls(supabase: ReturnType<typeof setup>) {
 
 function renderForm(options: {
   contact?: Contact | null
-  onSaved?: ReturnType<typeof vi.fn>
-  onOpenChange?: ReturnType<typeof vi.fn>
-  onViewExisting?: ReturnType<typeof vi.fn>
+  onSaved?: () => void
+  onOpenChange?: (open: boolean) => void
+  onViewExisting?: (contactId: string) => void
 } = {}) {
-  const onSaved = options.onSaved ?? vi.fn()
-  const onOpenChange = options.onOpenChange ?? vi.fn()
+  const onSaved = options.onSaved ?? vi.fn<() => void>()
+  const onOpenChange = options.onOpenChange ?? vi.fn<(open: boolean) => void>()
   const view = renderWithIntl(
     <ContactForm
       open

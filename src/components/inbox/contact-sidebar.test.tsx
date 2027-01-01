@@ -129,7 +129,7 @@ describe('ContactSidebar', () => {
   it('shows the unnamed and no-phone fallbacks for a contact with no identity', () => {
     setup()
     renderWithIntl(
-      <ContactSidebar contact={makeContact({ name: null, phone: '' })} />,
+      <ContactSidebar contact={makeContact({ name: undefined, phone: '' })} />,
     )
 
     expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('Unnamed contact')

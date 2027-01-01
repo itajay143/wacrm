@@ -2,11 +2,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { act, fireEvent, jsonResponse, renderWithIntl, screen, waitFor } from '@/test/dom'
+import type { QuickReply } from '@/types'
 import { QuickReplyPicker } from './quick-reply-picker'
 
-function renderPicker(overrides: { open?: boolean; onPick?: ReturnType<typeof vi.fn> } = {}) {
-  const onPick = overrides.onPick ?? vi.fn()
-  const onOpenChange = vi.fn()
+function renderPicker(
+  overrides: { open?: boolean; onPick?: (qr: QuickReply) => void } = {},
+) {
+  const onPick = overrides.onPick ?? vi.fn<(qr: QuickReply) => void>()
+  const onOpenChange = vi.fn<(open: boolean) => void>()
   const view = renderWithIntl(
     <QuickReplyPicker open={overrides.open ?? true} onOpenChange={onOpenChange} onPick={onPick} />,
   )

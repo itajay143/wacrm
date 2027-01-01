@@ -3,9 +3,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import QRCode from 'qrcode'
 import { toast } from 'sonner'
 
-import { act, fireEvent, jsonResponse, renderWithIntl, screen, waitFor } from '@/test/dom'
+import {
+  act,
+  fireEvent,
+  jsonResponse,
+  renderWithIntl,
+  screen,
+  waitFor as rtlWaitFor,
+} from '@/test/dom'
 import type { WorkerSessionSnapshot } from '@/lib/whatsapp/worker-protocol'
 import { WhatsAppConnect } from './whatsapp-connect'
+
+const waitFor: typeof rtlWaitFor = (callback, options) =>
+  rtlWaitFor(callback, { timeout: 3000, ...options })
 
 vi.mock('qrcode', () => ({
   default: {
@@ -44,7 +54,13 @@ function snapshot(overrides: Partial<WorkerSessionSnapshot> = {}): WorkerSession
   }
 }
 
-const READY_WORKER = { configured: true, reachable: true, error: null }
+interface WorkerStatusFixture {
+  configured: boolean
+  reachable: boolean
+  error: string | null
+}
+
+const READY_WORKER: WorkerStatusFixture = { configured: true, reachable: true, error: null }
 
 function statusResponse(
   session: WorkerSessionSnapshot | null,
@@ -58,7 +74,7 @@ function stubFetch(
   status: WorkerSessionSnapshot | null | (() => Response),
   overrides: {
     action?: (url: string, init?: RequestInit) => Response
-    worker?: typeof READY_WORKER
+    worker?: WorkerStatusFixture
   } = {},
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

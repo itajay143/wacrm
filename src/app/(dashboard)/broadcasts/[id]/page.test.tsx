@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { fireEvent, jsonResponse, renderWithIntl, screen, waitFor } from '@/test/dom'
+import {
+  fireEvent,
+  jsonResponse,
+  renderWithIntl,
+  screen,
+  waitFor,
+  within,
+} from '@/test/dom'
 import {
   createSupabaseMock,
   findOp,
@@ -96,6 +103,8 @@ interface SetupOptions {
   deliveryInFlight?: boolean
   resumeResponse?: unknown
   resumeOk?: boolean
+  cancelResponse?: unknown
+  cancelOk?: boolean
   deleteError?: { message: string } | null
 }
 
@@ -107,6 +116,11 @@ function setup(options: SetupOptions = {}) {
     resumeResponse: options.resumeResponse ?? { resuming: 1, remaining: 0 },
     resumeOk: options.resumeOk ?? true,
     resumeBodies: [] as unknown[],
+    cancelResponse: options.cancelResponse ?? { cancelled_recipients: 1 },
+    cancelOk: options.cancelOk ?? true,
+    cancelReject: false,
+    cancelCalls: 0,
+    queueGets: 0,
   }
 
   const supabase = createSupabaseMock({
@@ -136,7 +150,16 @@ function setup(options: SetupOptions = {}) {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/whatsapp/broadcast/bc-1/queue') {
+        state.queueGets++
         return jsonResponse(state.queue)
+      }
+      if (url === '/api/whatsapp/broadcast/bc-1/cancel') {
+        state.cancelCalls++
+        if (state.cancelReject) throw new Error('offline')
+        if (!state.cancelOk) {
+          return jsonResponse({ error: 'already running' }, 409)
+        }
+        return jsonResponse(state.cancelResponse)
       }
       if (url === '/api/whatsapp/broadcast/bc-1/resume') {
         state.resumeBodies.push(JSON.parse(String(init?.body ?? '{}')))
@@ -181,6 +204,7 @@ describe('BroadcastDetailPage', () => {
     expect(screen.queryByText(/@lid/)).toBeNull()
     expect(screen.getByText('Recipient blocked')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Export CSV' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Cancel broadcast/ })).toBeNull()
   })
 
   it('shows not-found state and returns to the broadcasts list when loading fails', async () => {
@@ -221,17 +245,21 @@ describe('BroadcastDetailPage', () => {
 
   it('exports recipients to a CSV using display-safe contact values', async () => {
     setup()
-    const createObjectURL = vi.fn((_blob: Blob) => 'blob:csv')
+    const blobs: Blob[] = []
+    const createObjectURL = vi.fn((blob: Blob) => {
+      blobs.push(blob)
+      return 'blob:csv'
+    })
     const revokeObjectURL = vi.fn()
     const originalCreate = URL.createObjectURL
     const originalRevoke = URL.revokeObjectURL
     URL.createObjectURL = createObjectURL
     URL.revokeObjectURL = revokeObjectURL
-    let clicked: HTMLAnchorElement | null = null
+    const clickedAnchors: HTMLAnchorElement[] = []
     const clickSpy = vi
       .spyOn(HTMLAnchorElement.prototype, 'click')
       .mockImplementation(function (this: HTMLAnchorElement) {
-        clicked = this
+        clickedAnchors.push(this)
       })
 
     try {
@@ -240,15 +268,14 @@ describe('BroadcastDetailPage', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }))
 
       expect(createObjectURL).toHaveBeenCalledTimes(1)
-      const blob = createObjectURL.mock.calls[0][0]
-      const csv = await blob.text()
+      const csv = await blobs[0].text()
       expect(csv).toContain('"Contact","Phone","Status","Sent","Delivered","Read","Error"')
       expect(csv).toContain('"Ada Lovelace","+15550001111","sent"')
       expect(csv).toContain('"@sweta_wa","@sweta_wa","failed"')
       expect(csv).toContain('"Recipient blocked"')
       expect(csv).not.toContain('@lid')
-      expect(clicked).not.toBeNull()
-      expect(clicked!.download).toBe('broadcast-summer-promo-bc-1.csv')
+      expect(clickedAnchors).toHaveLength(1)
+      expect(clickedAnchors[0].download).toBe('broadcast-summer-promo-bc-1.csv')
       expect(revokeObjectURL).toHaveBeenCalledWith('blob:csv')
     } finally {
       clickSpy.mockRestore()
@@ -413,5 +440,135 @@ describe('BroadcastDetailPage', () => {
       expect(mocks.toastError).toHaveBeenCalledWith('Failed to delete: permission denied'),
     )
     expect(mocks.push).not.toHaveBeenCalled()
+  })
+
+  it('cancels a broadcast after inline confirmation and refreshes the page', async () => {
+    const { state } = setup({
+      broadcast: broadcast({ status: 'sending', total_recipients: 2 }),
+      recipients: [
+        recipient({ id: 'r1', status: 'pending' }),
+        recipient({ id: 'r2', status: 'failed', contact_id: 'c2' }),
+      ],
+      cancelResponse: { cancelled_recipients: 1 },
+    })
+    renderWithIntl(<BroadcastDetailPage />)
+
+    const cancelButton = await screen.findByRole('button', { name: /Cancel broadcast/ })
+    expect(cancelButton.getAttribute('title')).toBe(
+      'Stop this broadcast and cancel pending recipients',
+    )
+    const getsBefore = state.queueGets
+    fireEvent.click(cancelButton)
+
+    const dialog = await screen.findByRole('alertdialog', { name: 'Cancel broadcast' })
+    expect(
+      within(dialog).getByText(
+        '1 pending recipient will not be messaged. This cannot be undone.',
+      ),
+    ).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('alertdialog', { name: 'Cancel broadcast' })).toBeNull(),
+    )
+    expect(state.cancelCalls).toBe(0)
+
+    fireEvent.click(screen.getByRole('button', { name: /Cancel broadcast/ }))
+    fireEvent.click(
+      within(await screen.findByRole('alertdialog', { name: 'Cancel broadcast' })).getByRole(
+        'button',
+        { name: 'Yes, cancel' },
+      ),
+    )
+
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(
+        'Broadcast cancelled. 1 pending recipient was not sent.',
+      ),
+    )
+    expect(state.cancelCalls).toBe(1)
+    const cancelCall = vi
+      .mocked(fetch)
+      .mock.calls.find(([url]) => String(url) === '/api/whatsapp/broadcast/bc-1/cancel')
+    expect(cancelCall![1]?.method).toBe('POST')
+    await waitFor(() => expect(state.queueGets).toBeGreaterThan(getsBefore))
+    expect(
+      screen.queryByRole('alertdialog', { name: 'Cancel broadcast' }),
+    ).toBeNull()
+  })
+
+  it('handles already-cancelled responses and cancel failures', async () => {
+    const { state } = setup({
+      broadcast: broadcast({ status: 'scheduled' }),
+      recipients: [recipient({ id: 'r1', status: 'sent' })],
+      cancelResponse: { already_cancelled: true },
+    })
+    renderWithIntl(<BroadcastDetailPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /Cancel broadcast/ }))
+    let dialog = await screen.findByRole('alertdialog', { name: 'Cancel broadcast' })
+    expect(
+      within(dialog).getByText(
+        'This broadcast will be marked cancelled. This cannot be undone.',
+      ),
+    ).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, cancel' }))
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(
+        'This broadcast was already cancelled.',
+      ),
+    )
+
+    state.cancelOk = false
+    fireEvent.click(screen.getByRole('button', { name: /Cancel broadcast/ }))
+    dialog = await screen.findByRole('alertdialog', { name: 'Cancel broadcast' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, cancel' }))
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        'Could not cancel: already running',
+      ),
+    )
+    expect(screen.getByRole('alertdialog', { name: 'Cancel broadcast' })).toBeTruthy()
+
+    state.cancelReject = true
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, cancel' }))
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith('Could not cancel: offline'),
+    )
+    expect(state.cancelCalls).toBe(3)
+  })
+
+  it('renders a terminal cancelled broadcast with a notice and no cancel/resume controls', async () => {
+    setup({
+      broadcast: broadcast({ status: 'cancelled' }),
+      recipients: [
+        recipient({ id: 'r1', status: 'cancelled' }),
+        recipient({ id: 'r2', status: 'sent', contact_id: 'c2' }),
+      ],
+      queue: {
+        provider: 'baileys',
+        queue: { queued: 2, processing: 1, sent: 5, failed: 0, cancelled: 1, total: 8 },
+        pending_recipients: 0,
+        done: false,
+        stale: false,
+      },
+    })
+    renderWithIntl(<BroadcastDetailPage />)
+
+    expect(
+      await screen.findByText('This broadcast was cancelled. 1 recipient was not sent.'),
+    ).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Cancel broadcast/ })).toBeNull()
+    expect(screen.queryByText('Sending in the background')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Force resume/ })).toBeNull()
+    expect(screen.queryByText('Some recipients need another attempt')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Resume sending/ })).toBeNull()
+    expect((screen.getByRole('button', { name: 'Delete' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    )
+    expect(screen.getAllByText('Cancelled').length).toBeGreaterThanOrEqual(1)
+
+    fireEvent.click(screen.getByRole('button', { name: /All statuses/ }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Cancelled' }))
+    expect(await screen.findByText('Recipients (1 of 2)')).toBeTruthy()
   })
 })

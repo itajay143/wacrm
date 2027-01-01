@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { act, fireEvent, renderWithIntl, screen, waitFor } from '@/test/dom'
+import { act, fireEvent, renderWithIntl, screen } from '@/test/dom'
 import type { DashboardOverview } from '@/lib/dashboard/overview'
 import type { ActivityItem } from '@/lib/dashboard/types'
 import DashboardPage from './page'
@@ -172,7 +172,7 @@ function overview(overrides: Partial<DashboardOverview> = {}): DashboardOverview
           name: 'Offline',
           avatarUrl: null,
           role: 'agent',
-          presence: 'offline',
+          presence: null,
           lastSeenAt: null,
           open: 0,
           replies: 0,

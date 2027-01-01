@@ -69,8 +69,8 @@ function StatefulStep3({
   initialHeaderText?: string
   initialButtonParams?: Record<number, string>
   initialHeaderMediaUrl?: string
-  onNext?: ReturnType<typeof vi.fn>
-  onBack?: ReturnType<typeof vi.fn>
+  onNext?: () => void
+  onBack?: () => void
 }) {
   const [variables, setVariables] = useState(initialVariables)
   const [headerMediaUrl, setHeaderMediaUrl] = useState(initialHeaderMediaUrl)

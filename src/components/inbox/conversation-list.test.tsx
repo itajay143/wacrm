@@ -122,14 +122,14 @@ describe('ConversationList', () => {
         id: 'conv-bsuid',
         contact: makeContact({
           id: 'c-bsuid',
-          name: null,
+          name: undefined,
           phone: '',
           wa_user_id: 'US.1349120865',
         }),
       }),
       makeConversation({
         id: 'conv-unknown',
-        contact: makeContact({ id: 'c-unknown', name: null, phone: '' }),
+        contact: makeContact({ id: 'c-unknown', name: undefined, phone: '' }),
         unread_count: 4,
       }),
     ]

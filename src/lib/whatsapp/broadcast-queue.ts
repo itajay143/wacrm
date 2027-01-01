@@ -64,6 +64,19 @@ export const QUEUE_STATUSES = [
 ] as const;
 export type QueueStatus = (typeof QUEUE_STATUSES)[number];
 
+/**
+ * Recipient statuses that already reached a terminal outcome for this
+ * pass. A retry pass must never mint a fresh queue row for one of these
+ * — the recipient would be messaged a second time.
+ */
+const FINISHED_RECIPIENT_STATUSES = new Set([
+  'sent',
+  'delivered',
+  'read',
+  'replied',
+  'cancelled',
+]);
+
 /** Thrown by the queue helpers; routes map `code`/`status`. */
 export class BroadcastQueueError extends Error {
   readonly code: string;
@@ -308,10 +321,53 @@ export async function enqueueBroadcastRecipients(
   // (`sent`) is a dead end: the worker's recipient update was lost, and
   // the idempotency key would skip it forever. Retry passes
   // (`resetRecipientsToPending`) get a fresh key so the row is actually
-  // re-enqueued.
+  // re-enqueued — unless the worker already finished the recipient
+  // between planning and this call (in-flight row completed as `sent`).
+  // Minting a fresh key for a sent/delivered/read/replied recipient
+  // would message them twice.
+  const finishedRecipientIds = new Set<string>();
+  if (input.resetRecipientsToPending) {
+    for (const item of baseItems) {
+      if (
+        existingByKey.get(item.key)?.status === 'sent' &&
+        item.recipient.recipientRowId
+      ) {
+        finishedRecipientIds.add(item.recipient.recipientRowId);
+      }
+    }
+  }
+  const finishedRecipients = new Set<string>();
+  if (finishedRecipientIds.size > 0) {
+    for (const ids of chunk([...finishedRecipientIds], IN_CHUNK_SIZE)) {
+      let recipientQuery = db
+        .from('broadcast_recipients')
+        .select('id, status')
+        .in('id', ids);
+      if (input.broadcastId) {
+        recipientQuery = recipientQuery.eq('broadcast_id', input.broadcastId);
+      }
+      const { data, error } = await recipientQuery;
+      if (error) {
+        throw new BroadcastQueueError(
+          'internal',
+          `Failed to read broadcast recipients: ${error.message}`,
+          500,
+        );
+      }
+      for (const row of (data ?? []) as Array<{ id: string; status?: string }>) {
+        if (row.status && FINISHED_RECIPIENT_STATUSES.has(row.status)) {
+          finishedRecipients.add(row.id);
+        }
+      }
+    }
+  }
   const items = baseItems.map((item) => {
     const existing = existingByKey.get(item.key);
     if (existing?.status === 'sent' && input.resetRecipientsToPending) {
+      const recipientId = item.recipient.recipientRowId;
+      if (recipientId && finishedRecipients.has(recipientId)) {
+        return item;
+      }
       const freshKey = `${item.key}:retry:${crypto.randomUUID()}`;
       return {
         ...item,
@@ -798,10 +854,19 @@ export async function getBroadcastQueueStatus(
 }
 
 /**
- * Cancel every queued/processing queue row for one broadcast, scoped to
- * the account, so a force-resume can re-enqueue the recipients with a
- * fresh key. Used when the worker appears gone (stale rows) and the
- * campaign would otherwise be stuck forever.
+ * Cancel every queued queue row for one broadcast, scoped to the
+ * account, so a force-resume can re-enqueue those recipients. Used when
+ * the worker appears gone (stale rows) and the campaign would otherwise
+ * be stuck forever.
+ *
+ * `processing` rows are deliberately left alone: a worker may still
+ * have a send in flight for that row, and the completion RPC matches on
+ * `lease_owner` (the same reason `cancel_broadcast` keeps it). Nulling
+ * the lease would make the worker's successful send unrecordable while
+ * the requeued row goes out again — a duplicate WhatsApp message. A
+ * processing row whose worker really died is reclaimed by
+ * `claim_whatsapp_outbound_queue` once its lease expires, and
+ * `enqueueBroadcastRecipients` skips it until then.
  */
 export async function cancelActiveBroadcastQueueRows(
   db: SupabaseClient,
@@ -813,7 +878,7 @@ export async function cancelActiveBroadcastQueueRows(
     .select('id')
     .eq('account_id', accountId)
     .eq('broadcast_id', broadcastId)
-    .in('status', ['queued', 'processing']);
+    .eq('status', 'queued');
   if (selectError) {
     throw new BroadcastQueueError(
       'internal',

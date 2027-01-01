@@ -102,9 +102,10 @@ behave exactly as before.
 - **Broadcast queue** (Phase 4): `broadcast-queue.ts` enqueues
   recipients into `whatsapp_outbound_queue` for `baileys` accounts;
   `POST /api/whatsapp/broadcast` and `/resume` return `202` with queued
-  counts; `POST/GET /api/whatsapp/broadcast/{id}/queue` re-queues
-  failed/cancelled recipients and reports progress; the wizard hook and
-  detail page poll queue status. Cloud API accounts keep the existing
+  counts; `POST/GET /api/whatsapp/broadcast/{id}/queue` enqueues the
+  broadcast's pending recipients and reports progress (failed/cancelled
+  recipients re-queue through `/resume`); the wizard hook and detail
+  page poll queue status. Cloud API accounts keep the existing
   browser/Meta path.
 - **Provider-aware 24-hour guardrail** (Phase 4): `session-window.ts`,
   per-account `whatsapp_config.enforce_24h_window` (default enforced)
@@ -140,12 +141,14 @@ behave exactly as before.
   WhatsApp Web key id), templates resolve from the account's library
   (Meta-approved for Cloud API, locally stored for WhatsApp Web), the
   24-hour window is a product guardrail and WhatsApp Web broadcasts are
-  paced by the worker queue. Endpoints, field names, envelopes, webhook
-  events and MCP tool names/arguments/return shapes are unchanged.
+  queued for the worker's paced queue (template dispatch completes with
+  the wiring pass). Endpoints, field names, envelopes, webhook events
+  and MCP tool names/arguments/return shapes are unchanged.
 - Pinned `baileys` 7.4.0, `qrcode` 1.5.4 and `pg` 8.23.1; CI audits
   production dependencies. Added `esbuild` as a dev dependency for the
-  worker bundle. CI also audits the published `mcp-server` package's
-  production dependencies.
+  worker bundle, and CI now builds that bundle (`npm run worker:build`).
+  CI also audits the published `mcp-server` package's production
+  dependencies.
 - Session status polling has its own rate limit (120/min) and new
   translations in `en`, `es`, `ko` and `pt` cover the provider switch,
   QR/session states, local templates, broadcast queue, 24-hour guardrail

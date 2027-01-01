@@ -7,15 +7,16 @@
 > repository. The Cloud API remains the default and every existing
 > account keeps working unchanged.
 >
-> **Wiring status:** text send/receive, reactions and typing work end to
-> end over WhatsApp Web. The media persistence, status/receipt, template
-> rendering and interactive helpers are implemented and unit-tested, but
-> the post-merge wiring pass still has to connect them to the worker's
-> event normalizer / outbound queue and to `transport-baileys.ts`
-> (see [Wiring status](#wiring-status-after-phases-14)). Until that
-> lands, media, template and interactive sends over Baileys fail with a
-> typed `baileys_unsupported` (501) error rather than silently falling
-> back to Meta.
+> **Wiring status:** text send/receive, outbound reactions and typing
+> work end to end over WhatsApp Web. Inbound reactions/receipts, media
+> persistence, template rendering and interactive helpers are implemented
+> and unit-tested, but the post-merge wiring pass still has to connect
+> them to the worker's event normalizer / outbound queue and to
+> `transport-baileys.ts` (see
+> [Wiring status](#wiring-status-after-phases-14)). Until that lands,
+> media, template and interactive sends over Baileys fail with a typed
+> `baileys_unsupported` (501) error rather than silently falling back to
+> Meta.
 
 wacrm can run a WhatsApp number through the **official Meta Cloud API**
 (`provider = 'cloud_api'`, default) or through **WhatsApp Web via
@@ -189,8 +190,10 @@ replica only** (with a startup warning and a DB lease).
   payloads (rendered template snapshot, sanitized params, idempotency
   key) and writes `whatsapp_outbound_queue` rows. For `baileys` accounts
   `POST /api/whatsapp/broadcast` and `/resume` enqueue recipients and
-  return `202`; `POST/GET /api/whatsapp/broadcast/{id}/queue` re-queues
-  failed/cancelled recipients and reports progress; the wizard hook and
+  return `202` (`/resume` with scope `failed` / `cancelled` re-queues
+  those recipients); `POST /api/whatsapp/broadcast/{id}/queue` enqueues
+  the broadcast's pending recipients (idempotent, capped per call) and
+  `GET` reports queue depth and recipient counts; the wizard hook and
   broadcast detail page poll the queue instead of driving browser
   batches. Cloud API accounts keep the existing browser/Meta path.
   `src/app/api/whatsapp/provider` exposes `{provider, local_templates,
@@ -330,9 +333,12 @@ mappings, message secrets). Losing it forces a new QR pairing; leaking it
 lets someone impersonate the session.
 
 - **Primary:** Baileys' official Postgres auth store (`pg`) in the
-  dedicated `whatsapp_auth` schema and `wacrm_worker` role, reached
-  through `SUPABASE_DB_URL`. The schema is not exposed through PostgREST;
-  only the worker role can use it. The worker connects with
+  dedicated `whatsapp_auth` schema, reached through `SUPABASE_DB_URL`.
+  Migration 077 creates the schema, revokes it from `PUBLIC`, `anon`
+  and `authenticated` (so PostgREST never exposes it), and grants
+  `USAGE, CREATE` to a restricted `wacrm_worker` role — created
+  `NOLOGIN`, so connect with a login role that is a member of it (or
+  the role in `SUPABASE_DB_URL`). The worker connects with
   `options: -c search_path=<schema>`.
 - **Alternative** (when no direct Postgres role is available): a custom
   Supabase service-role store in `whatsapp_auth_creds` /
@@ -426,7 +432,8 @@ lease lost to another worker stops the local session.
   live in `baileys-interactive.ts`, producing the same
   `interactive_reply_id` / `content_text` the Cloud API webhook
   produces so flows `collect_input`, automations `wait_for_reply` and
-  the inbox render unchanged.
+  the inbox render unchanged once wired into the worker normalizer
+  (see [Wiring status](#wiring-status-after-phases-14)).
 - **24-hour guardrail.** WhatsApp Web has no Meta-enforced
   customer-service window; wacrm keeps its existing 24-hour timer and
   template gate as a configurable product guardrail for both providers
@@ -442,7 +449,9 @@ lease lost to another worker stops the local session.
   MIME allow-list, readable placeholder + `error_*` columns on failure).
   `mirror_inbound_media` remains a Cloud API toggle; the Baileys path
   always stores the file and serves it through the existing
-  `/api/media/...` proxy.
+  `/api/media/...` proxy. The downloader is implemented and unit-tested;
+  the worker's text-only event normalizer starts calling it in the
+  wiring pass (see [Wiring status](#wiring-status-after-phases-14)).
 
 ## Broadcasts over the queue
 
@@ -452,9 +461,11 @@ For `baileys` accounts the browser no longer drives batches:
   `POST /api/whatsapp/broadcast/{id}/resume` enqueue the recipients into
   `whatsapp_outbound_queue` (idempotency key
   `broadcast:<broadcastId>:<recipientId>`) and return `202` with queued
-  counts. `POST /api/whatsapp/broadcast/{id}/queue` re-queues
-  failed/cancelled recipients; `GET` returns queue depth and recipient
-  counts.
+  counts. `POST /api/whatsapp/broadcast/{id}/queue` enqueues the
+  broadcast's pending recipients (idempotent, capped per call;
+  un-sendable phones are stamped failed); `GET` returns queue depth and
+  recipient counts. Re-queuing failed or cancelled recipients goes
+  through `/resume` with `scope: 'failed' | 'cancelled'`.
 - The worker's outbound queue claims rows with a lease, paces per
   account (`WHATSAPP_SEND_RATE_PER_SEC` / `WHATSAPP_SEND_BURST`),
   retries retryable failures with exponential backoff and fails
@@ -486,10 +497,10 @@ post-merge wiring pass before they work end to end on a live number:
 4. **Worker session** — expose the matching `sendMedia` / template /
    interactive primitives on `BaileysSession`.
 
-Everything else — pairing, text send/receive, reactions, typing,
-identity write-back, local template CRUD/UI, the 24-hour guardrail, the
-app-side broadcast enqueue/polling, and the Cloud API paths — is wired
-today.
+Everything else — pairing, text send/receive, outbound reactions and
+typing, identity write-back, local template CRUD/UI, the 24-hour
+guardrail, the app-side broadcast enqueue/polling, and the Cloud API
+paths — is wired today.
 
 ## Manual verification checklist (live deployment)
 
@@ -561,9 +572,10 @@ applied and a real WhatsApp number; they are not covered by CI.
 ## Verification and rollout
 
 - **Automated:** `npm test` (unit/route/SQL-adjacent tests), `npm run
-  typecheck`, `npm run lint`, `npm run build`, the CI **Dependency
-  audit (production)** job (root app + `mcp-server`), and the
-  `supabase/ci/*.sql` checks run by the Migrations workflow.
+  typecheck`, `npm run lint`, `npm run build`, `npm run worker:build`
+  (the esbuild worker bundle), the CI **Dependency audit (production)**
+  job (root app + `mcp-server`), and the `supabase/ci/*.sql` checks run
+  by the Migrations workflow.
 - **Live verification harness:** `npm run verify:whatsapp-web` checks
   app/worker health, schema facts for migrations `075`–`081`, per-account
   session status and an optional guarded API v1 smoke send. See

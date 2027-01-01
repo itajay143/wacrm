@@ -51,10 +51,9 @@ export const OPTIONAL_AUTH_TABLES = [
 
 // Migrations 075-081 of the migration plan. `required` checks fail when
 // the version is not recorded; `expected` checks warn (Phase 3/4 may not
-// be deployed yet); `conditional` (077) records the auth-state objects —
-// the Postgres auth store's schema is created by 077 and its tables by
-// Baileys at runtime, so a missing 077 is reported as a note rather than
-// a hard failure (the schema probes above are authoritative).
+// be deployed yet). 077 is required because both auth-store backends need
+// it (schema `whatsapp_auth` + encrypted fallback tables); without it the
+// worker has nowhere to persist paired credentials.
 export const MIGRATION_EXPECTATIONS = [
   {
     version: '075',
@@ -71,7 +70,7 @@ export const MIGRATION_EXPECTATIONS = [
   {
     version: '077',
     file: '077_whatsapp_auth_state.sql',
-    requirement: 'conditional',
+    requirement: 'required',
     description: 'auth-state schema + encrypted fallback tables',
   },
   {
@@ -154,7 +153,9 @@ Environment (names only — never commit values):
 
 Exit codes: 0 = no failed checks, 1 = at least one check failed, 2 = usage error.
 Read-only unless --smoke is passed; --smoke sends exactly one tagged text
-message to WACRM_SMOKE_TO and never deletes anything.`;
+message to WACRM_SMOKE_TO (the 24-hour window must be open for that
+contact, or the guardrail disabled for the test account) and never
+deletes anything.`;
 
 // ------------------------------------------------------------
 // Pure helpers (exported for unit tests)
@@ -544,6 +545,10 @@ export function hintForSendError(code) {
       return 'Configure the account under Settings → WhatsApp and confirm whatsapp_config.provider.';
     case 'whatsapp_provider_unavailable':
       return 'The account is on Baileys but the worker/transport is unreachable — check WHATSAPP_WORKER_URL, WHATSAPP_WORKER_SECRET and worker /health.';
+    case 'whatsapp_not_connected':
+      return 'The Baileys session is not connected — pair the number in Settings → WhatsApp (or wait for the worker to reconnect) and re-run.';
+    case 'window_expired':
+      return 'The 24-hour customer-service window is closed: have the test phone message the business first, or disable the guardrail for this test account (enforce_24h_window=false) / set WHATSAPP_ENFORCE_24H_WINDOW=false.';
     case 'meta_error':
       return 'Meta rejected the send — check the Cloud API credentials or whether the account should be on baileys.';
     default:

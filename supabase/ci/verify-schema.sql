@@ -12,6 +12,8 @@
 -- build the schema", not a spec of it — asserting every column here
 -- would just be the migrations restated in a second place, drifting.
 DO $$
+DECLARE
+  v_table TEXT;
 BEGIN
   -- The core tables, from 001.
   IF to_regclass('public.messages') IS NULL THEN
@@ -564,6 +566,117 @@ BEGIN
     RAISE EXCEPTION
       'complete_whatsapp_outbound_queue_broadcast grants are wrong — migration 084 did not apply';
   END IF;
+
+  -- 076/077/078 constraint + role + account-link assertions (GAP-56).
+  IF coalesce(pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'whatsapp_sessions_provider_check'
+          AND conrelid = 'public.whatsapp_sessions'::regclass)
+     ), '') NOT LIKE '%baileys%'
+     OR coalesce(pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'whatsapp_sessions_provider_check'
+          AND conrelid = 'public.whatsapp_sessions'::regclass)
+     ), '') NOT LIKE '%cloud_api%' THEN
+    RAISE EXCEPTION
+      'whatsapp_sessions_provider_check is missing providers — migration 076 did not apply';
+  END IF;
+
+  IF coalesce(pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'whatsapp_session_commands_type_check'
+          AND conrelid = 'public.whatsapp_session_commands'::regclass)
+     ), '') NOT LIKE '%connect%'
+     OR coalesce(pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'whatsapp_session_commands_type_check'
+          AND conrelid = 'public.whatsapp_session_commands'::regclass)
+     ), '') NOT LIKE '%restart%' THEN
+    RAISE EXCEPTION
+      'whatsapp_session_commands_type_check is missing command types — migration 078 did not apply';
+  END IF;
+
+  IF coalesce(pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'whatsapp_session_commands_status_check'
+          AND conrelid = 'public.whatsapp_session_commands'::regclass)
+     ), '') NOT LIKE '%processing%'
+     OR coalesce(pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'whatsapp_session_commands_status_check'
+          AND conrelid = 'public.whatsapp_session_commands'::regclass)
+     ), '') NOT LIKE '%failed%' THEN
+    RAISE EXCEPTION
+      'whatsapp_session_commands_status_check is missing statuses — migration 078 did not apply';
+  END IF;
+
+  IF coalesce(pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'whatsapp_outbound_queue_kind_check'
+          AND conrelid = 'public.whatsapp_outbound_queue'::regclass)
+     ), '') NOT LIKE '%template%'
+     OR coalesce(pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'whatsapp_outbound_queue_kind_check'
+          AND conrelid = 'public.whatsapp_outbound_queue'::regclass)
+     ), '') NOT LIKE '%reaction%' THEN
+    RAISE EXCEPTION
+      'whatsapp_outbound_queue_kind_check is missing kinds — migration 078 did not apply';
+  END IF;
+
+  IF coalesce(pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'whatsapp_outbound_queue_status_check'
+          AND conrelid = 'public.whatsapp_outbound_queue'::regclass)
+     ), '') NOT LIKE '%cancelled%'
+     OR coalesce(pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'whatsapp_outbound_queue_status_check'
+          AND conrelid = 'public.whatsapp_outbound_queue'::regclass)
+     ), '') NOT LIKE '%processing%' THEN
+    RAISE EXCEPTION
+      'whatsapp_outbound_queue_status_check is missing statuses — migration 078 did not apply';
+  END IF;
+
+  IF coalesce(pg_get_constraintdef(
+       (SELECT oid FROM pg_constraint
+        WHERE conname = 'whatsapp_outbound_queue_attempts_check'
+          AND conrelid = 'public.whatsapp_outbound_queue'::regclass)
+     ), '') NOT LIKE '%attempts >= 0%' THEN
+    RAISE EXCEPTION
+      'whatsapp_outbound_queue_attempts_check is missing — migration 078 did not apply';
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'wacrm_worker') THEN
+    RAISE EXCEPTION
+      'wacrm_worker role is missing — migration 077 did not create it';
+  END IF;
+  IF NOT has_schema_privilege('wacrm_worker', 'whatsapp_auth', 'USAGE')
+     OR NOT has_schema_privilege('wacrm_worker', 'whatsapp_auth', 'CREATE') THEN
+    RAISE EXCEPTION
+      'wacrm_worker lacks USAGE/CREATE on schema whatsapp_auth — migration 077 grants are wrong';
+  END IF;
+
+  -- The five account-scoped WhatsApp tables must stay linked to accounts.
+  FOREACH v_table IN ARRAY ARRAY[
+    'whatsapp_sessions',
+    'whatsapp_session_commands',
+    'whatsapp_outbound_queue',
+    'whatsapp_auth_creds',
+    'whatsapp_auth_keys'
+  ]
+  LOOP
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_constraint c
+      WHERE c.contype = 'f'
+        AND c.conrelid = ('public.' || v_table)::regclass
+        AND c.confrelid = 'public.accounts'::regclass
+        AND pg_get_constraintdef(c.oid) LIKE '%account_id%REFERENCES accounts(id)%'
+    ) THEN
+      RAISE EXCEPTION
+        'public.% has no account_id foreign key to accounts', v_table;
+    END IF;
+  END LOOP;
 
   RAISE NOTICE 'schema verification passed';
 END

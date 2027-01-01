@@ -318,8 +318,8 @@ describe('pure helpers', () => {
     expect(
       findMissingMigrations(['075', '076', '078', '080']).filter(
         (m) => m.requirement === 'required'
-      )
-    ).toEqual([]);
+      ).map((m) => m.version)
+    ).toEqual(['077']);
   });
 
   it('classifies PostgREST probe responses', () => {
@@ -350,6 +350,8 @@ describe('pure helpers', () => {
       'WHATSAPP_WORKER_URL'
     );
     expect(hintForSendError('forbidden')).toContain('messages:send');
+    expect(hintForSendError('window_expired')).toContain('24-hour');
+    expect(hintForSendError('whatsapp_not_connected')).toContain('Settings');
     expect(hintForSendError('something_else')).toBeUndefined();
   });
 
@@ -847,6 +849,26 @@ describe('runVerification — read-only checks', () => {
     expect(check.detail).toContain('076');
   });
 
+  it('fails db.migrations when the auth-state migration 077 is missing', async () => {
+    const { fetchImpl } = makeFetch(healthyHandler);
+    const dbProbe = makeDbProbe({
+      migrations: async () => ({
+        available: true,
+        versions: ['075', '076', '078', '079', '080', '081'],
+      }),
+    });
+    const result = await runVerification({
+      env: HEALTHY_ENV,
+      fetchImpl,
+      dbProbe,
+      log: () => {},
+    });
+    const check = checkById(result, 'db.migrations');
+    expect(check.status).toBe('fail');
+    expect(check.detail).toContain('077');
+    expect(result.ok).toBe(false);
+  });
+
   it('warns when only Phase 3/4 migrations are missing', async () => {
     const { fetchImpl } = makeFetch(healthyHandler);
     const dbProbe = makeDbProbe({
@@ -1261,6 +1283,44 @@ describe('runVerification — guarded API v1 smoke test', () => {
     expect(check.detail).toContain('whatsapp_provider_unavailable');
     expect(check.hint).toContain('WHATSAPP_WORKER_URL');
     expect(result.ok).toBe(false);
+  });
+
+  it('explains a 24-hour guardrail rejection with an actionable hint', async () => {
+    const { fetchImpl } = makeFetch((call) => {
+      if (call.method === 'POST') {
+        return jsonResponse(403, {
+          error: {
+            code: 'window_expired',
+            message:
+              'The 24-hour customer service window has expired — send a template to reopen the conversation.',
+          },
+        });
+      }
+      if (call.url.endsWith('/api/v1/me')) {
+        return jsonResponse(200, {
+          data: {
+            account: { id: 'acc-web', name: 'Acme' },
+            key: {
+              id: 'key-1',
+              scopes: ['messages:send', 'messages:read', 'conversations:read'],
+            },
+          },
+        });
+      }
+      return healthyHandler(call);
+    });
+    const result = await runVerification({
+      options: { ...parseOptions(['--smoke']) },
+      env: SMOKE_ENV,
+      fetchImpl,
+      dbProbe: makeDbProbe(),
+      log: () => {},
+    });
+    const check = checkById(result, 'smoke.send');
+    expect(check.status).toBe('fail');
+    expect(check.detail).toContain('window_expired');
+    expect(check.hint).toContain('24-hour');
+    expect(check.hint).toContain('enforce_24h_window');
   });
 
   it('fails smoke.receive when no inbound reply arrives before the deadline', async () => {

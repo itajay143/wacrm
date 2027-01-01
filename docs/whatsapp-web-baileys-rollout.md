@@ -176,15 +176,15 @@ See §10.
 Apply every migration before restarting on the new build. All are
 additive and idempotent:
 
-| Migration                            | Adds                                                                                                                     | Phase |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ | ----- |
-| `075_whatsapp_provider.sql`          | `whatsapp_config.provider` (default `cloud_api`), nullable Meta fields, partial unique index, member `SELECT (provider)` | 1     |
-| `076_whatsapp_sessions.sql`          | `whatsapp_sessions` state/lease table + claim/renew/release RPCs                                                         | 2     |
-| `077_whatsapp_auth_state.sql`        | `whatsapp_auth` schema + `wacrm_worker` role, encrypted `whatsapp_auth_creds` / `whatsapp_auth_keys` tables              | 2     |
-| `078_whatsapp_commands_queue.sql`    | `whatsapp_session_commands` + `whatsapp_outbound_queue`                                                                  | 2     |
-| `079_whatsapp_templates_local.sql`   | local-template support on `message_templates`                                                                            | 4     |
-| `080_messages_provider_key.sql`      | `messages.provider`, `messages.whatsapp_message_key` + index                                                             | 1     |
-| `081_contacts_whatsapp_identity.sql` | contact JID/LID identity columns (if Phase 3 uses them)                                                                  | 3     |
+| Migration                          | Adds                                                                                                                     | Phase |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----- |
+| `075_whatsapp_provider.sql`        | `whatsapp_config.provider` (default `cloud_api`), nullable Meta fields, partial unique index, member `SELECT (provider)` | 1     |
+| `076_whatsapp_sessions.sql`        | `whatsapp_sessions` state/lease table + claim/renew/release RPCs                                                         | 2     |
+| `077_whatsapp_auth_state.sql`      | `whatsapp_auth` schema + `wacrm_worker` role, encrypted `whatsapp_auth_creds` / `whatsapp_auth_keys` tables              | 2     |
+| `078_whatsapp_commands_queue.sql`  | `whatsapp_session_commands` + `whatsapp_outbound_queue`                                                                  | 2     |
+| `079_whatsapp_templates_local.sql` | local-template support on `message_templates`                                                                            | 4     |
+| `080_messages_provider_key.sql`    | `messages.provider`, `messages.whatsapp_message_key` + index                                                             | 1     |
+| `081_contacts_jid_lid.sql`         | contacts JID/LID identity columns (`wa_jid` / `wa_lid`)                                                                  | 3     |
 
 Apply with the Supabase CLI (`supabase db push`) or your normal
 migration pipeline. Verify with the harness (`db.provider_columns`,
@@ -209,9 +209,10 @@ select exists(select 1 from information_schema.schemata where schema_name = 'wha
        to_regclass('public.whatsapp_auth_keys') as auth_keys;
 ```
 
-> **Note:** exact filenames for `079` and `081` depend on the Phase 3/4
-> implementations — see §12 Integration notes. Version numbers are what
-> the harness checks.
+> **Note:** `081` (`081_contacts_jid_lid.sql`, Phase 3) is merged on
+> fork main; `079` (`079_whatsapp_templates_local.sql`) lands with Phase
+> 4 — see §12 Integration notes. Version numbers are what the harness
+> checks, so the checks work even if a filename changes.
 
 ### 3.2 Environment variables
 
@@ -1116,8 +1117,10 @@ and then reconciled against Phase 2 as merged into fork main
 Still to reconcile after the remaining phases merge:
 
 7. **Migration 079 (local templates) and 081 (contacts JID/LID)** —
-   confirm the actual filenames and schema changes (Phase 4/3); the
-   harness checks versions `079`/`081` as warnings until deployed.
+   `081_contacts_jid_lid.sql` is merged on fork main (Phase 3);
+   `079_whatsapp_templates_local.sql` lands with Phase 4. The harness
+   checks versions `079`/`081` as warnings until deployed (filename
+   constants updated to match).
 8. **Broadcast pacing / queue env names** — Phase 2 defines
    `WHATSAPP_SEND_RATE_PER_SEC` (default 1) and `WHATSAPP_SEND_BURST`
    (default 3); Phase 4 may add queue-specific settings — update §3.2

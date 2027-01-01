@@ -93,7 +93,7 @@ export const MIGRATION_EXPECTATIONS = [
   },
   {
     version: '081',
-    file: '081_contacts_whatsapp_identity.sql',
+    file: '081_contacts_jid_lid.sql',
     requirement: 'expected',
     description: 'contacts JID/LID identity',
   },

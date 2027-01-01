@@ -244,29 +244,72 @@ describe('createBroadcast atomicity (#370)', () => {
 // that already delivered hundreds.
 // ============================================================
 
+interface StatusWrites {
+  update?: Record<string, unknown>;
+  filters?: Record<string, unknown>;
+}
+
 function statusDb(
   counts: Record<string, number>,
   total: number,
-  writes: { update?: Record<string, unknown> },
+  writes: StatusWrites,
+  opts: { broadcastStatus?: string; broadcastAccountId?: string } = {},
 ) {
+  const broadcastAccountId = opts.broadcastAccountId ?? 'acct-1';
+  const broadcastStatus = opts.broadcastStatus ?? 'sending';
   return {
     from(table: string) {
-      let status: string | null = null;
+      const eqFilters: Record<string, unknown> = {};
+      let updating = false;
       const b: Record<string, unknown> = {
         select: () => b,
         eq: (col: string, val: unknown) => {
-          if (col === 'status') status = val as string;
+          eqFilters[col] = val;
           return b;
         },
         update: (row: Record<string, unknown>) => {
+          updating = true;
           if (table === 'broadcasts') writes.update = row;
           return b;
         },
-        then: (resolve: (r: { count: number; error: null }) => unknown) =>
-          resolve({
-            count: status === null ? total : (counts[status] ?? 0),
+        maybeSingle: async () => {
+          if (table !== 'broadcasts') return { data: null, error: null };
+          if (
+            eqFilters.id !== 'b-1' ||
+            eqFilters.account_id !== broadcastAccountId
+          ) {
+            return { data: null, error: null };
+          }
+          return {
+            data: { id: 'b-1', status: broadcastStatus },
             error: null,
-          }),
+          };
+        },
+        then: (resolve: (r: unknown) => unknown) => {
+          if (table === 'broadcasts') {
+            if (updating) {
+              writes.filters = { ...eqFilters };
+              const matches =
+                eqFilters.id === 'b-1' &&
+                eqFilters.account_id === broadcastAccountId &&
+                eqFilters.status === broadcastStatus &&
+                broadcastStatus === 'sending';
+              return resolve({
+                data: matches ? [{ id: 'b-1' }] : [],
+                error: null,
+              });
+            }
+            return resolve({ data: null, count: 0, error: null });
+          }
+          const statusFilter = eqFilters.status as string | undefined;
+          return resolve({
+            count:
+              statusFilter === undefined
+                ? total
+                : (counts[statusFilter] ?? 0),
+            error: null,
+          });
+        },
       };
       return b;
     },
@@ -275,25 +318,31 @@ function statusDb(
 
 describe('finalizeBroadcastStatus', () => {
   it('leaves a capped pass in "sending" while recipients are still pending', async () => {
-    const writes: { update?: Record<string, unknown> } = {};
-    await finalizeBroadcastStatus(statusDb({ pending: 25 }, 1025, writes), 'b-1');
+    const writes: StatusWrites = {};
+    await finalizeBroadcastStatus(
+      statusDb({ pending: 25 }, 1025, writes),
+      'acct-1',
+      'b-1',
+    );
     // No write at all — the UI keeps offering Resume.
     expect(writes.update).toBeUndefined();
   });
 
   it('marks a fully-failed broadcast failed', async () => {
-    const writes: { update?: Record<string, unknown> } = {};
+    const writes: StatusWrites = {};
     await finalizeBroadcastStatus(
       statusDb({ pending: 0, failed: 10 }, 10, writes),
+      'acct-1',
       'b-1',
     );
     expect(writes.update?.status).toBe('failed');
   });
 
   it('marks a partially-failed broadcast sent', async () => {
-    const writes: { update?: Record<string, unknown> } = {};
+    const writes: StatusWrites = {};
     await finalizeBroadcastStatus(
       statusDb({ pending: 0, failed: 3 }, 10, writes),
+      'acct-1',
       'b-1',
     );
     // 7 people got the message; failed_count carries the other 3.
@@ -301,41 +350,57 @@ describe('finalizeBroadcastStatus', () => {
   });
 
   it('does not condemn a campaign whose resume pass sent nothing new', async () => {
-    const writes: { update?: Record<string, unknown> } = {};
+    const writes: StatusWrites = {};
     // 800 delivered on the original pass, the 200-recipient resume all
     // failed. Pre-fix this wrote 'failed' off a pass-local counter.
     await finalizeBroadcastStatus(
       statusDb({ pending: 0, failed: 200 }, 1000, writes),
+      'acct-1',
       'b-1',
     );
     expect(writes.update?.status).toBe('sent');
   });
 
-  it('only updates broadcasts still in sending, so cancelled/terminal statuses are never overwritten', async () => {
-    const filters: Record<string, unknown> = {};
-    let update: Record<string, unknown> | undefined;
-    const db = {
-      from(table: string) {
-        const b: Record<string, unknown> = {
-          select: () => b,
-          update: (row: Record<string, unknown>) => {
-            if (table === 'broadcasts') update = row;
-            return b;
-          },
-          eq: (col: string, val: unknown) => {
-            if (table === 'broadcasts') filters[col] = val;
-            return b;
-          },
-          then: (resolve: (r: { count: number; error: null }) => unknown) =>
-            resolve({ count: 0, error: null }),
-        };
-        return b;
-      },
-    } as unknown as SupabaseClient;
+  it('filters the update by account and sending status', async () => {
+    const writes: StatusWrites = {};
+    const result = await finalizeBroadcastStatus(
+      statusDb({ pending: 0, failed: 0 }, 2, writes),
+      'acct-1',
+      'b-1',
+    );
+    expect(result).toBe(true);
+    expect(writes.update?.status).toBe('sent');
+    expect(writes.filters).toEqual({
+      id: 'b-1',
+      account_id: 'acct-1',
+      status: 'sending',
+    });
+  });
 
-    await finalizeBroadcastStatus(db, 'b-1');
-    expect(update?.status).toBe('sent');
-    expect(filters).toEqual({ id: 'b-1', status: 'sending' });
+  it('rejects finalization for a broadcast owned by another account', async () => {
+    const writes: StatusWrites = {};
+    const result = await finalizeBroadcastStatus(
+      statusDb({ pending: 0, failed: 0 }, 2, writes, {
+        broadcastAccountId: 'acct-2',
+      }),
+      'acct-1',
+      'b-1',
+    );
+    expect(result).toBe(false);
+    expect(writes.update).toBeUndefined();
+  });
+
+  it('does not overwrite a cancelled broadcast', async () => {
+    const writes: StatusWrites = {};
+    const result = await finalizeBroadcastStatus(
+      statusDb({ pending: 0, failed: 0 }, 2, writes, {
+        broadcastStatus: 'cancelled',
+      }),
+      'acct-1',
+      'b-1',
+    );
+    expect(result).toBe(false);
+    expect(writes.update).toBeUndefined();
   });
 });
 

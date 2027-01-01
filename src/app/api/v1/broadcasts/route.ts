@@ -95,9 +95,11 @@ export async function POST(request: Request) {
           '[api/v1/broadcasts] delivery threw:',
           err instanceof Error ? err.message : err
         );
-        await finalizeBroadcastStatus(ctx.supabase, plan.broadcastId).catch(
-          () => {}
-        );
+        await finalizeBroadcastStatus(
+          ctx.supabase,
+          ctx.accountId,
+          plan.broadcastId
+        ).catch(() => {});
       }
     });
 

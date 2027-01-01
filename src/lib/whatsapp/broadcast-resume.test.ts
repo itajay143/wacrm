@@ -303,6 +303,7 @@ function planDb(fx: PlanFixture, writes: PlanWrites = {}): SupabaseClient {
 
 const BROADCAST = {
   id: 'bc-1',
+  status: 'sending',
   template_name: 'order_update',
   template_language: 'en_US',
 };

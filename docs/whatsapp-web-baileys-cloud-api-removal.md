@@ -225,20 +225,31 @@ Pick the rollback that matches the phase:
 
 What was verified while preparing this branch (VPS-only environment):
 
-- Unit/integration suite (`npm test`), `npx tsc --noEmit`, `npm run
-  lint`, `npm run build`, `npm run worker:build`, production
-  `npm audit` all pass on the removal branch after rebasing onto fork
-  main.
-- Migration `085_whatsapp_provider_default.sql` applies on a clean
-  local Postgres 16 replay of all migrations; the updated
-  `supabase/ci/verify-schema.sql` default assertions pass.
+- Unit/integration suite (`npm test`, 233 files / 2675 tests),
+  `npx tsc --noEmit`, `npm run lint` (0 errors), `npm run build`,
+  `npm run worker:build`, production `npm audit --omit=dev
+  --audit-level=high` (0 vulnerabilities) all pass on the removal
+  branch after rebasing onto fork main.
+- All 83 migrations (including `085_whatsapp_provider_default.sql`)
+  apply on a clean local Postgres 16 replay; `supabase/ci/verify-schema.sql`,
+  `automation-loops-checks.sql`, `cross-account-links-checks.sql`,
+  `new-project-grants-{before,after}.sql` + `064`, `former-admin-checks.sql`,
+  `tenant-write-checks.sql` and `secret-columns-checks.sql` pass; a
+  second run of `085` is idempotent and the checks still pass.
 - `scripts/migrate-cloud-api-data.mjs` was exercised against local
-  Postgres with fixture rows: dry-run (no writes), apply (templates
+  Postgres 16 with fixture rows: dry-run (no writes, inventory +
+  warnings + archived-template references reported), apply (templates
   converted/archived, provider flipped, flow events backfilled,
-  verification passes), idempotent re-run (zero changes), and rollback
-  SQL restores the original rows. `scripts/backfill-legacy-media.mts`
-  was exercised with injected DB/storage/fetch deps (dry-run, apply,
-  failure isolation, rollback SQL).
+  converted-template Meta columns cleared, all verification checks
+  pass), idempotent re-run (zero changes) and rollback SQL restores the
+  original rows exactly.
+- `scripts/backfill-legacy-media.mts` was exercised against local
+  Postgres 16 with injected storage/fetch deps: dry-run (no network or
+  storage calls), apply (message media + legacy template
+  `header_media_url` rewritten in one transaction, one shared
+  download/upload per media id, failure isolation), idempotent re-run,
+  and rollback SQL restores both tables. Unit tests cover 16 cases
+  including template media and shared-cache behavior.
 
 What **cannot** be verified on this VPS and therefore gates the merge:
 

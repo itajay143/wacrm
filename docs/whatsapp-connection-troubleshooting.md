@@ -107,11 +107,11 @@ Historical Cloud API messages may still point at
 `/api/whatsapp/media/<mediaId>`. On the removal branch those load
 through the read-only compat proxy only while the account still has a
 Meta access token; run `npm run migrate:legacy-media -- --apply` before
-applying the Step 5 schema drop (`091`) to copy still-reachable files
-into `chat-media`. On the schema-drop branch `091` deletes the compat
+applying the Step 5 schema drop (`095`) to copy still-reachable files
+into `chat-media`. On the schema-drop branch `095` deletes the compat
 route/module and drops the Meta token column, so any remaining legacy
 pointers show as unavailable (404) and the backfill script refuses to
-run once `091` has been applied.
+run once `095` has been applied.
 
 ## Where the Baileys mapping lives
 

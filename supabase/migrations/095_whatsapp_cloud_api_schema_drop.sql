@@ -1,5 +1,5 @@
 -- ============================================================
--- 091_whatsapp_cloud_api_schema_drop
+-- 095_whatsapp_cloud_api_schema_drop
 --
 -- Step 5 of the WhatsApp Cloud API → WhatsApp Web (Baileys)
 -- migration: destructive schema drop of the Meta-only columns.
@@ -40,14 +40,14 @@ DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM public.whatsapp_config WHERE provider = 'cloud_api') THEN
     RAISE EXCEPTION
-      'whatsapp_config still has cloud_api rows — run npm run migrate:cloud-api-data -- --apply before migration 091';
+      'whatsapp_config still has cloud_api rows — run npm run migrate:cloud-api-data -- --apply before migration 095';
   END IF;
   IF EXISTS (
     SELECT 1 FROM public.message_templates
     WHERE source = 'meta' AND status = 'APPROVED'
   ) THEN
     RAISE EXCEPTION
-      'message_templates still has APPROVED source=meta rows — run npm run migrate:cloud-api-data -- --apply before migration 091';
+      'message_templates still has APPROVED source=meta rows — run npm run migrate:cloud-api-data -- --apply before migration 095';
   END IF;
 END $$;
 

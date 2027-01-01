@@ -172,7 +172,7 @@ inbox, and run the soak checklist in the
 on the test number before switching any customer account.
 
 Everything executable without a Docker daemon or a real phone — image
-recipe simulation, 90-migration replay + DB drills,
+recipe simulation, 91-migration replay + DB drills,
 worker/auth-store/protocol checks, embedded fallback, harness runs and
 the per-item S1–S45 status — is recorded in
 [whatsapp-web-baileys-verification.md](whatsapp-web-baileys-verification.md#local-verification-status-phase-19).

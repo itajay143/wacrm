@@ -119,7 +119,7 @@ replica only** (with a startup warning and a DB lease).
   - `094_whatsapp_provider_default.sql` — flips the defaults of
     `whatsapp_config.provider` and `messages.provider` to `baileys`
     (existing rows are converted by `npm run migrate:cloud-api-data`).
-  - `091_whatsapp_cloud_api_schema_drop.sql` (schema-drop branch only) —
+  - `095_whatsapp_cloud_api_schema_drop.sql` (schema-drop branch only) —
     drops the Meta-only columns/indexes/status CHECK and sets
     `message_templates.status` DEFAULT `APPROVED` and `source` DEFAULT
     `local`.
@@ -510,7 +510,7 @@ lease lost to another worker stops the local session.
   `PATCH`/`DELETE` edit the local row. The table, picker,
   broadcast/automation/flow/API/MCP contracts and
   `UNIQUE(account_id, name, language)` are unchanged. The Meta
-  submit/sync/approval lifecycle is removed (and `091` on the schema-drop
+  submit/sync/approval lifecycle is removed (and `095` on the schema-drop
   branch drops the Meta lifecycle columns and defaults `source` to
   `local`).
 - **Renderer.** `template-render.ts` turns a template row + params into
@@ -775,7 +775,7 @@ applied and a real WhatsApp number; they are not covered by CI.
   and the short
   [quick-start](./whatsapp-web-baileys-quickstart.md).
 - **Phase 19 local verification:** image-recipe simulation (no Docker
-  daemon on the VPS), 90-migration replay + all `supabase/ci/*.sql`
+  daemon on the VPS), 91-migration replay + all `supabase/ci/*.sql`
   checks, official Postgres auth-store round-trip, lease/queue/event/
   cache/reaction/identity/cancellation DB drills, rollback and
   backup-restore drills, worker + app↔worker protocol checks,

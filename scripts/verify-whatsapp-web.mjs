@@ -168,8 +168,8 @@ export const MIGRATION_EXPECTATIONS = [
     description: 'provider defaults flipped to baileys',
   },
   {
-    version: '091',
-    file: '091_whatsapp_cloud_api_schema_drop.sql',
+    version: '095',
+    file: '095_whatsapp_cloud_api_schema_drop.sql',
     requirement: 'required',
     description: 'Step 5 schema drop (Meta columns removed)',
   },

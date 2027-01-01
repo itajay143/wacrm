@@ -1203,7 +1203,7 @@ prepared removal branch:
 
 Prepared on the separate Step 5 schema-drop branch
 (`feat/wacr-16-cloud-api-schema-drop`, migration
-`091_whatsapp_cloud_api_schema_drop.sql`) — **do not apply or merge
+`095_whatsapp_cloud_api_schema_drop.sql`) — **do not apply or merge
 until the removal gate is satisfied**:
 
 - [x] Drop `whatsapp_config` Meta columns: `phone_number_id`, `waba_id`,

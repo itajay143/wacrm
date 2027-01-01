@@ -248,9 +248,9 @@ Pick the rollback that matches the phase:
   been stable for the retention/stability window and the backup is no
   longer needed for rollback.
 
-### Step 6 — Step 5 schema drop (`091`, schema-drop branch only)
+### Step 6 — Step 5 schema drop (`095`, schema-drop branch only)
 
-`091_whatsapp_cloud_api_schema_drop.sql` is prepared on
+`095_whatsapp_cloud_api_schema_drop.sql` is prepared on
 `feat/wacr-16-cloud-api-schema-drop` (no PR, stacked on the removal
 branch) and must only be applied after the removal gate in §4 is
 satisfied:
@@ -258,17 +258,17 @@ satisfied:
 1. Confirm `npm run migrate:cloud-api-data -- --apply` has completed
    (its verification passed) and run `npm run migrate:legacy-media --
    --apply` (or accept the reported remaining legacy rows as
-   unavailable). **Run the media backfill before 091**: 091 drops
+   unavailable). **Run the media backfill before 095**: 095 drops
    `whatsapp_config.access_token`, which the backfill needs to reach
    the Graph API, and it deletes the legacy media compat route/module.
-2. Apply `091_whatsapp_cloud_api_schema_drop.sql`. Its guard refuses
+2. Apply `095_whatsapp_cloud_api_schema_drop.sql`. Its guard refuses
    to run while any `whatsapp_config.provider = 'cloud_api'` row or
    `APPROVED` `source = 'meta'` template remains.
 3. Verify with `supabase/ci/verify-schema.sql` (asserts the Meta
    columns/indexes/status CHECK are gone and `status` defaults to
    `APPROVED` with `source` defaulting to `local`) and the other
    `supabase/ci/*.sql` checks. The migration is idempotent.
-4. After `091`, the pre-Step-5 scripts (`migrate:cloud-api-data` and
+4. After `095`, the pre-Step-5 scripts (`migrate:cloud-api-data` and
    `migrate:legacy-media`) refuse to run with a clear "already past
    Step 5" error instead of failing on missing columns.
 

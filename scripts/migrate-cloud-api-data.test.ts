@@ -30,12 +30,12 @@ const BASE_ROW = {
 }
 
 describe('assertPreSchemaDropSchema', () => {
-  it('allows the pre-091 schema with the Meta-only columns present', async () => {
+  it('allows the pre-095 schema with the Meta-only columns present', async () => {
     const client = { query: vi.fn(async () => ({ rows: [{ n: 2 }] })) }
     await expect(assertPreSchemaDropSchema(client)).resolves.toBeUndefined()
   })
 
-  it('refuses a post-091 database with a clear message', async () => {
+  it('refuses a post-095 database with a clear message', async () => {
     const client = { query: vi.fn(async () => ({ rows: [{ n: 0 }] })) }
     await expect(assertPreSchemaDropSchema(client)).rejects.toThrow(
       /already been applied/,

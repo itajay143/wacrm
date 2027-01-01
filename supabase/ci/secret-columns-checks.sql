@@ -79,7 +79,7 @@ VALUES (
   'connected'
 );
 
--- 075/091: a Baileys row needs only provider + status (Meta columns dropped).
+-- 075/095: a Baileys row needs only provider + status (Meta columns dropped).
 INSERT INTO public.whatsapp_config (account_id, user_id, provider, status)
 VALUES (
   current_setting('ci.baileys_account')::UUID,

@@ -63,13 +63,13 @@ stability).
   text header (093), parallel worker shutdown/command reclaim and the
   Phase 21 dead-code/i18n cleanup.
 - **Step 5 (separate branch, not in this PR):**
-  `supabase/migrations/091_whatsapp_cloud_api_schema_drop.sql` drops the
+  `supabase/migrations/095_whatsapp_cloud_api_schema_drop.sql` drops the
   Meta-only columns/indexes and template status CHECK (guarded against
   unmigrated `cloud_api` / `APPROVED` meta rows), sets
   `message_templates.status` default to `APPROVED` and `source` default
   to `local`, deletes the legacy media compat route/module, and updates
   `secret-rotation.ts` + `supabase/ci` checks. The pre-Step-5 migration
-  scripts refuse to run after `091` with a clear message.
+  scripts refuse to run after `095` with a clear message.
 
 WhatsApp Web (Baileys) provider — a per-account alternative to the Meta
 Cloud API: worker service, QR pairing, shared inbound pipeline, identity,

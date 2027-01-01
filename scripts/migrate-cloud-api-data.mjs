@@ -26,7 +26,7 @@
  * Re-running is a no-op (idempotent).
  *
  * Pre-Step-5 only: the script needs the Meta-only columns dropped by
- * `091_whatsapp_cloud_api_schema_drop.sql`. If that schema drop has
+ * `095_whatsapp_cloud_api_schema_drop.sql`. If that schema drop has
  * already been applied it exits with a clear "already past Step 5"
  * error instead of failing on missing columns.
  *
@@ -45,8 +45,8 @@ const LEGACY_MEDIA_PREFIX = '/api/whatsapp/media/'
 const MEDIA_RETENTION_DAYS = 30
 
 /**
- * Refuse to run once the Step 5 schema drop (091) has removed the
- * Meta-only columns this pre-091 migration reads. Keeps post-Step-5
+ * Refuse to run once the Step 5 schema drop (095) has removed the
+ * Meta-only columns this pre-095 migration reads. Keeps post-Step-5
  * operator runs from failing with raw "column does not exist" SQL.
  */
 export async function assertPreSchemaDropSchema(client) {
@@ -59,7 +59,7 @@ export async function assertPreSchemaDropSchema(client) {
   `)
   if (!rows?.[0] || Number(rows[0].n) < 2) {
     throw new Error(
-      'Step 5 schema drop (091_whatsapp_cloud_api_schema_drop.sql) has already been applied — migrate:cloud-api-data is a pre-Step-5 script; nothing to migrate.',
+      'Step 5 schema drop (095_whatsapp_cloud_api_schema_drop.sql) has already been applied — migrate:cloud-api-data is a pre-Step-5 script; nothing to migrate.',
     )
   }
 }

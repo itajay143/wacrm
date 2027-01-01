@@ -12,12 +12,12 @@ import {
 } from './backfill-legacy-media.mts'
 
 describe('assertPreSchemaDropSchema', () => {
-  it('allows the pre-091 schema with the access token column present', async () => {
+  it('allows the pre-095 schema with the access token column present', async () => {
     const db = { query: vi.fn(async () => ({ rows: [{ n: 1 }] })) }
     await expect(assertPreSchemaDropSchema(db)).resolves.toBeUndefined()
   })
 
-  it('refuses a post-091 database with a clear message', async () => {
+  it('refuses a post-095 database with a clear message', async () => {
     const db = { query: vi.fn(async () => ({ rows: [{ n: 0 }] })) }
     await expect(assertPreSchemaDropSchema(db)).rejects.toThrow(
       /already been applied/,

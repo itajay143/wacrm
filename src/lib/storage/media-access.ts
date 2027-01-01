@@ -1,6 +1,11 @@
 import { supabaseAdmin } from "@/lib/flows/admin-client";
 import { getT } from "@/lib/i18n/translate";
-import { parseMediaUrl, type MediaBucket, type MediaOwner } from "./media-ref";
+import {
+  parseMediaUrl,
+  type MediaBucket,
+  type MediaObjectRef,
+  type MediaOwner,
+} from "./media-ref";
 
 const t = getT("LibErrors");
 
@@ -82,4 +87,84 @@ export async function resolveMetaMediaLink(
     signedForMeta.delete(signedForMeta.keys().next().value!);
   }
   return signed;
+}
+
+/** Downloaded bytes of a stored `chat-media` object (Baileys outbound media). */
+export interface StoredMediaObject {
+  bucket: MediaBucket;
+  path: string;
+  buffer: Buffer;
+  contentType: string | null;
+}
+
+export interface StoredMediaAccessDeps
+  extends Pick<MediaAccessDeps, "accountIdForUser"> {
+  downloadObject?(
+    bucket: MediaBucket,
+    path: string,
+  ): Promise<{ data: Buffer | Uint8Array; contentType?: string | null } | null>;
+}
+
+export const adminStoredMediaDeps: Required<
+  Pick<StoredMediaAccessDeps, "accountIdForUser" | "downloadObject">
+> = {
+  accountIdForUser: adminMediaAccessDeps.accountIdForUser,
+  async downloadObject(bucket, path) {
+    const { data, error } = await supabaseAdmin()
+      .storage.from(bucket)
+      .download(path);
+    if (error || !data) return null;
+    const buffer = Buffer.from(await data.arrayBuffer());
+    return { data: buffer, contentType: data.type ?? null };
+  },
+};
+
+/**
+ * Validate that a stored media link (`/api/media/<bucket>/account-…/…`
+ * or a legacy public storage URL) belongs to `accountId` and return its
+ * bucket + path. Returns null for links that are not stored media (e.g.
+ * an external `https://` URL), and throws `MediaAccessError` when the
+ * object belongs to another account.
+ *
+ * Meta sends still use `resolveMetaMediaLink` (short-lived signed URL);
+ * this is the WhatsApp Web path, where the worker hands the bytes
+ * straight to Baileys.
+ */
+export async function resolveStoredMediaRef(
+  link: string,
+  accountId: string,
+  deps: Pick<MediaAccessDeps, "accountIdForUser"> = adminMediaAccessDeps,
+): Promise<MediaObjectRef | null> {
+  const ref = parseMediaUrl(link);
+  if (!ref) return null;
+  if (!(await accountOwnsMedia(ref.owner, accountId, deps))) {
+    throw new MediaAccessError(t("media.foreignObject"));
+  }
+  return ref;
+}
+
+/**
+ * Download the bytes of a stored media link for an outbound Baileys
+ * send. Returns null when `link` is not a stored object (the caller can
+ * pass the external URL through); throws `MediaAccessError` for another
+ * account's object or a failed download.
+ */
+export async function downloadStoredMedia(
+  link: string,
+  accountId: string,
+  deps: StoredMediaAccessDeps = adminStoredMediaDeps,
+): Promise<StoredMediaObject | null> {
+  const ref = await resolveStoredMediaRef(link, accountId, deps);
+  if (!ref) return null;
+  const download = deps.downloadObject ?? adminStoredMediaDeps.downloadObject;
+  const object = await download(ref.bucket, ref.path);
+  if (!object) throw new MediaAccessError(t("media.signFailed"));
+  return {
+    bucket: ref.bucket,
+    path: ref.path,
+    buffer: Buffer.isBuffer(object.data)
+      ? object.data
+      : Buffer.from(object.data),
+    contentType: object.contentType ?? null,
+  };
 }

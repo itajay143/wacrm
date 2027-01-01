@@ -10,6 +10,8 @@ import {
 } from '@/lib/rate-limit';
 import { getT } from '@/lib/i18n/translate';
 import {
+  reactionChatJid,
+  reactionTargetKey,
   removeBusinessReaction,
   setBusinessReaction,
 } from '@/lib/inbox/business-reaction';
@@ -54,7 +56,7 @@ export async function POST(request: Request) {
     // Resolve target message + its conversation; verify ownership.
     const { data: targetMessage, error: msgError } = await supabase
       .from('messages')
-      .select('id, message_id, conversation_id')
+      .select('id, message_id, conversation_id, sender_type, whatsapp_message_key')
       .eq('id', message_id)
       .maybeSingle();
 
@@ -73,7 +75,7 @@ export async function POST(request: Request) {
 
     const { data: conversation, error: convError } = await supabase
       .from('conversations')
-      .select('id, account_id, contact:contacts(phone, wa_user_id)')
+      .select('id, account_id, contact:contacts(phone, wa_user_id, wa_jid, wa_lid)')
       .eq('id', targetMessage.conversation_id)
       .eq('account_id', accountId)
       .maybeSingle();
@@ -114,11 +116,19 @@ export async function POST(request: Request) {
 
     const transport = await getTransport(accountId, { config });
 
+    // WhatsApp Web reactions address the target by its Baileys message
+    // key; Cloud API ignores the extra field and uses the wamid.
+    const targetKey = reactionTargetKey(
+      targetMessage,
+      reactionChatJid(targetMessage, contact),
+    );
+
     try {
       await transport.sendReaction({
         to: sendTarget.target,
         targetMessageId: targetMessage.message_id,
         emoji,
+        ...(targetKey ? { targetKey } : {}),
       });
     } catch (err) {
       const message =

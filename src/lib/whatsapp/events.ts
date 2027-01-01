@@ -68,6 +68,9 @@ export interface NormalizedInboundMessageEvent {
   errorDetails: string | null
   /** Provider id of the quoted message, when this is a swipe-reply. */
   replyToProviderMessageId?: string | null
+  /** Sender of the quoted message (`contextInfo.participant`), when the
+   *  provider supplies it (Baileys); null/absent for Cloud API. */
+  replyToParticipant?: string | null
   /** Click-to-WhatsApp referral payload (Meta); captured first-touch. */
   referral?: unknown
   raw?: unknown

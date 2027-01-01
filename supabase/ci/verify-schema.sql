@@ -479,6 +479,34 @@ BEGIN
     RAISE EXCEPTION 'whatsapp command/queue RPC grants/definer settings are wrong — migration 078';
   END IF;
 
+  -- 081: WhatsApp Web contact identity columns + partial unique indexes.
+  IF (
+    SELECT COUNT(*) FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'contacts'
+      AND column_name IN ('wa_jid', 'wa_lid')
+  ) <> 2 THEN
+    RAISE EXCEPTION
+      'contacts.wa_jid/wa_lid are missing — migration 081 did not apply';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_index i
+    WHERE i.indexrelid = to_regclass('public.idx_contacts_account_wa_jid')
+      AND i.indisunique
+      AND pg_get_expr(i.indpred, i.indrelid) LIKE '%wa_jid IS NOT NULL%'
+  ) THEN
+    RAISE EXCEPTION
+      'idx_contacts_account_wa_jid (partial UNIQUE) is missing — migration 081 did not apply';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_index i
+    WHERE i.indexrelid = to_regclass('public.idx_contacts_account_wa_lid')
+      AND i.indisunique
+      AND pg_get_expr(i.indpred, i.indrelid) LIKE '%wa_lid IS NOT NULL%'
+  ) THEN
+    RAISE EXCEPTION
+      'idx_contacts_account_wa_lid (partial UNIQUE) is missing — migration 081 did not apply';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

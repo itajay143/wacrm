@@ -41,6 +41,8 @@ export interface SendTextInput {
   text: string
   /** Provider id of the message being replied to. */
   contextMessageId?: string
+  /** Baileys key of the message being replied to (quote preview). */
+  contextKey?: ProviderMessageKey
 }
 
 export interface SendMediaInput {
@@ -51,6 +53,7 @@ export interface SendMediaInput {
   caption?: string
   filename?: string
   contextMessageId?: string
+  contextKey?: ProviderMessageKey
 }
 
 export interface SendTemplateInput {
@@ -62,6 +65,7 @@ export interface SendTemplateInput {
   messageParams?: SendTimeParams
   params?: string[]
   contextMessageId?: string
+  contextKey?: ProviderMessageKey
 }
 
 export interface SendInteractiveButtonsInput {
@@ -71,6 +75,7 @@ export interface SendInteractiveButtonsInput {
   footerText?: string
   buttons: InteractiveButton[]
   contextMessageId?: string
+  contextKey?: ProviderMessageKey
 }
 
 export interface SendInteractiveListInput {
@@ -81,6 +86,7 @@ export interface SendInteractiveListInput {
   footerText?: string
   sections: InteractiveListSection[]
   contextMessageId?: string
+  contextKey?: ProviderMessageKey
 }
 
 export interface SendReactionInput {
@@ -89,6 +95,8 @@ export interface SendReactionInput {
   targetMessageId: string
   /** Single emoji, or '' to remove the reaction. */
   emoji: string
+  /** Baileys key of the target message (remoteJid/id/fromMe). */
+  targetKey?: ProviderMessageKey
 }
 
 export interface SendTypingInput {

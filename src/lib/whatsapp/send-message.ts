@@ -42,7 +42,8 @@ import {
   phoneVariants,
   isRecipientNotAllowedError,
 } from '@/lib/whatsapp/phone-utils';
-import { resolveContactSendTarget } from '@/lib/whatsapp/wa-identity';
+import { resolveBaileysSendTarget, resolveContactSendTarget } from '@/lib/whatsapp/wa-identity';
+import { buildQuotedProviderKey } from '@/lib/whatsapp/message-keys';
 import { applyPendingMessageStatuses } from '@/lib/whatsapp/message-status-sync';
 import type { MessageTemplate } from '@/types';
 import {
@@ -312,10 +313,11 @@ export async function sendMessageToConversation(
   // belong to this same conversation — otherwise a caller could quote
   // messages they can't see by guessing UUIDs.
   let contextMessageId: string | undefined;
+  let contextKey: ProviderMessageKey | undefined;
   if (replyToMessageId) {
     const { data: parent, error: parentError } = await db
       .from('messages')
-      .select('message_id, conversation_id')
+      .select('message_id, conversation_id, sender_type, whatsapp_message_key')
       .eq('id', replyToMessageId)
       .eq('conversation_id', conversationId)
       .maybeSingle();
@@ -333,6 +335,13 @@ export async function sendMessageToConversation(
       );
     } else {
       contextMessageId = parent.message_id;
+      // WhatsApp Web quotes address the parent by its Baileys message
+      // key; Cloud API ignores this field and uses contextMessageId.
+      contextKey =
+        buildQuotedProviderKey(
+          parent,
+          resolveBaileysSendTarget(contact)?.jid ?? null
+        ) ?? undefined;
     }
   }
 
@@ -371,6 +380,7 @@ export async function sendMessageToConversation(
         messageParams: templateMessageParams ?? undefined,
         params: templateParams || [],
         contextMessageId,
+        contextKey,
       });
     }
     if (isMediaKind) {
@@ -382,6 +392,7 @@ export async function sendMessageToConversation(
         caption: contentText || undefined,
         filename: filename || undefined,
         contextMessageId,
+        contextKey,
       });
     }
     if (messageType === 'interactive') {
@@ -394,6 +405,7 @@ export async function sendMessageToConversation(
           footerText: p.footer || undefined,
           buttons: p.buttons,
           contextMessageId,
+          contextKey,
         });
       }
       return transport.sendInteractiveList({
@@ -404,12 +416,14 @@ export async function sendMessageToConversation(
         footerText: p.footer || undefined,
         sections: p.sections,
         contextMessageId,
+        contextKey,
       });
     }
     return transport.sendText({
       to: phone,
       text: contentText!,
       contextMessageId,
+      contextKey,
     });
   };
 

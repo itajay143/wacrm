@@ -2,10 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   __resetSignedMediaCache,
   accountOwnsMedia,
+  downloadStoredMedia,
   MediaAccessError,
   META_MEDIA_URL_TTL_SECONDS,
   resolveMetaMediaLink,
+  resolveStoredMediaRef,
   type MediaAccessDeps,
+  type StoredMediaAccessDeps,
 } from "./media-access";
 
 const ACCOUNT = "11111111-2222-3333-4444-555555555555";
@@ -112,6 +115,96 @@ describe("resolveMetaMediaLink", () => {
     d.signObject.mockResolvedValueOnce(null);
     await expect(
       resolveMetaMediaLink(`/api/media/chat-media/account-${ACCOUNT}/missing.png`, ACCOUNT, d),
+    ).rejects.toBeInstanceOf(MediaAccessError);
+  });
+});
+
+function storedDeps(
+  downloadObject: NonNullable<StoredMediaAccessDeps["downloadObject"]>,
+): StoredMediaAccessDeps {
+  return {
+    accountIdForUser: async (userId) =>
+      userId === TEAMMATE ? ACCOUNT : userId === STRANGER ? OTHER : null,
+    downloadObject,
+  };
+}
+
+describe("resolveStoredMediaRef", () => {
+  it("returns the bucket/path for the account's own stored media", async () => {
+    const ref = await resolveStoredMediaRef(
+      `/api/media/chat-media/account-${ACCOUNT}/inbound/3EB0-photo.jpg`,
+      ACCOUNT,
+      deps(),
+    );
+    expect(ref).toEqual({
+      bucket: "chat-media",
+      path: `account-${ACCOUNT}/inbound/3EB0-photo.jpg`,
+      owner: { kind: "account", id: ACCOUNT },
+    });
+  });
+
+  it("returns null for links that are not stored media (external URLs)", async () => {
+    expect(
+      await resolveStoredMediaRef("https://cdn.example.com/a.png", ACCOUNT, deps()),
+    ).toBeNull();
+  });
+
+  it("refuses another account's object", async () => {
+    await expect(
+      resolveStoredMediaRef(`/api/media/chat-media/account-${OTHER}/1-a.png`, ACCOUNT, deps()),
+    ).rejects.toBeInstanceOf(MediaAccessError);
+  });
+});
+
+describe("downloadStoredMedia", () => {
+  it("downloads the account's own stored object as a Buffer", async () => {
+    const downloadObject = vi.fn(async () => ({
+      data: new Uint8Array([1, 2, 3]),
+      contentType: "image/jpeg",
+    }));
+    const result = await downloadStoredMedia(
+      `/api/media/chat-media/account-${ACCOUNT}/inbound/3EB0-photo.jpg`,
+      ACCOUNT,
+      storedDeps(downloadObject),
+    );
+    expect(downloadObject).toHaveBeenCalledWith(
+      "chat-media",
+      `account-${ACCOUNT}/inbound/3EB0-photo.jpg`,
+    );
+    expect(result?.bucket).toBe("chat-media");
+    expect(Buffer.isBuffer(result?.buffer)).toBe(true);
+    expect([...result!.buffer]).toEqual([1, 2, 3]);
+    expect(result?.contentType).toBe("image/jpeg");
+  });
+
+  it("returns null for external URLs without touching storage", async () => {
+    const downloadObject = vi.fn();
+    expect(
+      await downloadStoredMedia("https://cdn.example.com/a.png", ACCOUNT, storedDeps(downloadObject)),
+    ).toBeNull();
+    expect(downloadObject).not.toHaveBeenCalled();
+  });
+
+  it("refuses another account's object without downloading it", async () => {
+    const downloadObject = vi.fn();
+    await expect(
+      downloadStoredMedia(
+        `/api/media/chat-media/account-${OTHER}/1-a.png`,
+        ACCOUNT,
+        storedDeps(downloadObject),
+      ),
+    ).rejects.toBeInstanceOf(MediaAccessError);
+    expect(downloadObject).not.toHaveBeenCalled();
+  });
+
+  it("throws when storage cannot return the object", async () => {
+    const downloadObject = vi.fn(async () => null);
+    await expect(
+      downloadStoredMedia(
+        `/api/media/chat-media/account-${ACCOUNT}/inbound/missing.jpg`,
+        ACCOUNT,
+        storedDeps(downloadObject),
+      ),
     ).rejects.toBeInstanceOf(MediaAccessError);
   });
 });

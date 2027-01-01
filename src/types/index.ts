@@ -1,6 +1,7 @@
 import type { AccountRole } from "@/lib/auth/roles";
 import type { InteractiveMessagePayload } from "@/lib/whatsapp/interactive";
 import type { ContactReferralSource } from "@/lib/contacts/referral-source";
+import type { ProviderMessageKey, WhatsAppProvider } from "@/lib/whatsapp/events";
 
 export type {
   InteractiveMessagePayload,
@@ -116,6 +117,12 @@ export interface Contact {
   /** WhatsApp username without the leading @. Display only: usernames
    *  are user-changeable, so they must never key a contact. */
   wa_username?: string | null;
+  /** WhatsApp Web phone-number JID (`<digits>@s.whatsapp.net`), migration 081.
+   *  Set from a Baileys inbound message. */
+  wa_jid?: string | null;
+  /** WhatsApp Web LID (`<digits>@lid`), migration 081. The privacy id
+   *  WhatsApp uses instead of the phone number for LID-addressed chats. */
+  wa_lid?: string | null;
   name?: string;
   email?: string;
   company?: string;
@@ -251,6 +258,11 @@ export interface Message {
   media_type?: string | null;
   template_name?: string;
   message_id?: string;
+  /** Provider that carried this message (migration 080): cloud_api or baileys. */
+  provider?: WhatsAppProvider;
+  /** Baileys message key `{ remoteJid, id, fromMe, participant? }`
+   *  (migration 080); null for Cloud API rows. */
+  whatsapp_message_key?: ProviderMessageKey | null;
   status: MessageStatus;
   created_at: string;
   reply_to_message_id?: string;

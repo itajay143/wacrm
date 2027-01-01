@@ -198,16 +198,13 @@ describe('POST /api/whatsapp/react — WhatsApp Web (Baileys)', () => {
     expect(res.status).toBe(501)
   })
 
-  it('keeps the Cloud API error envelope for Meta failures', async () => {
-    h.config = { provider: 'cloud_api', phone_number_id: 'pn-1', access_token: 'enc' }
-    h.getTransport.mockResolvedValue({
-      provider: 'cloud_api',
-      sendReaction: h.sendReaction,
-    })
+  it('wraps unexpected transport errors in the 502 error envelope', async () => {
     h.sendReaction.mockRejectedValue(new Error('Meta down'))
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const res = await POST(request({ message_id: 'msg-1', emoji: '👍' }))
     expect(res.status).toBe(502)
-    expect(await res.json()).toEqual({ error: 'WhatsApp API error: Meta down' })
+    expect(await res.json()).toEqual({
+      error: 'Failed to send reaction: Meta down',
+    })
   })
 })

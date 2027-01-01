@@ -195,7 +195,6 @@ describe('createBroadcast — Baileys provider', () => {
       recipients: [{ to: '+14155550123', params: ['Ann'] }],
     });
     expect(plan.provider).toBe('baileys');
-    expect(plan.accessToken).toBe('');
   });
 });
 
@@ -206,8 +205,6 @@ describe('deliverBroadcast — Baileys provider', () => {
     provider: 'baileys' as const,
     templateName: 'promo',
     templateLanguage: 'en_US',
-    phoneNumberId: '',
-    accessToken: '',
     templateRow: TEMPLATE,
     planned: [
       { recipientRowId: 'r-1', phone: '14155550123', params: ['Ann'] },
@@ -335,7 +332,6 @@ describe('planBroadcastResume — Baileys provider', () => {
       'pending',
     );
     expect(plan.provider).toBe('baileys');
-    expect(plan.accessToken).toBe('');
   });
 
   it('refuses to resume a Baileys broadcast whose template row is gone', async () => {

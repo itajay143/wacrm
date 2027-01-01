@@ -32,7 +32,11 @@ vi.mock('./admin-client', () => ({
               error: null,
             }
           }
-          if (table === 'conversations') return { data: { id: 'cv-1' }, error: null }
+          if (table === 'conversations')
+            return {
+              data: { id: 'cv-1', last_inbound_at: new Date().toISOString() },
+              error: null,
+            }
           return { data: null, error: null }
         },
         single: async () => {
@@ -82,6 +86,7 @@ const BASE_ROW = {
   category: 'Utility',
   language: 'en_US',
   body_text: 'Your order {{1}} ships on {{2}}',
+  source: 'local',
   created_at: '2026-01-01T00:00:00Z',
 }
 

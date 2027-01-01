@@ -21,7 +21,6 @@ describe('baileysHealthFromRow', () => {
       state: 'disconnected',
       displayPhoneNumber: null,
       quality: 'UNKNOWN',
-      limit: null,
       provider: 'baileys',
     });
     expect(health.session?.status).toBe('disconnected');
@@ -41,7 +40,6 @@ describe('baileysHealthFromRow', () => {
       state: 'connected',
       displayPhoneNumber: '+15551230000',
       quality: 'GREEN',
-      limit: null,
       provider: 'baileys',
       session: {
         status: 'connected',

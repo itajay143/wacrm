@@ -73,7 +73,7 @@ vi.mock('./admin-client', () => ({
   }),
 }));
 
-import { engineSendTemplate, engineSendText } from './meta-send';
+import { engineSendTemplate, engineSendText } from './engine-send';
 
 const ARGS = {
   accountId: 'acct-1',

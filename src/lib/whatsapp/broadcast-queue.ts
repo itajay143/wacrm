@@ -549,8 +549,7 @@ export async function enqueuePendingBroadcastRecipients(
     db,
     params.accountId,
     broadcast.template_name,
-    broadcast.template_language,
-    'baileys'
+    broadcast.template_language
   );
   if (resolved.malformed) {
     throw new BroadcastQueueError(

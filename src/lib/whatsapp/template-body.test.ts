@@ -19,6 +19,7 @@ function row(over: Partial<MessageTemplate>): MessageTemplate {
     category: 'Utility',
     language: 'en_US',
     body_text: 'Your order {{1}} ships on {{2}}',
+    source: 'local',
     created_at: '2026-01-01T00:00:00Z',
     ...over,
   } as MessageTemplate;
@@ -177,7 +178,9 @@ describe('resolveTemplateRow', () => {
 
   it('reports a row that matched by name but fails the shape guard', async () => {
     const resolved = await resolveTemplateRow(
-      dbReturning([{ id: 'tpl-1', language: 'en_US' /* no body_text */ }]),
+      dbReturning([
+        { id: 'tpl-1', language: 'en_US', source: 'local' /* no body_text */ },
+      ]),
       'acct-1',
       'order_update',
       'en_US'
@@ -287,7 +290,7 @@ describe('templateHeaderText', () => {
   });
 });
 
-describe('resolveTemplateRow — provider/source separation', () => {
+describe('resolveTemplateRow — local-only templates', () => {
   const localRow = row({ id: 'tpl-local', name: 'promo', source: 'local' });
   const metaRow = row({
     id: 'tpl-meta',
@@ -296,46 +299,23 @@ describe('resolveTemplateRow — provider/source separation', () => {
     meta_template_id: 'meta-1',
   });
 
-  it('returns only local rows for WhatsApp Web accounts', async () => {
-    const resolved = await resolveTemplateRow(
-      dbReturning([metaRow, localRow]),
-      'acct-1',
-      'promo',
-      'en_US',
-      'baileys'
-    );
-    expect(resolved.row?.id).toBe('tpl-local');
-  });
-
-  it('returns only Meta rows for Cloud API accounts', async () => {
-    const resolved = await resolveTemplateRow(
-      dbReturning([localRow, metaRow]),
-      'acct-1',
-      'promo',
-      'en_US',
-      'cloud_api'
-    );
-    expect(resolved.row?.id).toBe('tpl-meta');
-  });
-
-  it('treats a local-only template as missing on Cloud API', async () => {
-    const resolved = await resolveTemplateRow(
-      dbReturning([localRow]),
-      'acct-1',
-      'promo',
-      'en_US',
-      'cloud_api'
-    );
-    expect(resolved.row).toBeNull();
-  });
-
-  it('keeps the legacy all-rows lookup when no provider is supplied', async () => {
+  it('returns only local rows, ignoring archived legacy Meta rows', async () => {
     const resolved = await resolveTemplateRow(
       dbReturning([metaRow, localRow]),
       'acct-1',
       'promo',
       'en_US'
     );
-    expect(resolved.row).toBeDefined();
+    expect(resolved.row?.id).toBe('tpl-local');
+  });
+
+  it('treats a Meta-only template as missing', async () => {
+    const resolved = await resolveTemplateRow(
+      dbReturning([metaRow]),
+      'acct-1',
+      'promo',
+      'en_US'
+    );
+    expect(resolved.row).toBeNull();
   });
 });

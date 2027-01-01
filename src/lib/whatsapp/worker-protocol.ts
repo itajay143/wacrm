@@ -12,6 +12,7 @@
 import type { MessageTemplate } from '@/types'
 import type { ProviderMessageKey } from './events'
 import type { InteractiveMessagePayload } from './interactive'
+import type { ProviderSendPartResult } from './send-result'
 import type { SendTimeParams } from './template-send-builder'
 
 export const SESSION_STATUSES = [
@@ -119,15 +120,15 @@ export type WorkerSendRequest =
       contextKey?: ProviderMessageKey
     }
 
-export interface WorkerSendResult {
-  providerMessageId: string
-  key?: {
-    remoteJid: string
-    id: string
-    fromMe: boolean
-    participant?: string
-  }
-  timestamp?: number
+export type WorkerSendPartResult = ProviderSendPartResult
+
+export interface WorkerSendResult extends ProviderSendPartResult {
+  /**
+   * Every rendered part's result, in send order, when a template send
+   * produced more than one WhatsApp message. Top-level providerMessageId
+   * and key keep the first part for single-part compatibility.
+   */
+  parts?: WorkerSendPartResult[]
 }
 
 export const WORKER_ERROR_CODES = [

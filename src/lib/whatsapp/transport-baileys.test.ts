@@ -338,6 +338,56 @@ describe('createBaileysTransport', () => {
     })
   })
 
+  it('maps every part result for a multi-part template send', async () => {
+    const send = vi.fn(async () => ({
+      providerMessageId: 'PART-1',
+      key: { remoteJid: '15551230000@s.whatsapp.net', id: 'PART-1', fromMe: true },
+      timestamp: 1_700_000_200,
+      parts: [
+        {
+          providerMessageId: 'PART-1',
+          key: { remoteJid: '15551230000@s.whatsapp.net', id: 'PART-1', fromMe: true },
+          timestamp: 1_700_000_200,
+        },
+        {
+          providerMessageId: 'PART-2',
+          key: {
+            remoteJid: '15551230000@s.whatsapp.net',
+            id: 'PART-2',
+            fromMe: true,
+            participant: '1555999@s.whatsapp.net',
+          },
+          timestamp: 1_700_000_201,
+        },
+      ],
+    }))
+    const transport = createBaileysTransport({ accountId: 'acc-1', send })
+    const result = await transport.sendTemplate({
+      to: '15551230000',
+      accountId: 'acc-1',
+      templateName: 'long_promo',
+    })
+    expect(result.providerMessageId).toBe('PART-1')
+    expect(result.key?.id).toBe('PART-1')
+    expect(result.parts).toEqual([
+      {
+        providerMessageId: 'PART-1',
+        key: { remoteJid: '15551230000@s.whatsapp.net', id: 'PART-1', fromMe: true },
+        timestamp: 1_700_000_200,
+      },
+      {
+        providerMessageId: 'PART-2',
+        key: {
+          remoteJid: '15551230000@s.whatsapp.net',
+          id: 'PART-2',
+          fromMe: true,
+          participant: '1555999@s.whatsapp.net',
+        },
+        timestamp: 1_700_000_201,
+      },
+    ])
+  })
+
   it('builds interactive button and list payloads', async () => {
     const send = vi.fn(async () => ({ providerMessageId: 'OUT-I', key: { ...KEY, id: 'OUT-I' } }))
     const transport = createBaileysTransport({ accountId: 'acc-1', send })

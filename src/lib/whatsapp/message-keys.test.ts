@@ -3,9 +3,14 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   buildQuotedProviderKey,
   lookupMessageByProviderId,
+  messagePartForProviderId,
+  normalizeMessageParts,
+  normalizeProviderMessageIds,
   normalizeProviderMessageKey,
   providerKeyFromContextInfo,
   storedInteractivePayload,
+  storedMessagePartIds,
+  storedMessageParts,
 } from './message-keys'
 
 describe('normalizeProviderMessageKey', () => {
@@ -155,6 +160,10 @@ function fakeDb(rows: (log: QueryLog) => { data: unknown; error: { message: stri
           log.filters.push([col, value])
           return builder
         },
+        contains: (col: string, value: unknown) => {
+          log.filters.push([col, value])
+          return builder
+        },
         maybeSingle: async () => rows(log),
       }
       return builder
@@ -212,7 +221,7 @@ describe('lookupMessageByProviderId', () => {
     expect(
       await lookupMessageByProviderId(miss.db, { conversationId: 'c', providerMessageId: 'x' })
     ).toBeNull()
-    expect(miss.queries).toHaveLength(2)
+    expect(miss.queries).toHaveLength(3)
 
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
@@ -227,6 +236,92 @@ describe('lookupMessageByProviderId', () => {
     } finally {
       errorSpy.mockRestore()
     }
+  })
+})
+
+describe('multi-part message helpers', () => {
+  it('normalizes valid parts and drops malformed entries', () => {
+    const parts = normalizeMessageParts([
+      {
+        providerMessageId: 'PART-1',
+        key: {
+          remoteJid: '15551230000:1@c.us',
+          id: 'PART-1',
+          fromMe: true,
+        },
+        timestamp: 1700000001,
+      },
+      { providerMessageId: '' },
+      null,
+      { providerMessageId: 'PART-2' },
+    ])
+    expect(parts).toEqual([
+      {
+        providerMessageId: 'PART-1',
+        key: {
+          remoteJid: '15551230000@s.whatsapp.net',
+          id: 'PART-1',
+          fromMe: true,
+        },
+        timestamp: 1700000001,
+      },
+      { providerMessageId: 'PART-2' },
+    ])
+  })
+
+  it('stores parts and ids only for multi-part sends', () => {
+    const one = [{ providerMessageId: 'PART-1' }]
+    const two = [{ providerMessageId: 'PART-1' }, { providerMessageId: 'PART-2' }]
+    expect(storedMessageParts(one)).toBeNull()
+    expect(storedMessagePartIds(one)).toBeNull()
+    expect(storedMessageParts(two)).toEqual(two)
+    expect(storedMessagePartIds(two)).toEqual(['PART-1', 'PART-2'])
+    expect(storedMessageParts(undefined)).toBeNull()
+  })
+
+  it('finds a specific part by provider id and normalizes broadcast id arrays', () => {
+    const parts = [
+      { providerMessageId: 'PART-1' },
+      {
+        providerMessageId: 'PART-2',
+        key: { remoteJid: '15551230000@s.whatsapp.net', id: 'PART-2', fromMe: true },
+      },
+    ]
+    expect(messagePartForProviderId(parts, 'PART-2')?.key?.id).toBe('PART-2')
+    expect(messagePartForProviderId(parts, 'MISSING')).toBeNull()
+    expect(normalizeProviderMessageIds(['PART-1', ' PART-2 ', 'PART-1', '', 3])).toEqual([
+      'PART-1',
+      'PART-2',
+    ])
+    expect(normalizeProviderMessageIds(null)).toEqual([])
+  })
+
+  it('falls back to a later part in whatsapp_message_parts', async () => {
+    const { db, queries } = fakeDb((log) =>
+      log.filters[0]?.[0] === 'whatsapp_message_parts'
+        ? {
+            data: {
+              id: 'msg-3',
+              whatsapp_message_parts: [{ providerMessageId: 'PART-2' }],
+            },
+            error: null,
+          }
+        : { data: null, error: null }
+    )
+    const row = await lookupMessageByProviderId(db, {
+      conversationId: 'conv-1',
+      providerMessageId: 'PART-2',
+    })
+    expect(row).toEqual({
+      id: 'msg-3',
+      whatsapp_message_parts: [{ providerMessageId: 'PART-2' }],
+    })
+    expect(queries).toHaveLength(3)
+    expect(queries[2].filters).toEqual([
+      ['whatsapp_message_parts', [{ providerMessageId: 'PART-2' }]],
+      ['conversation_id', 'conv-1'],
+    ])
+    expect(queries[2].selected).toContain('whatsapp_message_parts')
   })
 })
 

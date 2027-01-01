@@ -7,6 +7,8 @@
  * `sock.sendMessage`, returning the Baileys message key. The key is
  * persisted on the message row (`whatsapp_message_key`, migration 080)
  * by the shared send paths so later replies/reactions can address it.
+ * Multi-part template sends also return every part's result in `parts`,
+ * persisted in `messages.whatsapp_message_parts` (migration 086).
  *
  * Covers text (quoted contextKey), media (stored bytes / guarded URL
  * fetch in the worker), templates (local `renderTemplate` parts),
@@ -20,6 +22,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ProviderMessageKey } from './events'
 import type { InteractiveMessagePayload } from './interactive'
 import type {
+  ProviderSendPartResult,
   ProviderSendResult,
   SendInteractiveButtonsInput,
   SendInteractiveListInput,
@@ -39,6 +42,7 @@ import {
 import type {
   WorkerFailure,
   WorkerSendRequest,
+  WorkerSendResult,
 } from './worker-protocol'
 
 export interface BaileysTransportErrorOptions {
@@ -200,27 +204,42 @@ export function createBaileysTransport(
     return resolved
   }
 
+  function mapKey(
+    key: NonNullable<WorkerSendResult['key']>
+  ): ProviderMessageKey {
+    const mapped: ProviderMessageKey = {
+      remoteJid: key.remoteJid,
+      id: key.id,
+      fromMe: key.fromMe,
+    }
+    if (key.participant) mapped.participant = key.participant
+    return mapped
+  }
+
+  function mapPart(part: WorkerSendResult): ProviderSendPartResult {
+    const mapped: ProviderSendPartResult = {
+      providerMessageId: part.providerMessageId,
+    }
+    if (part.key) mapped.key = mapKey(part.key)
+    if (typeof part.timestamp === 'number') mapped.timestamp = part.timestamp
+    return mapped
+  }
+
+  function mapResult(result: WorkerSendResult): ProviderSendResult {
+    const mapped: ProviderSendResult = mapPart(result)
+    if (Array.isArray(result.parts) && result.parts.length > 0) {
+      mapped.parts = result.parts.map(mapPart)
+    }
+    return mapped
+  }
+
   async function execute(request: WorkerSendRequest): Promise<ProviderSendResult> {
     try {
       const prepared =
         'to' in request
           ? { ...request, to: await resolveRecipient(request.to) }
           : request
-      const result = await send(prepared)
-      const mapped: ProviderSendResult = {
-        providerMessageId: result.providerMessageId,
-      }
-      if (result.key) {
-        const key: ProviderMessageKey = {
-          remoteJid: result.key.remoteJid,
-          id: result.key.id,
-          fromMe: result.key.fromMe,
-        }
-        if (result.key.participant) key.participant = result.key.participant
-        mapped.key = key
-      }
-      if (typeof result.timestamp === 'number') mapped.timestamp = result.timestamp
-      return mapped
+      return mapResult(await send(prepared))
     } catch (err) {
       mapWorkerError(err)
     }

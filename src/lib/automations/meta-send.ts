@@ -24,6 +24,7 @@ import {
 } from '@/lib/whatsapp/template-param-requirements'
 import { extractTemplateVariables } from '@/lib/whatsapp/template-validators'
 import type { SendTimeParams } from '@/lib/whatsapp/template-send-builder'
+import { storedMessageParts } from '@/lib/whatsapp/message-keys';
 import { supabaseAdmin } from './admin-client'
 import { getT } from '@/lib/i18n/translate'
 import {
@@ -242,6 +243,7 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
 
   const outcome = await sendWithPhoneVariants(db, recipient, attempt)
   const waMessageId = outcome.whatsappMessageId
+  const messageParts = storedMessageParts(outcome.parts)
 
   const content_type = input.kind === 'template' ? 'template' : 'text'
   // Templates persist the substituted body, same as the manual and
@@ -276,6 +278,7 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
       provider: transport.provider,
       ...(interactivePayload ? { interactive_payload: interactivePayload } : {}),
       ...(outcome.key ? { whatsapp_message_key: outcome.key } : {}),
+      ...(messageParts ? { whatsapp_message_parts: messageParts } : {}),
     },
     lastMessageText:
       input.kind === 'template'

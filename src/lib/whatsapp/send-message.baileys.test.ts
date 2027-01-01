@@ -69,6 +69,7 @@ vi.mock('@/lib/whatsapp/transport', async (importOriginal) => {
   };
 });
 
+import { applyPendingMessageStatuses } from '@/lib/whatsapp/message-status-sync';
 import { sendMessageToConversation, SendMessageError } from './send-message';
 
 function db(): SupabaseClient {
@@ -131,6 +132,7 @@ beforeEach(() => {
   h.contact = { id: 'ct-1', phone: '', wa_jid: null, wa_lid: '123456@lid' };
   h.capturedMessage = null;
   h.capturedConversation = null;
+  vi.mocked(applyPendingMessageStatuses).mockClear();
 });
 
 describe('sendMessageToConversation — WhatsApp Web (Baileys)', () => {
@@ -166,6 +168,63 @@ describe('sendMessageToConversation — WhatsApp Web (Baileys)', () => {
       provider: 'baileys',
       whatsapp_message_key: { remoteJid: '123456@lid', id: '3EB0KEY', fromMe: true },
     });
+    expect(h.capturedMessage).not.toHaveProperty('whatsapp_message_parts');
+  });
+
+  it('persists every template part key/id and applies receipts for all parts', async () => {
+    h.templateRows = [LOCAL_TEMPLATE];
+    h.sendTemplate.mockResolvedValue({
+      providerMessageId: 'PART-1',
+      key: { remoteJid: '123456@lid', id: 'PART-1', fromMe: true },
+      timestamp: 1_700_000_200,
+      parts: [
+        {
+          providerMessageId: 'PART-1',
+          key: { remoteJid: '123456@lid', id: 'PART-1', fromMe: true },
+          timestamp: 1_700_000_200,
+        },
+        {
+          providerMessageId: 'PART-2',
+          key: { remoteJid: '123456@lid', id: 'PART-2', fromMe: true },
+          timestamp: 1_700_000_201,
+        },
+      ],
+    });
+
+    await sendMessageToConversation(db(), 'acct-1', {
+      conversationId: 'cv-1',
+      messageType: 'template',
+      templateName: 'promo',
+      templateParams: ['Ada'],
+    });
+
+    expect(h.capturedMessage).toMatchObject({
+      message_id: 'PART-1',
+      whatsapp_message_key: { remoteJid: '123456@lid', id: 'PART-1', fromMe: true },
+      whatsapp_message_parts: [
+        {
+          providerMessageId: 'PART-1',
+          key: { remoteJid: '123456@lid', id: 'PART-1', fromMe: true },
+          timestamp: 1_700_000_200,
+        },
+        {
+          providerMessageId: 'PART-2',
+          key: { remoteJid: '123456@lid', id: 'PART-2', fromMe: true },
+          timestamp: 1_700_000_201,
+        },
+      ],
+    });
+    expect(applyPendingMessageStatuses).toHaveBeenCalledTimes(2);
+    expect(applyPendingMessageStatuses).toHaveBeenCalledWith(
+      expect.anything(),
+      'acct-1',
+      'PART-1'
+    );
+    expect(applyPendingMessageStatuses).toHaveBeenCalledWith(
+      expect.anything(),
+      'acct-1',
+      'PART-2'
+    );
   });
 
   it('persists the quick-reply interactive payload for a local template send', async () => {

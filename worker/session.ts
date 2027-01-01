@@ -1858,7 +1858,7 @@ export class BaileysSession {
       input.contextMessageId,
       jid
     )
-    let firstResult: WorkerSendResult | null = null
+    const results: WorkerSendResult[] = []
     for (const part of rendered.parts) {
       let result: WorkerSendResult
       try {
@@ -1892,7 +1892,7 @@ export class BaileysSession {
           result = await this.sendInteractivePayload(jid, payload, contextInfo)
         }
       } catch (err) {
-        if (!firstResult) throw err
+        if (results.length === 0) throw err
         // Earlier parts already landed on WhatsApp. Mark this as a
         // partial, non-retryable failure so callers/queues do not retry
         // the whole template and duplicate the sent part(s).
@@ -1925,12 +1925,21 @@ export class BaileysSession {
         )
       }
       contextInfo = null
-      if (!firstResult) firstResult = result
+      results.push(result)
     }
-    if (!firstResult) {
+    if (results.length === 0) {
       throw new WorkerError('bad_request', 'Template rendered no message parts')
     }
-    return firstResult
+    const firstResult = results[0]
+    if (results.length === 1) return firstResult
+    const parts = results.map((result) => ({
+      providerMessageId: result.providerMessageId,
+      ...(result.key ? { key: result.key } : {}),
+      ...(typeof result.timestamp === 'number'
+        ? { timestamp: result.timestamp }
+        : {}),
+    }))
+    return { ...firstResult, parts }
   }
 }
 

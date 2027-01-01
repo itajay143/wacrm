@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { SupabaseClient } from '@supabase/supabase-js'
 
 import type { NormalizedInboundEvent } from '../src/lib/whatsapp/events'
 import {
@@ -111,12 +112,11 @@ describe('createSupabaseInboundOutbox', () => {
   })
 
   it('throws when persistence fails', async () => {
-    const db = createFakeSupabase()
     const client = {
       from: () => ({
         upsert: async () => ({ error: { message: 'db down' } }),
       }),
-    } as unknown as typeof db.client
+    } as unknown as SupabaseClient
     const outbox = createSupabaseInboundOutbox({
       supabase: client,
       workerId: 'worker-1',

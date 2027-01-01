@@ -10,6 +10,7 @@ import {
   type Row,
   type RpcHandler,
 } from './test-helpers'
+import type { WorkerSendResult } from '../src/lib/whatsapp/worker-protocol'
 
 function queueRow(overrides: Partial<OutboundQueueRow> = {}): OutboundQueueRow {
   return {
@@ -66,8 +67,19 @@ function setup(
         if (recipient && args.p_recipient_status === 'sent') {
           recipient.status = 'sent'
           recipient.sent_at = '2023-11-14T22:13:20.000Z'
-          const resultPayload = args.p_result as { providerMessageId?: string } | null
+          const resultPayload = args.p_result as {
+            providerMessageId?: string
+            parts?: Array<{ providerMessageId?: string }>
+          } | null
           recipient.whatsapp_message_id = resultPayload?.providerMessageId ?? null
+          if (
+            Array.isArray(resultPayload?.parts) &&
+            resultPayload.parts.length > 1
+          ) {
+            recipient.whatsapp_message_ids = resultPayload.parts
+              .map((part) => part.providerMessageId)
+              .filter(Boolean)
+          }
           recipient.error_message = null
         } else if (recipient && args.p_recipient_status === 'failed') {
           recipient.status = 'failed'
@@ -78,11 +90,13 @@ function setup(
     },
   })
   const manager = {
-    send: vi.fn(async () => ({
-      providerMessageId: 'OUT-1',
-      key: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-1', fromMe: true },
-      timestamp: 1_700_000_200,
-    })),
+    send: vi.fn(
+      async (): Promise<WorkerSendResult> => ({
+        providerMessageId: 'OUT-1',
+        key: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-1', fromMe: true },
+        timestamp: 1_700_000_200,
+      })
+    ),
   }
   const { logger, lines } = testLogger('queue-test')
   const pacer = new TokenBucketPacer({
@@ -634,6 +648,45 @@ describe('OutboundQueueConsumer template rows (broadcast queue)', () => {
     expect(ctx.db.tables.broadcast_recipients[0]).toMatchObject({
       status: 'failed',
       error_message: 'template render failed',
+    })
+  })
+
+  it('persists every part id for a multi-part template result', async () => {
+    const tables = broadcastTables()
+    tables.broadcast_recipients = [tables.broadcast_recipients[0]]
+    const ctx = setup({ rows: [templateQueueRow()], tables })
+    const part1 = {
+      remoteJid: '15551230000@s.whatsapp.net',
+      id: 'OUT-1',
+      fromMe: true,
+    }
+    const part2 = {
+      remoteJid: '15551230000@s.whatsapp.net',
+      id: 'OUT-2',
+      fromMe: true,
+    }
+    ctx.manager.send.mockResolvedValueOnce({
+      providerMessageId: 'OUT-1',
+      key: part1,
+      timestamp: 1_700_000_200,
+      parts: [
+        { providerMessageId: 'OUT-1', key: part1, timestamp: 1_700_000_200 },
+        { providerMessageId: 'OUT-2', key: part2, timestamp: 1_700_000_201 },
+      ],
+    })
+    const processed = await ctx.consumer.pollOnce()
+    expect(processed).toBe(1)
+    expect(completionCalls(ctx.db)[0].p_result).toMatchObject({
+      providerMessageId: 'OUT-1',
+      parts: [
+        { providerMessageId: 'OUT-1' },
+        { providerMessageId: 'OUT-2' },
+      ],
+    })
+    expect(ctx.db.tables.broadcast_recipients[0]).toMatchObject({
+      status: 'sent',
+      whatsapp_message_id: 'OUT-1',
+      whatsapp_message_ids: ['OUT-1', 'OUT-2'],
     })
   })
 

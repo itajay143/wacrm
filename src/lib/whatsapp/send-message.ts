@@ -43,7 +43,11 @@ import {
   isRecipientNotAllowedError,
 } from '@/lib/whatsapp/phone-utils';
 import { resolveBaileysSendTarget, resolveContactSendTarget } from '@/lib/whatsapp/wa-identity';
-import { buildQuotedProviderKey } from '@/lib/whatsapp/message-keys';
+import {
+  buildQuotedProviderKey,
+  storedMessageParts,
+} from '@/lib/whatsapp/message-keys';
+import type { ProviderSendPartResult } from '@/lib/whatsapp/send-result';
 import { applyPendingMessageStatuses } from '@/lib/whatsapp/message-status-sync';
 import type { MessageTemplate } from '@/types';
 import {
@@ -480,6 +484,7 @@ export async function sendMessageToConversation(
   // straight through.
   let waMessageId = '';
   let messageKey: ProviderMessageKey | null = null;
+  let messageParts: ProviderSendPartResult[] | null = null;
   let workingPhone = sendTarget;
   try {
     // Variants only make sense for a phone number — a BSUID is opaque
@@ -492,6 +497,7 @@ export async function sendMessageToConversation(
         const result = await attempt(variant);
         waMessageId = result.providerMessageId;
         messageKey = result.key ?? null;
+        messageParts = storedMessageParts(result.parts);
         workingPhone = variant;
         lastError = null;
         break;
@@ -599,6 +605,7 @@ export async function sendMessageToConversation(
       reply_to_message_id: replyToMessageId || null,
       provider: transport.provider,
       whatsapp_message_key: messageKey,
+      ...(messageParts ? { whatsapp_message_parts: messageParts } : {}),
     })
     .select()
     .single();
@@ -612,7 +619,16 @@ export async function sendMessageToConversation(
     );
   }
 
-  await applyPendingMessageStatuses(supabaseAdmin(), accountId, waMessageId);
+  const statusIds = [
+    ...new Set(
+      [waMessageId, ...(messageParts?.map((part) => part.providerMessageId) ?? [])].filter(
+        Boolean
+      )
+    ),
+  ];
+  for (const statusId of statusIds) {
+    await applyPendingMessageStatuses(supabaseAdmin(), accountId, statusId);
+  }
 
   const lastMessageText =
     messageType === 'interactive'

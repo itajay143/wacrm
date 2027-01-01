@@ -22,6 +22,22 @@ export interface FakeSupabaseOptions {
   rpc?: RpcHandler
 }
 
+function jsonContains(actual: unknown, expected: unknown): boolean {
+  if (Array.isArray(expected)) {
+    if (!Array.isArray(actual)) return false
+    return expected.every((item) =>
+      actual.some((candidate) => jsonContains(candidate, item))
+    )
+  }
+  if (expected && typeof expected === 'object') {
+    if (!actual || typeof actual !== 'object' || Array.isArray(actual)) return false
+    return Object.entries(expected as Record<string, unknown>).every(([key, value]) =>
+      jsonContains((actual as Record<string, unknown>)[key], value)
+    )
+  }
+  return actual === expected
+}
+
 /**
  * In-memory stand-in for the service-role Supabase client: query builder
  * with select/eq/in/limit/maybeSingle/update/delete/upsert plus RPCs.
@@ -80,6 +96,11 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
       in: (col: string, vals: unknown[]) => {
         filters.push((r) => vals.includes(r[col]))
         filterPairs.push([col, vals])
+        return b
+      },
+      contains: (col: string, val: unknown) => {
+        filters.push((r) => jsonContains(r[col], val))
+        filterPairs.push([col, val])
         return b
       },
       limit: (n: number) => {

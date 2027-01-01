@@ -31,6 +31,7 @@ import {
   isRecipientNotAllowedError,
 } from '@/lib/whatsapp/phone-utils';
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body';
+import { storedMessagePartIds } from '@/lib/whatsapp/message-keys';
 import {
   enqueueBroadcastRecipients,
   type EnqueueResult,
@@ -546,6 +547,7 @@ export async function deliverBroadcast(
     }
     const variants = phoneVariants(recipient.phone);
     let sentMessageId: string | null = null;
+    let sentMessageIds: string[] | null = null;
     let lastError: string | null = null;
 
     for (const variant of variants) {
@@ -559,6 +561,7 @@ export async function deliverBroadcast(
           params: recipient.params,
         });
         sentMessageId = result.providerMessageId;
+        sentMessageIds = storedMessagePartIds(result.parts);
         lastError = null;
         break;
       } catch (error) {
@@ -576,6 +579,7 @@ export async function deliverBroadcast(
           status: 'sent',
           sent_at: new Date().toISOString(),
           whatsapp_message_id: sentMessageId,
+          ...(sentMessageIds ? { whatsapp_message_ids: sentMessageIds } : {}),
           error_message: null,
         })
         .eq('id', recipient.recipientRowId);

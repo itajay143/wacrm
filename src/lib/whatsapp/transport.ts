@@ -20,22 +20,24 @@ import { createBaileysTransport, resolveBaileysRecipient } from './transport-bai
 import { normalizeProvider } from './provider'
 import type { MetaTransportCredentials } from './transport-meta'
 import type { ProviderMessageKey, WhatsAppProvider } from './events'
+import type { ProviderSendPartResult } from './send-result'
 import type { InteractiveButton, InteractiveListSection } from './interactive'
 import type { SendTimeParams } from './template-send-builder'
 
 export type { ProviderMessageKey, WhatsAppProvider } from './events'
 export { normalizeProvider } from './provider'
 export type { MetaTransportCredentials } from './transport-meta'
+export type { ProviderSendPartResult } from './send-result'
 
 export type TransportMediaKind = 'image' | 'video' | 'document' | 'audio'
 
-export interface ProviderSendResult {
-  /** Provider-assigned message id: Meta's wamid or the Baileys key id. */
-  providerMessageId: string
-  /** Baileys message key; absent for Cloud API. */
-  key?: ProviderMessageKey
-  /** Provider timestamp, when it supplies one. */
-  timestamp?: number
+export interface ProviderSendResult extends ProviderSendPartResult {
+  /**
+   * Every rendered part's result, in send order, when a template send
+   * produced more than one WhatsApp message. Top-level providerMessageId
+   * and key keep the first part for single-part compatibility.
+   */
+  parts?: ProviderSendPartResult[]
 }
 
 export interface SendTextInput {

@@ -188,7 +188,6 @@ or button values (all fields optional):
   "body": ["A123", "Friday"],          // body variables, in order
   "headerText": "Order update",        // text-header variable
   "headerMediaUrl": "https://…",       // header media override
-  "headerMediaId": "…",                // or a provider media id
   "buttonParams": { "0": "Confirm" }   // per-button values keyed by index
 }
 ```

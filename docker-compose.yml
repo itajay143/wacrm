@@ -56,8 +56,9 @@ services:
   # optional SUPABASE_DB_URL for the official Postgres auth store).
   #
   # Opt-in Compose profile: plain `docker compose up` starts only the
-  # app, so Cloud API-only deployments never crash-loop the worker when
-  # the optional worker env vars are unset. Start it explicitly with
+  # app, so deployments that do not use WhatsApp Web never start the
+  # worker (or crash-loop on its optional env vars being unset). Start
+  # it explicitly with
   # `docker compose --env-file .env.local up -d --build app worker`
   # (or add `--profile whatsapp-web`).
   worker:

@@ -26,10 +26,11 @@ for architecture and disconnect codes see the
 
 Apply all pending migrations before restarting on the new build
 (`supabase db push` or your migration pipeline). The WhatsApp Web
-migrations are `075`–`089` (provider columns, sessions, auth state,
-commands/queue, local templates, messages key, contact identity,
-broadcast cancellation, durable inbound events, message cache, pending
-reactions, all-part template keys, queue links/kinds) and any later
+migrations are `075`–`089` and `092`–`093` (provider columns, sessions,
+auth state, commands/queue, local templates, messages key, contact
+identity, broadcast cancellation, durable inbound events, message cache,
+pending reactions, all-part template keys, queue links/kinds, dashboard
+KPI/setup fixes, resolved template text header) and any later
 file in `supabase/migrations/` — see the
 [runbook §3.1](whatsapp-web-baileys-rollout.md#31-migrations) for the
 full list. Confirm `whatsapp_config.provider`, `whatsapp_sessions`,

@@ -57,7 +57,7 @@ agreed.
 **Actions**
 
 1. Confirm the migration set is applied (see §3.1) — `075` through
-   `081`.
+   `093`.
 2. Configure app and worker environment (§3.2) and start the worker
    service (§3.3). Keep `cloud_api` as the provider for every existing
    account.
@@ -193,6 +193,8 @@ additive and idempotent:
 | `087_whatsapp_outbound_queue_links_kinds.sql` | outbound queue kinds narrowed to `text`/`template`/`reaction`, account-scoped broadcast FK + same-account link trigger, unique `broadcasts(id, account_id)` index | 15.7  |
 | `088_whatsapp_inbound_reliability.sql` | `whatsapp_inbound_events` outbox + sequence and claim/complete/release/cleanup RPCs, encrypted `whatsapp_message_cache` + cleanup RPC, `whatsapp_pending_reactions`, `redeem_invitation` guard | 15.1 / 15.2 / 15.4 |
 | `089_whatsapp_message_parts.sql`   | `messages.whatsapp_message_parts` + `broadcast_recipients.whatsapp_message_ids` (GIN-indexed), updated `complete_whatsapp_outbound_queue_broadcast` storing all part ids while preserving cancellation | 15.1 / GAP-25 |
+| `092_dashboard_overview_cancelled_and_setup.sql` | `dashboard_overview`: broadcast delivered/read KPIs include `cancelled` campaigns; `setup.whatsappConnected` is provider-aware (Baileys session vs Cloud API config status) | 20 |
+| `093_message_template_header_text.sql` | `messages.template_header_text` — resolved text-header content of an outbound template send for the Inbox bubble | 20 |
 
 Apply with the Supabase CLI (`supabase db push`) or your normal
 migration pipeline. Verify with the harness (`db.provider_columns`,
@@ -570,7 +572,7 @@ remaining blockers are in
 
 | ID  | Status                     | Local evidence / live blocker (short)                                                                                                                                                               |
 | --- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| S1  | Verified locally           | Standalone app `/api/health` 200, real worker `/health` 200/401, local PG 075–085 (+ Phase 15 migrations), harness read-only checks (app/worker/guards/schema/recovery) pass.                     |
+| S1  | Verified locally           | Standalone app `/api/health` 200, real worker `/health` 200/401, local PG 001–093 (every migration), harness read-only checks (app/worker/guards/schema/recovery) pass.                     |
 | S2  | Blocked-live               | Needs a paired WhatsApp session and a real recipient.                                                                                                                                               |
 | S3  | Partially verified locally | Harness `--smoke` against a simulated API v1 app + local PG + real worker passed send/receipt/receive/persistence.                                                                                  |
 | S4  | Blocked-live               | Worker→app event delivery verified with a status event; real inbound needs the phone.                                                                                                               |
@@ -1310,7 +1312,7 @@ sessionSummaries, queue, uptimeSeconds }`, Bearer or
    non-secret log key (`worker/logger.ts` `SAFE_KEYS`), so the
    `worker started` line shows the backend while credentials and QR
    values stay redacted.
-4. **Migrations 075–089** — all filenames verified:
+4. **Migrations 075–089, 092–093** — all filenames verified:
    `075_whatsapp_provider.sql`, `076_whatsapp_sessions.sql`,
    `077_whatsapp_auth_state.sql`, `078_whatsapp_commands_queue.sql`,
    `079_whatsapp_templates_local.sql`, `080_messages_provider_key.sql`,
@@ -1321,7 +1323,9 @@ sessionSummaries, queue, uptimeSeconds }`, Bearer or
    `086_contact_identity_map.sql`,
    `087_whatsapp_outbound_queue_links_kinds.sql`,
    `088_whatsapp_inbound_reliability.sql`,
-   `089_whatsapp_message_parts.sql`. All 87 migrations
+   `089_whatsapp_message_parts.sql`,
+   `092_dashboard_overview_cancelled_and_setup.sql`,
+   `093_message_template_header_text.sql`. All 89 migrations
    replay from a clean baseline on PostgreSQL 16; all seven
    `supabase/ci/*.sql` suites pass; the WhatsApp migrations re-run
    idempotently; columns/RPC signatures match code.

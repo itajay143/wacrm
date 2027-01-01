@@ -25,9 +25,9 @@ vars; no database container is included.
    ```
 
    The `worker` service is in the opt-in Compose profile `whatsapp-web`,
-   so plain `up` starts only `app` (Cloud API accounts need only the
-   app). Start the worker with the profile enabled, or name it
-   explicitly:
+   so plain `up` starts only `app` (accounts that do not use WhatsApp
+   Web need only the app). Start the worker with the profile enabled,
+   or name it explicitly:
 
    ```bash
    docker compose --env-file .env.local --profile whatsapp-web up --build -d

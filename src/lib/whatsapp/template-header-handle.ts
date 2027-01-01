@@ -4,7 +4,7 @@ import type { TemplatePayload } from '@/lib/whatsapp/template-validators'
 import { isDeliverableUrl } from '@/lib/webhooks/ssrf'
 import { pinnedFetch, ResponseTooLargeError } from '@/lib/webhooks/pinned-fetch'
 import { getT } from '@/lib/i18n/translate'
-import { resolveMetaMediaLink } from '@/lib/storage/media-access'
+import { resolveMetaMediaLink } from '@/lib/storage/meta-media-link'
 
 /**
  * Meta requires an `example.header_handle` (from the Resumable Upload

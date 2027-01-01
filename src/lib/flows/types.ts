@@ -316,8 +316,14 @@ export type ParsedInbound =
       kind: "text";
       /** The user's typed message body. */
       text: string;
-      /** Meta's `messages[0].id` — used for idempotency. */
+      /**
+       * Provider message id used for idempotency. `meta_message_id` is
+       * the legacy Cloud API name still carried by older callers and
+       * `flow_run_events.payload` rows; `provider_message_id` is the
+       * provider-neutral key (preferred when present).
+       */
       meta_message_id: string;
+      provider_message_id?: string;
     }
   | {
       kind: "interactive_reply";
@@ -326,6 +332,7 @@ export type ParsedInbound =
       /** The visible title of the tapped option (for logging). */
       reply_title: string;
       meta_message_id: string;
+      provider_message_id?: string;
     };
 
 export interface DispatchInboundInput {

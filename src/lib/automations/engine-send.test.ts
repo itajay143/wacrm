@@ -44,7 +44,7 @@ vi.mock('./admin-client', () => ({
   }),
 }))
 
-import { engineSendTemplate } from './meta-send'
+import { engineSendTemplate } from './engine-send'
 
 type FetchResult = { ok: boolean; json: () => Promise<unknown> }
 

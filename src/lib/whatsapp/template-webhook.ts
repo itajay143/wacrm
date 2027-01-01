@@ -38,7 +38,7 @@ import { isSignedByAccountApp, type AppBindingConfig } from './app-binding'
 import {
   clearsRejectionReason,
   templateStatusFromWebhookEvent,
-} from './template-status-normalize'
+} from './template-status-meta'
 import type { WebhookSigner } from './webhook-signature'
 import { normalizeProvider } from './transport'
 

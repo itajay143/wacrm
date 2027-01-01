@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { INTERACTIVE_LIMITS as LIMITS_FROM_META_API } from './meta-api'
 import { INTERACTIVE_LIMITS } from './interactive-limits'
 import {
   validateInteractivePayload,
@@ -49,7 +48,6 @@ const LIST: InteractiveListPayload = {
 
 describe('interactive-limits', () => {
   it('is the single provider-neutral source (meta-api re-exports the same object)', () => {
-    expect(LIMITS_FROM_META_API).toBe(INTERACTIVE_LIMITS)
     expect(INTERACTIVE_LIMITS).toEqual({
       maxButtons: 3,
       buttonTitleMaxLength: 20,

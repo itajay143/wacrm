@@ -3,7 +3,7 @@ import {
   clearsRejectionReason,
   normalizeStatus,
   templateStatusFromWebhookEvent,
-} from './template-status-normalize';
+} from './template-status-meta';
 
 describe('normalizeStatus', () => {
   it('passes through known Meta statuses verbatim', () => {

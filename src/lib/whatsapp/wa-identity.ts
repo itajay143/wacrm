@@ -32,7 +32,7 @@ import {
   normalizePhone,
   phoneFromJid,
   phonesMatch,
-  sanitizePhoneForMeta,
+  sanitizePhone,
 } from './phone-utils'
 import {
   normalizeJid,
@@ -304,7 +304,7 @@ export function resolveContactSendTarget(contact: {
   wa_jid?: string | null
   wa_lid?: string | null
 } | null | undefined): WaSendTarget | null {
-  const sanitized = sanitizePhoneForMeta(contact?.phone ?? '')
+  const sanitized = sanitizePhone(contact?.phone ?? '')
   if (isValidE164(sanitized)) return { target: sanitized, isPhone: true }
 
   const waUserId = contact?.wa_user_id?.trim()

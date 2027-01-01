@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { getTransport, normalizeProvider } from '@/lib/whatsapp/transport'
-import type { SendTimeParams } from '@/lib/whatsapp/template-send-builder'
+import type { SendTimeParams } from '@/lib/whatsapp/send-time-params'
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body'
 import { storedMessagePartIds } from '@/lib/whatsapp/message-keys'
 import {
@@ -10,12 +10,8 @@ import {
   sanitizeTemplateMessageParams,
   type EnqueueRecipient,
 } from '@/lib/whatsapp/broadcast-queue'
-import {
-  sanitizePhoneForMeta,
-  isValidE164,
-  phoneVariants,
-  isRecipientNotAllowedError,
-} from '@/lib/whatsapp/phone-utils'
+import { sanitizePhone, isValidE164, phoneVariants } from '@/lib/whatsapp/phone-utils'
+import { isRecipientNotAllowedError } from '@/lib/whatsapp/meta-phone-retry'
 import {
   checkRateLimit,
   rateLimitResponse,
@@ -269,7 +265,7 @@ export async function POST(request: Request) {
       const results: BroadcastResult[] = []
       const enqueueRecipients: EnqueueRecipient[] = []
       for (const recipient of recipients) {
-        const sanitized = sanitizePhoneForMeta(recipient.phone)
+        const sanitized = sanitizePhone(recipient.phone)
         if (!isValidE164(sanitized)) {
           results.push({
             phone: recipient.phone,
@@ -323,7 +319,7 @@ export async function POST(request: Request) {
     let failedCount = 0
 
     for (const recipient of recipients) {
-      const sanitized = sanitizePhoneForMeta(recipient.phone)
+      const sanitized = sanitizePhone(recipient.phone)
 
       if (!isValidE164(sanitized)) {
         results.push({

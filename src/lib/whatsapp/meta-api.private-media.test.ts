@@ -23,7 +23,7 @@ vi.mock("@/lib/flows/admin-client", () => ({
 }));
 
 import { sendMediaMessage, sendTemplateMessage } from "./meta-api";
-import { __resetSignedMediaCache } from "@/lib/storage/media-access";
+import { __resetSignedMediaCache } from "@/lib/storage/meta-media-link";
 
 let body: Record<string, unknown> | null = null;
 

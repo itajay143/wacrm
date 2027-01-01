@@ -1,9 +1,9 @@
 /**
- * Sanitize phone number for Meta WhatsApp API.
- * Meta requires digits only — no + prefix, no spaces, no dashes.
+ * Sanitize a phone number to digits only — no + prefix, no spaces, no
+ * dashes. WhatsApp addresses (and Meta's legacy API) use this form.
  * e.g. "+370 63949836" → "37063949836"
  */
-export function sanitizePhoneForMeta(phone: string): string {
+export function sanitizePhone(phone: string): string {
   if (!phone) return ''
   return phone.replace(/\D/g, '')
 }
@@ -103,7 +103,7 @@ export function parseInternationalPhone(raw: string | null | undefined): string 
  * Country-code lengths of 1, 2, and 3 digits are tried because we
  * don't know the user's country ahead of time.
  *
- * @param sanitized - digits-only phone number (from sanitizePhoneForMeta)
+ * @param sanitized - digits-only phone number (from sanitizePhone)
  * @returns deduplicated list of variants, original first
  */
 export function phoneVariants(sanitized: string): string[] {
@@ -137,15 +137,6 @@ export function phoneVariants(sanitized: string): string[] {
   }
 
   return [...seen]
-}
-
-/**
- * Returns true when the Meta API error indicates the recipient
- * phone number isn't in the allowed list (sandbox restriction).
- * Detected via error code 131030 or the standard error text.
- */
-export function isRecipientNotAllowedError(message: string): boolean {
-  return /131030|not in allowed list|not in the allowed list/i.test(message)
 }
 
 /**

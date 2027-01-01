@@ -552,6 +552,7 @@ describe('inbound webhook: template quick-reply buttons (#478)', () => {
           reply_id: 'YES_INTERESTED',
           reply_title: 'Yes, interested',
           meta_message_id: 'wamid.BTN1',
+          provider_message_id: 'wamid.BTN1',
         },
       }),
     )

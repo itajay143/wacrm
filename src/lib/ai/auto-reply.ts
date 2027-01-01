@@ -9,8 +9,8 @@ import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
 import {
   engineSendText,
-  loadAccountMetaCredentials,
-} from '@/lib/flows/meta-send'
+  loadAccountSendCredentials,
+} from '@/lib/flows/engine-send'
 import { getTransport } from '@/lib/whatsapp/transport'
 import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
@@ -275,7 +275,7 @@ async function showTypingIndicator(
   inboundMessageId: string,
 ): Promise<void> {
   try {
-    const credentials = await loadAccountMetaCredentials(db, accountId)
+    const credentials = await loadAccountSendCredentials(db, accountId)
     const transport = await getTransport(accountId, { credentials })
     await transport.sendTyping({ messageId: inboundMessageId })
   } catch (err) {

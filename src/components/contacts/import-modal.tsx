@@ -251,6 +251,33 @@ export function ImportModal({
           .filter((p): p is string => !!p)
       );
 
+      // Phone aliases (e.g. a secondary number preserved from a merged
+      // duplicate) also count as already existing. Best effort: older
+      // schemas without contact_identities fall back to the phone column.
+      const importPhones = [
+        ...new Set(unique.map((row) => normalizeKey(row.phone))),
+      ].filter(Boolean);
+      if (importPhones.length > 0) {
+        try {
+          for (let i = 0; i < importPhones.length; i += 100) {
+            const slice = importPhones.slice(i, i + 100);
+            const { data: aliasRows, error: aliasErr } = await supabase
+              .from('contact_identities')
+              .select('value')
+              .eq('account_id', accountId)
+              .eq('kind', 'phone')
+              .in('value', slice);
+            if (!aliasErr && Array.isArray(aliasRows)) {
+              for (const row of aliasRows as { value?: unknown }[]) {
+                if (typeof row.value === 'string') existing.add(row.value);
+              }
+            }
+          }
+        } catch {
+          // best effort
+        }
+      }
+
       const toInsert = unique.filter((row) => {
         if (existing.has(normalizeKey(row.phone))) {
           skipped++;

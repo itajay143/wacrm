@@ -185,6 +185,7 @@ additive and idempotent:
 | `079_whatsapp_templates_local.sql` | local-template support on `message_templates`                                                                            | 4     |
 | `080_messages_provider_key.sql`    | `messages.provider`, `messages.whatsapp_message_key` + index                                                             | 1     |
 | `081_contacts_jid_lid.sql`         | contacts JID/LID identity columns (`wa_jid` / `wa_lid`)                                                                  | 3     |
+| `086_contact_identity_map.sql`     | `contact_identities` aliases, `contact_lid_mappings`, `merge_contacts` RPC, identity backfill                            | 15.3  |
 
 Apply with the Supabase CLI (`supabase db push`) or your normal
 migration pipeline. Verify with the harness (`db.provider_columns`,

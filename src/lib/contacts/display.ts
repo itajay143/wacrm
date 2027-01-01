@@ -82,5 +82,13 @@ export function contactDisplayName(
   fallback = '',
 ): string {
   if (!contact) return fallback;
-  return cleanContactName(contact.name) ?? contactDisplayHandle(contact, fallback);
+  const name = cleanContactName(contact.name);
+  // A stored name equal to the contact's own routing/BSUID identity is a
+  // machine identifier, not a name — fall through to the handle chain.
+  const isIdentityValue =
+    name != null &&
+    (name === contact.wa_lid?.trim() ||
+      name === contact.wa_jid?.trim() ||
+      name === contact.wa_user_id?.trim());
+  return (!isIdentityValue ? name : null) ?? contactDisplayHandle(contact, fallback);
 }

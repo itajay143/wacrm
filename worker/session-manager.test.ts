@@ -1044,6 +1044,111 @@ describe('SessionManager.applyLidMapping', () => {
     })
   })
 
+  it('persists the LID/PN mapping even when no contact exists yet', async () => {
+    const ctx = setup({ tables: { contacts: [] } })
+    await ctx.manager.applyLidMapping('acc-1', { lid: LID, pn: PN })
+    expect(ctx.db.rpcCalls).toContainEqual({
+      name: 'record_contact_lid_mapping',
+      args: { p_account_id: 'acc-1', p_lid: LID, p_pn: PN },
+    })
+    expect(ctx.db.updates).toHaveLength(0)
+  })
+
+  it('merges a LID contact into the older phone contact when the mapping links them', async () => {
+    const ctx = setup({
+      tables: {
+        contacts: [
+          {
+            id: 'c-phone',
+            account_id: 'acc-1',
+            phone: '15551230000',
+            phone_normalized: '15551230000',
+            wa_jid: PN,
+            wa_lid: null,
+            created_at: '2027-01-01T00:00:00.000Z',
+          },
+          {
+            id: 'c-lid',
+            account_id: 'acc-1',
+            phone: '',
+            phone_normalized: '',
+            wa_jid: null,
+            wa_lid: LID,
+            created_at: '2027-01-02T00:00:00.000Z',
+          },
+        ],
+      },
+      rpc: (name, args) => {
+        if (name === 'merge_contacts') {
+          return { data: { merged: true, ...args } }
+        }
+        return { data: null }
+      },
+    })
+    await ctx.manager.applyLidMapping('acc-1', { lid: LID, pn: PN })
+    expect(ctx.db.rpcCalls).toContainEqual({
+      name: 'merge_contacts',
+      args: {
+        p_account_id: 'acc-1',
+        p_survivor_id: 'c-phone',
+        p_loser_id: 'c-lid',
+      },
+    })
+    expect(ctx.db.rpcCalls).toContainEqual({
+      name: 'record_contact_lid_mapping',
+      args: { p_account_id: 'acc-1', p_lid: LID, p_pn: PN },
+    })
+    expect(ctx.db.updates).toContainEqual({
+      table: 'contacts',
+      patch: expect.objectContaining({ wa_lid: LID }),
+      filters: [
+        ['id', 'c-phone'],
+        ['account_id', 'acc-1'],
+      ],
+    })
+  })
+
+  it('backfills the survivor when the merge RPC fails', async () => {
+    const ctx = setup({
+      tables: {
+        contacts: [
+          {
+            id: 'c-phone',
+            account_id: 'acc-1',
+            phone: '15551230000',
+            phone_normalized: '15551230000',
+            wa_jid: null,
+            wa_lid: null,
+            created_at: '2027-01-01T00:00:00.000Z',
+          },
+          {
+            id: 'c-lid',
+            account_id: 'acc-1',
+            phone: '',
+            phone_normalized: '',
+            wa_jid: null,
+            wa_lid: LID,
+            created_at: '2027-01-02T00:00:00.000Z',
+          },
+        ],
+      },
+      rpc: (name) => {
+        if (name === 'merge_contacts') return { error: { message: 'boom' } }
+        return { data: null }
+      },
+    })
+    await ctx.manager.applyLidMapping('acc-1', { lid: LID, pn: PN })
+    expect(ctx.db.updates).toContainEqual({
+      table: 'contacts',
+      patch: expect.objectContaining({ wa_lid: LID, wa_jid: PN }),
+      filters: [
+        ['id', 'c-phone'],
+        ['account_id', 'acc-1'],
+      ],
+    })
+    expect(ctx.lines.some((line) => line.includes('merging contacts from lid mapping failed'))).toBe(true)
+  })
+
   it('ignores mappings that are not a LID/PN pair', async () => {
     const ctx = setup({
       tables: {

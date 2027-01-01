@@ -9,6 +9,10 @@
 // ============================================================
 
 import { requireApiKey } from '@/lib/auth/api-context';
+import {
+  appendIdentityIdsToContactFilter,
+  searchContactIdsByIdentity,
+} from '@/lib/contacts/identity';
 import { ok, okList, fail, toApiErrorResponse } from '@/lib/api/v1/respond';
 import {
   parseListParams,
@@ -34,11 +38,19 @@ export async function GET(request: Request) {
     const ctx = await requireApiKey(request, 'contacts:read');
     const { limit, cursor } = parseListParams(request);
     const url = new URL(request.url);
-    const searchFilter = contactSearchFilter(url.searchParams.get('search') ?? '');
+    const search = url.searchParams.get('search') ?? '';
+    const searchFilter = contactSearchFilter(search);
     const tag = url.searchParams.get('tag');
     if (tag && !isUuid(tag)) {
       return fail('bad_request', "'tag' must be a tag id (UUID)", 400);
     }
+    const aliasIds = searchFilter
+      ? await searchContactIdsByIdentity(ctx.supabase, ctx.accountId, search)
+      : [];
+    const combinedFilter = appendIdentityIdsToContactFilter(
+      searchFilter,
+      aliasIds
+    );
 
     // When filtering by tag, add an aliased INNER join on contact_tags
     // used purely for the WHERE — the parent is kept only if it has the
@@ -55,8 +67,8 @@ export async function GET(request: Request) {
       .select(selectClause)
       .eq('account_id', ctx.accountId);
 
-    if (searchFilter) {
-      query = query.or(searchFilter);
+    if (combinedFilter) {
+      query = query.or(combinedFilter);
     }
 
     if (tag) {

@@ -21,7 +21,16 @@ import {
   isPlaceholderContactName,
   type WaIdentity,
 } from './wa-identity'
-import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe'
+import { isUniqueViolation } from '@/lib/contacts/dedupe'
+import {
+  enrichIdentityWithLidMapping,
+  findMatchingContacts,
+  identitiesFromContact,
+  identitiesFromWaIdentity,
+  mergeMatchedContacts,
+  recordLidMappingFromIdentity,
+  registerContactIdentities,
+} from '@/lib/contacts/identity'
 import { reopenClosedConversation } from '@/lib/conversations/reopen'
 import { claimFirstInboundMessage } from '@/lib/conversations/first-inbound'
 import { captureReferralSource } from '@/lib/contacts/referral-source'
@@ -646,81 +655,14 @@ async function lookupInternalIdByProviderId(
 }
 
 /**
- * Look a contact up by BSUID. Exact match on the column backing
- * migration 040's unique index — no fuzzy matching, because a BSUID is
- * an opaque identifier with exactly one correct spelling.
- */
-async function findContactByWaUserId(
-  db: SupabaseClient,
-  accountId: string,
-  waUserId: string
-): Promise<ContactRow | null> {
-  const { data, error } = await db
-    .from('contacts')
-    .select('*')
-    .eq('account_id', accountId)
-    .eq('wa_user_id', waUserId)
-    .maybeSingle()
-
-  if (error) {
-    console.error('[webhook] BSUID contact lookup failed:', error.message)
-    return null
-  }
-  return data ?? null
-}
-
-/** Look a contact up by its WhatsApp Web phone-number JID (migration 081). */
-async function findContactByWaJid(
-  db: SupabaseClient,
-  accountId: string,
-  waJid: string
-): Promise<ContactRow | null> {
-  const { data, error } = await db
-    .from('contacts')
-    .select('*')
-    .eq('account_id', accountId)
-    .eq('wa_jid', waJid)
-    .maybeSingle()
-
-  if (error) {
-    console.error('[webhook] JID contact lookup failed:', error.message)
-    return null
-  }
-  return data ?? null
-}
-
-/** Look a contact up by its WhatsApp Web LID (migration 081). */
-async function findContactByWaLid(
-  db: SupabaseClient,
-  accountId: string,
-  waLid: string
-): Promise<ContactRow | null> {
-  const { data, error } = await db
-    .from('contacts')
-    .select('*')
-    .eq('account_id', accountId)
-    .eq('wa_lid', waLid)
-    .maybeSingle()
-
-  if (error) {
-    console.error('[webhook] LID contact lookup failed:', error.message)
-    return null
-  }
-  return data ?? null
-}
-
-/**
  * Fields worth writing back onto a contact we just matched, given what
  * this delivery told us. Returns null when nothing changed, so the
  * common case costs no UPDATE.
  *
- * The BSUID backfill is the important one: it stamps the id onto a
- * contact we have only ever known by phone, so the NEXT message from
- * that person — which may well arrive with no phone number at all —
- * still resolves to this same row instead of forking a new one.
- * Likewise a phone backfill upgrades a BSUID-only contact the moment
- * Meta discloses the number, making them reachable by every existing
- * phone-based code path.
+ * Identity columns are only ever filled when blank: an existing value
+ * is a reliable identifier owned by this contact, and a differing value
+ * from a merged or secondary delivery is kept as an alias in
+ * `contact_identities` rather than clobbering the primary column.
  */
 function contactIdentityPatch(
   existing: ContactRow,
@@ -738,12 +680,12 @@ function contactIdentityPatch(
     patch.name = name
   }
 
-  if (identity.waUserId && identity.waUserId !== existing.wa_user_id) {
+  if (identity.waUserId && !String(existing.wa_user_id ?? '').trim()) {
     patch.wa_user_id = identity.waUserId
   }
   if (
     identity.waParentUserId &&
-    identity.waParentUserId !== existing.wa_parent_user_id
+    !String(existing.wa_parent_user_id ?? '').trim()
   ) {
     patch.wa_parent_user_id = identity.waParentUserId
   }
@@ -761,70 +703,94 @@ function contactIdentityPatch(
   // (`identity.jid` / `identity.lid`), so a Cloud API delivery never
   // writes them — existing Meta behaviour is unchanged. A Baileys
   // delivery backfills whichever address was missing.
-  if (identity.jid && identity.jid !== existing.wa_jid) {
+  if (identity.jid && !String(existing.wa_jid ?? '').trim()) {
     patch.wa_jid = identity.jid
   }
-  if (identity.lid && identity.lid !== existing.wa_lid) {
+  if (identity.lid && !String(existing.wa_lid ?? '').trim()) {
     patch.wa_lid = identity.lid
   }
 
   return Object.keys(patch).length > 0 ? patch : null
 }
 
+async function applyIdentityBackfill(
+  db: SupabaseClient,
+  accountId: string,
+  existingContact: ContactRow,
+  identity: WaIdentity,
+  deliveryIdentities: ReturnType<typeof identitiesFromWaIdentity>
+): Promise<ContactRow> {
+  let contact = existingContact
+  const patch = contactIdentityPatch(contact, identity)
+  if (patch) {
+    const { data: updated, error: updateError } = await db
+      .from('contacts')
+      .update({ ...patch, updated_at: new Date().toISOString() })
+      .eq('id', contact.id)
+      .select()
+      .maybeSingle()
+
+    if (updateError) {
+      // A backfill can lose a race with a concurrent delivery that
+      // already claimed the identifier for another row. Not fatal — the
+      // message still belongs to the contact we matched.
+      console.error(
+        '[webhook] contact identity backfill failed:',
+        updateError.message
+      )
+    } else if (updated) {
+      contact = updated
+    }
+  }
+
+  // Register every alias this delivery and the contact row know about
+  // (best effort; the DB trigger also syncs the contact's own columns).
+  await registerContactIdentities(db, accountId, contact.id, [
+    ...deliveryIdentities,
+    ...identitiesFromContact(contact),
+  ])
+  return contact
+}
+
 async function findOrCreateContact(
   db: SupabaseClient,
   accountId: string,
   configOwnerUserId: string,
-  identity: WaIdentity
+  rawIdentity: WaIdentity
 ): Promise<ContactOutcome | null> {
-  // BSUID first when we have one. It's stable per (user, business
-  // portfolio) and, unlike the phone number, Meta will keep sending it
-  // — so it's the key that survives a customer adopting a username.
-  let existingContact: ContactRow | null = identity.waUserId
-    ? await findContactByWaUserId(db, accountId, identity.waUserId)
-    : null
+  // Fill in the other side of a known LID ↔ PN pairing before matching,
+  // so a LID-only Baileys delivery can still find the legacy Meta contact
+  // that owns the same phone number.
+  const identity = await enrichIdentityWithLidMapping(db, accountId, rawIdentity)
+  const deliveryIdentities = identitiesFromWaIdentity(identity)
 
-  // WhatsApp Web identity: the stored PN JID, then the phone, then the
-  // LID (the only address a LID-only sender has). Each match backfills
-  // the missing identifiers in contactIdentityPatch above.
-  if (!existingContact && identity.jid) {
-    existingContact = await findContactByWaJid(db, accountId, identity.jid)
+  // Persist a newly learned LID ↔ PN pairing for future deliveries.
+  if (identity.lid && (identity.jid || identity.phone)) {
+    await recordLidMappingFromIdentity(db, accountId, identity)
   }
 
-  // Fall back to the phone. The same helper backs the manual contact form
-  // and CSV import, so all three paths agree on what "same number"
-  // means (issue #212).
-  if (!existingContact && identity.phone) {
-    existingContact = await findExistingContact(db, accountId, identity.phone)
-  }
+  // Gather every contact that matches any identifier on this delivery
+  // (alias table first, then the legacy columns). Two matches mean one
+  // delivery tied two rows to the same person (e.g. a Meta phone contact
+  // and a Baileys LID contact) — merge them without losing history.
+  const matches = await findMatchingContacts(db, accountId, deliveryIdentities)
 
-  if (!existingContact && identity.lid) {
-    existingContact = await findContactByWaLid(db, accountId, identity.lid)
-  }
-
-  if (existingContact) {
-    const patch = contactIdentityPatch(existingContact, identity)
-    if (patch) {
-      const { data: updated, error: updateError } = await db
-        .from('contacts')
-        .update({ ...patch, updated_at: new Date().toISOString() })
-        .eq('id', existingContact.id)
-        .select()
-        .maybeSingle()
-
-      if (updateError) {
-        // A BSUID backfill can lose a race with a concurrent delivery
-        // that already claimed it for another row. Not fatal — the
-        // message still belongs to the contact we matched.
-        console.error(
-          '[webhook] contact identity backfill failed:',
-          updateError.message
-        )
-      } else if (updated) {
-        existingContact = updated
-      }
+  if (matches.length > 0) {
+    let existingContact: ContactRow
+    if (matches.length > 1) {
+      const merged = await mergeMatchedContacts(db, accountId, matches)
+      existingContact = merged.survivor
+    } else {
+      existingContact = matches[0]
     }
-    return { contact: existingContact, wasCreated: false }
+    const contact = await applyIdentityBackfill(
+      db,
+      accountId,
+      existingContact,
+      identity,
+      deliveryIdentities
+    )
+    return { contact, wasCreated: false }
   }
 
   // Create new contact. account_id is the tenancy column;
@@ -855,25 +821,41 @@ async function findOrCreateContact(
   if (createError) {
     // Lost a race: a concurrent inbound delivery (or another path)
     // created this contact between our lookup and insert, and a unique
-    // index (022's phone, 040's BSUID, or 081's JID/LID) rejected the
-    // duplicate. Re-resolve the existing row instead of dropping the
+    // index (022's phone, 040's BSUID, 081's JID/LID) rejected the
+    // duplicate. Re-resolve the existing row(s) instead of dropping the
     // message.
     if (isUniqueViolation(createError)) {
-      const raced =
-        (identity.waUserId
-          ? await findContactByWaUserId(db, accountId, identity.waUserId)
-          : null) ??
-        (identity.jid ? await findContactByWaJid(db, accountId, identity.jid) : null) ??
-        (identity.lid ? await findContactByWaLid(db, accountId, identity.lid) : null) ??
-        (identity.phone
-          ? await findExistingContact(db, accountId, identity.phone)
-          : null)
-      if (raced) return { contact: raced, wasCreated: false }
+      const racedMatches = await findMatchingContacts(
+        db,
+        accountId,
+        deliveryIdentities
+      )
+      if (racedMatches.length > 0) {
+        let raced: ContactRow
+        if (racedMatches.length > 1) {
+          const merged = await mergeMatchedContacts(db, accountId, racedMatches)
+          raced = merged.survivor
+        } else {
+          raced = racedMatches[0]
+        }
+        const contact = await applyIdentityBackfill(
+          db,
+          accountId,
+          raced,
+          identity,
+          deliveryIdentities
+        )
+        return { contact, wasCreated: false }
+      }
     }
     console.error('Error creating contact:', createError)
     return null
   }
 
+  await registerContactIdentities(db, accountId, newContact.id, [
+    ...deliveryIdentities,
+    ...identitiesFromContact(newContact),
+  ])
   return { contact: newContact, wasCreated: true }
 }
 

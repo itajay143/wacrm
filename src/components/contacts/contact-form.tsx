@@ -6,14 +6,16 @@ import { useAuth } from '@/hooks/use-auth';
 import { addContactTag, deleteContactTag } from '@/lib/contacts/tag-api';
 import { toast } from 'sonner';
 import type { Contact, Tag, ContactTag } from '@/types';
-import {
-  findExistingContact,
-  isExactMatch,
-  isUniqueViolation,
-  type ExistingContact,
-} from '@/lib/contacts/dedupe';
+import { isUniqueViolation } from '@/lib/contacts/dedupe';
+import { findPhoneIdentityMatch } from '@/lib/contacts/identity';
 import { parseInternationalPhone } from '@/lib/whatsapp/phone-utils';
-import { contactDisplayName, hasWhatsAppIdentity } from '@/lib/contacts/display';
+import {
+  cleanContactName,
+  contactDisplayHandle,
+  contactDisplayName,
+  hasWhatsAppIdentity,
+  isRawWhatsAppAddress,
+} from '@/lib/contacts/display';
 import {
   Dialog,
   DialogContent,
@@ -65,7 +67,18 @@ export function ContactForm({
   // DB unique index (migration 022) is the real backstop — this is the
   // friendly heads-up before we get there.
   const [dupMatch, setDupMatch] = useState<
-    { contact: ExistingContact; exact: boolean } | null
+    {
+      contact: {
+        id: string;
+        name?: string | null;
+        phone?: string | null;
+        wa_username?: string | null;
+        wa_user_id?: string | null;
+        wa_jid?: string | null;
+        wa_lid?: string | null;
+      };
+      exact: boolean;
+    } | null
   >(null);
   const [checkingDup, setCheckingDup] = useState(false);
 
@@ -75,8 +88,10 @@ export function ContactForm({
 
   useEffect(() => {
     if (open) {
-      setName(contact?.name ?? '');
-      setPhone(contact?.phone ?? '');
+      setName(cleanContactName(contact?.name) ?? '');
+      setPhone(
+        isRawWhatsAppAddress(contact?.phone) ? '' : (contact?.phone ?? ''),
+      );
       setEmail(contact?.email ?? '');
       setCompany(contact?.company ?? '');
       setSelectedTagIds(contactTags.map((ct) => ct.tag_id));
@@ -96,10 +111,16 @@ export function ContactForm({
     }
     setCheckingDup(true);
     try {
-      const existing = await findExistingContact(supabase, accountId, value);
+      const match = await findPhoneIdentityMatch(supabase, accountId, value);
       setDupMatch(
-        existing
-          ? { contact: existing, exact: isExactMatch(existing, value) }
+        match
+          ? {
+              contact: {
+                ...match.contact,
+                phone: match.contact.phone ?? '',
+              },
+              exact: match.exact,
+            }
           : null,
       );
     } finally {
@@ -219,12 +240,17 @@ export function ContactForm({
       if (isUniqueViolation(err)) {
         toast.error(t('toastConflict'));
         if (!isEdit && accountId) {
-          const existing = await findExistingContact(
+          const match = await findPhoneIdentityMatch(
             supabase,
             accountId,
             phone.trim(),
           );
-          if (existing) setDupMatch({ contact: existing, exact: true });
+          if (match) {
+            setDupMatch({
+              contact: { ...match.contact, phone: match.contact.phone ?? '' },
+              exact: true,
+            });
+          }
         }
         return;
       }
@@ -300,7 +326,7 @@ export function ContactForm({
                       onClick={() => onViewExisting(dupMatch.contact.id)}
                       className="font-medium underline underline-offset-2 hover:no-underline"
                     >
-                      {t('viewExisting', { name: contactDisplayName(dupMatch.contact, dupMatch.contact.phone || '') })}
+                      {t('viewExisting', { name: contactDisplayName(dupMatch.contact, contactDisplayHandle(dupMatch.contact, '')) })}
                     </button>
                   )}
                 </div>

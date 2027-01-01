@@ -9,7 +9,11 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe';
+import { isUniqueViolation } from '@/lib/contacts/dedupe';
+import {
+  findContactByPhoneIdentity,
+  registerContactIdentities,
+} from '@/lib/contacts/identity';
 import { resolveImportTagIds } from '@/lib/contacts/resolve-import-tags';
 import { addContactTagAndDispatch } from '@/lib/contacts/tag-events';
 import { parseInternationalPhone } from '@/lib/whatsapp/phone-utils';
@@ -139,8 +143,13 @@ export async function findOrCreateContact(
     );
   }
 
-  const existing = await findExistingContact(db, accountId, sanitized);
-  if (existing) return { id: existing.id, created: false };
+  const existing = await findContactByPhoneIdentity(db, accountId, sanitized);
+  if (existing) {
+    await registerContactIdentities(db, accountId, existing.id, [
+      { kind: 'phone', value: sanitized },
+    ]);
+    return { id: existing.id, created: false };
+  }
 
   const { data: created, error } = await db
     .from('contacts')
@@ -159,13 +168,21 @@ export async function findOrCreateContact(
     // Lost a race against a concurrent create — the unique index
     // rejected the duplicate. Re-resolve to the winner.
     if (isUniqueViolation(error)) {
-      const raced = await findExistingContact(db, accountId, sanitized);
-      if (raced) return { id: raced.id, created: false };
+      const raced = await findContactByPhoneIdentity(db, accountId, sanitized);
+      if (raced) {
+        await registerContactIdentities(db, accountId, raced.id, [
+          { kind: 'phone', value: sanitized },
+        ]);
+        return { id: raced.id, created: false };
+      }
     }
     console.error('[api/v1/contacts] create error:', error);
     throw new ContactError('Failed to create contact', 500);
   }
 
+  await registerContactIdentities(db, accountId, created.id, [
+    { kind: 'phone', value: sanitized },
+  ]);
   return { id: created.id, created: true };
 }
 

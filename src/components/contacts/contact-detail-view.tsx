@@ -44,11 +44,14 @@ import {
 import { useLocale, useTranslations } from 'next-intl';
 import { planCustomValueWrites } from '@/lib/contacts/custom-value-writes';
 import {
+  cleanContactName,
   contactDisplayHandle,
   contactDisplayName,
   hasWhatsAppIdentity,
+  isRawWhatsAppAddress,
 } from '@/lib/contacts/display';
 import { parseInternationalPhone } from '@/lib/whatsapp/phone-utils';
+import { findPhoneIdentityMatch } from '@/lib/contacts/identity';
 import { ContactReferralSourceLine } from '@/components/contacts/contact-referral-source';
 
 interface ContactDetailViewProps {
@@ -128,8 +131,8 @@ export function ContactDetailView({
       setLoadError(t('notFound'));
     } else {
       setContact(data);
-      setEditName(data.name ?? '');
-      setEditPhone(data.phone ?? '');
+      setEditName(cleanContactName(data.name) ?? '');
+      setEditPhone(isRawWhatsAppAddress(data.phone) ? '' : (data.phone ?? ''));
       setEditEmail(data.email ?? '');
       setEditCompany(data.company ?? '');
     }
@@ -235,6 +238,14 @@ export function ContactDetailView({
     if (phoneValue && phoneChanged && !parseInternationalPhone(phoneValue)) {
       toast.error(t('toastPhoneNeedsCountryCode'));
       return;
+    }
+
+    if (phoneValue && phoneChanged && accountId) {
+      const match = await findPhoneIdentityMatch(supabase, accountId, phoneValue);
+      if (match && match.contact.id !== contactId) {
+        toast.error(t('toastPhoneTaken'));
+        return;
+      }
     }
 
     setSavingDetails(true);

@@ -61,6 +61,11 @@ import {
   contactDisplayName,
 } from '@/lib/contacts/display';
 import { useCan } from '@/hooks/use-can';
+import { useAuth } from '@/hooks/use-auth';
+import {
+  appendIdentityIdsToContactFilter,
+  searchContactIdsByIdentity,
+} from '@/lib/contacts/identity';
 import { GatedButton } from '@/components/ui/gated-button';
 import { useLocale, useTranslations } from 'next-intl';
 import {
@@ -80,6 +85,7 @@ export default function ContactsPage() {
   const locale = useLocale();
   const tGate = useTranslations('GatedButton');
   const supabase = createClient();
+  const { accountId } = useAuth();
   const canEdit = useCan('send-messages');
   const canEditSettings = useCan('edit-settings');
 
@@ -179,7 +185,15 @@ export default function ContactsPage() {
         .range(from, to);
 
       const searchFilter = contactSearchFilter(term, { includeEmail: true });
-      if (searchFilter) query = query.or(searchFilter);
+      const aliasIds =
+        searchFilter && accountId
+          ? await searchContactIdsByIdentity(supabase, accountId, term)
+          : [];
+      const combinedFilter = appendIdentityIdsToContactFilter(
+        searchFilter,
+        aliasIds,
+      );
+      if (combinedFilter) query = query.or(combinedFilter);
       if (phonePattern) query = query.like('phone_normalized', phonePattern);
 
       const { data, count: exactCount, error } = await query;
@@ -237,7 +251,7 @@ export default function ContactsPage() {
 
     setContacts(enriched);
     setLoading(false);
-  }, [supabase, page, search, selectedTagIds, countryCode, tagsMap, t]);
+  }, [supabase, accountId, page, search, selectedTagIds, countryCode, tagsMap, t]);
 
   // Load-once-on-mount-ish data fetches. Each setter inside runs
   // inside an async promise completion (Supabase await), not
@@ -816,7 +830,7 @@ export default function ContactsPage() {
           <DialogHeader>
             <DialogTitle className="text-popover-foreground">{t('deleteContactTitle')}</DialogTitle>
             <DialogDescription className="text-muted-foreground">
-              {t('deleteContactDesc', { name: deleteTarget?.name || deleteTarget?.phone || '' })}
+              {t('deleteContactDesc', { name: deleteTarget ? contactDisplayName(deleteTarget, contactDisplayHandle(deleteTarget, '')) : '' })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="bg-popover border-border">

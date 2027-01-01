@@ -76,6 +76,29 @@ describe('contactDisplayName', () => {
     expect(contactDisplayName({ name: 'Ada', phone: '+15551230000' })).toBe('Ada');
   });
 
+  it('never renders the contact identity itself as a display name', () => {
+    expect(
+      contactDisplayName(
+        { name: PN_JID, phone: '', wa_jid: PN_JID, wa_lid: LID },
+        'Unknown',
+      ),
+    ).toBe('Unknown');
+    expect(
+      contactDisplayName({
+        name: LID,
+        phone: '+15551230000',
+        wa_lid: LID,
+      }),
+    ).toBe('+15551230000');
+    expect(
+      contactDisplayName({
+        name: 'US.13491208655302741918',
+        phone: '+15551230000',
+        wa_user_id: 'US.13491208655302741918',
+      }),
+    ).toBe('+15551230000');
+  });
+
   it('falls back to the handle chain instead of a stored raw LID name', () => {
     expect(contactDisplayName({ name: LID, phone: '', wa_lid: LID }, 'Unknown')).toBe(
       'Unknown',

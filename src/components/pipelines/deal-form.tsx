@@ -6,6 +6,10 @@ import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { CURRENCIES } from "@/lib/currency";
 import { contactSearchFilter } from "@/lib/contacts/search-filter";
+import {
+  appendIdentityIdsToContactFilter,
+  searchContactIdsByIdentity,
+} from "@/lib/contacts/identity";
 import { contactDisplayName } from "@/lib/contacts/display";
 import {
   CONTACT_PICKER_LIMIT,
@@ -143,7 +147,11 @@ export function DealForm({
         .order("name")
         .limit(CONTACT_PICKER_LIMIT);
       const filter = contactSearchFilter(contactSearch);
-      if (filter) query = query.or(filter);
+      const aliasIds = filter
+        ? await searchContactIdsByIdentity(supabase, accountId, contactSearch)
+        : [];
+      const combined = appendIdentityIdsToContactFilter(filter, aliasIds);
+      if (combined) query = query.or(combined);
       const { data, error } = await query;
       if (seq !== contactSearchSeq.current || error) return;
       setContacts((data ?? []) as Contact[]);

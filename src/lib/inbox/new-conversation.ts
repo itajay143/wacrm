@@ -2,6 +2,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Contact } from "@/types";
 import { CONTACT_PICKER_LIMIT } from "@/lib/contacts/contact-picker";
 import { contactSearchFilter } from "@/lib/contacts/search-filter";
+import {
+  appendIdentityIdsToContactFilter,
+  searchContactIdsByIdentity,
+} from "@/lib/contacts/identity";
 
 export type NewConversationContact = Pick<
   Contact,
@@ -23,7 +27,11 @@ export async function searchNewConversationContacts(
     .order("name")
     .limit(CONTACT_PICKER_LIMIT);
   const filter = contactSearchFilter(rawSearch);
-  if (filter) query = query.or(filter);
+  const aliasIds = filter
+    ? await searchContactIdsByIdentity(db, accountId, rawSearch)
+    : [];
+  const combined = appendIdentityIdsToContactFilter(filter, aliasIds);
+  if (combined) query = query.or(combined);
   const { data, error } = await query;
   if (error) throw new Error(error.message);
   return (data ?? []) as NewConversationContact[];

@@ -726,6 +726,103 @@ BEGIN
       'cancel_broadcast grants are wrong — migration 085 did not apply';
   END IF;
 
+  -- 086: contact identity map (aliases, LID↔PN mappings, merge RPC).
+  IF to_regclass('public.contact_identities') IS NULL THEN
+    RAISE EXCEPTION 'contact_identities table is missing — migration 086 did not apply';
+  END IF;
+  IF (
+    SELECT COUNT(*) FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'contact_identities'
+      AND column_name IN ('account_id', 'contact_id', 'kind', 'value', 'created_at')
+  ) <> 5 THEN
+    RAISE EXCEPTION 'contact_identities columns are missing — migration 086 did not apply';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.contact_identities'::regclass
+      AND conname = 'contact_identities_account_kind_value_key'
+      AND contype = 'u'
+  ) THEN
+    RAISE EXCEPTION 'contact_identities UNIQUE(account_id, kind, value) is missing — migration 086';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.contact_identities'::regclass
+      AND conname = 'contact_identities_contact_account_fkey'
+      AND contype = 'f'
+      AND confrelid = 'public.contacts'::regclass
+  ) THEN
+    RAISE EXCEPTION 'contact_identities account-scoped contact FK is missing — migration 086';
+  END IF;
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.contact_identities'::regclass) THEN
+    RAISE EXCEPTION 'contact_identities has RLS disabled — migration 086';
+  END IF;
+  IF (SELECT COUNT(*) FROM pg_policies
+      WHERE schemaname = 'public' AND tablename = 'contact_identities') < 4 THEN
+    RAISE EXCEPTION 'contact_identities RLS policies are missing — migration 086';
+  END IF;
+  IF to_regclass('public.contact_lid_mappings') IS NULL THEN
+    RAISE EXCEPTION 'contact_lid_mappings table is missing — migration 086 did not apply';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.contact_lid_mappings'::regclass
+      AND conname = 'contact_lid_mappings_account_lid_key' AND contype = 'u'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.contact_lid_mappings'::regclass
+      AND conname = 'contact_lid_mappings_account_pn_key' AND contype = 'u'
+  ) THEN
+    RAISE EXCEPTION 'contact_lid_mappings unique constraints are missing — migration 086';
+  END IF;
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.contact_lid_mappings'::regclass) THEN
+    RAISE EXCEPTION 'contact_lid_mappings has RLS disabled — migration 086';
+  END IF;
+  IF has_table_privilege('authenticated', 'public.contact_lid_mappings', 'SELECT')
+     OR has_table_privilege('anon', 'public.contact_lid_mappings', 'SELECT')
+     OR NOT has_table_privilege('service_role', 'public.contact_lid_mappings', 'SELECT')
+     OR NOT has_table_privilege('service_role', 'public.contact_lid_mappings', 'INSERT')
+     OR NOT has_table_privilege('service_role', 'public.contact_lid_mappings', 'UPDATE')
+     OR NOT has_table_privilege('service_role', 'public.contact_lid_mappings', 'DELETE') THEN
+    RAISE EXCEPTION 'contact_lid_mappings grants are wrong — migration 086';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger
+    WHERE tgrelid = 'public.contacts'::regclass
+      AND tgname = 'sync_contact_identity_rows'
+      AND NOT tgisinternal
+  ) THEN
+    RAISE EXCEPTION 'contacts identity sync trigger is missing — migration 086';
+  END IF;
+  IF to_regprocedure('public.merge_contacts(uuid,uuid,uuid)') IS NULL
+     OR to_regprocedure('public.record_contact_lid_mapping(uuid,text,text)') IS NULL
+     OR to_regprocedure('public.canonical_contact_identity(text,text)') IS NULL
+     OR to_regprocedure('public.is_placeholder_contact_name(text,text,text,text,text,text)') IS NULL THEN
+    RAISE EXCEPTION 'contact identity RPC/helper functions are missing — migration 086';
+  END IF;
+  IF has_function_privilege('anon', 'public.merge_contacts(uuid,uuid,uuid)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.merge_contacts(uuid,uuid,uuid)', 'EXECUTE')
+     OR NOT has_function_privilege('service_role', 'public.merge_contacts(uuid,uuid,uuid)', 'EXECUTE')
+     OR NOT (SELECT prosecdef FROM pg_proc WHERE oid = 'public.merge_contacts(uuid,uuid,uuid)'::regprocedure)
+     OR NOT EXISTS (
+       SELECT 1 FROM pg_proc
+       WHERE oid = 'public.merge_contacts(uuid,uuid,uuid)'::regprocedure
+         AND 'search_path=public' = ANY(proconfig)
+     ) THEN
+    RAISE EXCEPTION 'merge_contacts definer/grant settings are wrong — migration 086';
+  END IF;
+  IF has_function_privilege('anon', 'public.record_contact_lid_mapping(uuid,text,text)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.record_contact_lid_mapping(uuid,text,text)', 'EXECUTE')
+     OR NOT has_function_privilege('service_role', 'public.record_contact_lid_mapping(uuid,text,text)', 'EXECUTE')
+     OR NOT (SELECT prosecdef FROM pg_proc WHERE oid = 'public.record_contact_lid_mapping(uuid,text,text)'::regprocedure)
+     OR NOT EXISTS (
+       SELECT 1 FROM pg_proc
+       WHERE oid = 'public.record_contact_lid_mapping(uuid,text,text)'::regprocedure
+         AND 'search_path=public' = ANY(proconfig)
+     ) THEN
+    RAISE EXCEPTION 'record_contact_lid_mapping definer/grant settings are wrong — migration 086';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

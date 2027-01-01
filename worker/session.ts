@@ -1693,34 +1693,53 @@ export class BaileysSession {
     let firstResult: WorkerSendResult | null = null
     for (const part of rendered.parts) {
       let result: WorkerSendResult
-      if (part.type === 'media') {
-        const media = await this.resolveOutboundMedia({
-          link: part.link,
-          kind: part.kind,
-        })
-        result = await this.sendMediaContent(jid, media, part.kind, {
-          caption: part.caption,
-          filename: part.filename,
-          contextInfo,
-        })
-      } else if (part.type === 'text') {
-        result = await this.sendContent(
-          jid,
-          this.attachContext(
-            { text: part.text },
-            contextInfo
-          ) as AnyMessageContent,
-          'send'
-        )
-      } else {
-        const payload: InteractiveMessagePayload = {
-          kind: 'buttons',
-          body: part.bodyText,
-          ...(part.headerText ? { header: part.headerText } : {}),
-          ...(part.footerText ? { footer: part.footerText } : {}),
-          buttons: part.buttons,
+      try {
+        if (part.type === 'media') {
+          const media = await this.resolveOutboundMedia({
+            link: part.link,
+            kind: part.kind,
+          })
+          result = await this.sendMediaContent(jid, media, part.kind, {
+            caption: part.caption,
+            filename: part.filename,
+            contextInfo,
+          })
+        } else if (part.type === 'text') {
+          result = await this.sendContent(
+            jid,
+            this.attachContext(
+              { text: part.text },
+              contextInfo
+            ) as AnyMessageContent,
+            'send'
+          )
+        } else {
+          const payload: InteractiveMessagePayload = {
+            kind: 'buttons',
+            body: part.bodyText,
+            ...(part.headerText ? { header: part.headerText } : {}),
+            ...(part.footerText ? { footer: part.footerText } : {}),
+            buttons: part.buttons,
+          }
+          result = await this.sendInteractivePayload(jid, payload, contextInfo)
         }
-        result = await this.sendInteractivePayload(jid, payload, contextInfo)
+      } catch (err) {
+        if (!firstResult) throw err
+        // Earlier parts already landed on WhatsApp. Mark this as a
+        // partial, non-retryable failure so callers/queues do not retry
+        // the whole template and duplicate the sent part(s).
+        const cause = err instanceof WorkerError ? err : null
+        const detail = err instanceof Error ? err.message : String(err)
+        throw new WorkerError(
+          'send_failed',
+          `Template "${input.templateName}" partially sent: ${detail}`,
+          502,
+          {
+            failure: cause?.failure ?? null,
+            action: 'none',
+            retryable: false,
+          }
+        )
       }
       if (
         rendered.numbered &&

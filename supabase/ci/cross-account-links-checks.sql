@@ -118,4 +118,107 @@ BEGIN
 END
 $$;
 
+-- WhatsApp outbound queue links and kinds (migration 085).
+
+INSERT INTO public.contacts (id, user_id, account_id, phone) VALUES
+  ('c2000000-0000-4000-8000-0000000000a1', 'a0000000-0000-4000-8000-000000000051', current_setting('ci.account_a')::UUID, '+100000000011'),
+  ('c2000000-0000-4000-8000-0000000000b1', 'b0000000-0000-4000-8000-000000000052', current_setting('ci.account_b')::UUID, '+100000000012');
+
+INSERT INTO public.broadcasts (id, user_id, account_id, name, template_name) VALUES
+  ('b2000000-0000-4000-8000-0000000000a1', 'a0000000-0000-4000-8000-000000000051', current_setting('ci.account_a')::UUID, 'Queue A1', 'promo'),
+  ('b3000000-0000-4000-8000-0000000000a1', 'a0000000-0000-4000-8000-000000000051', current_setting('ci.account_a')::UUID, 'Queue A2', 'promo'),
+  ('b2000000-0000-4000-8000-0000000000b1', 'b0000000-0000-4000-8000-000000000052', current_setting('ci.account_b')::UUID, 'Queue B1', 'promo');
+
+INSERT INTO public.broadcast_recipients (id, broadcast_id, contact_id) VALUES
+  ('b4000000-0000-4000-8000-0000000000a1', 'b2000000-0000-4000-8000-0000000000a1', 'c2000000-0000-4000-8000-0000000000a1'),
+  ('b5000000-0000-4000-8000-0000000000a2', 'b3000000-0000-4000-8000-0000000000a1', 'c2000000-0000-4000-8000-0000000000a1'),
+  ('b4000000-0000-4000-8000-0000000000b1', 'b2000000-0000-4000-8000-0000000000b1', 'c2000000-0000-4000-8000-0000000000b1');
+
+DO $$
+DECLARE
+  v_queue_a UUID;
+BEGIN
+  BEGIN
+    INSERT INTO public.whatsapp_outbound_queue (account_id, kind)
+    VALUES (current_setting('ci.account_a')::UUID, 'media');
+    RAISE EXCEPTION 'the queue accepted an unsupported media kind';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+
+  BEGIN
+    INSERT INTO public.whatsapp_outbound_queue (account_id, kind)
+    VALUES (current_setting('ci.account_a')::UUID, 'interactive');
+    RAISE EXCEPTION 'the queue accepted an unsupported interactive kind';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+
+  INSERT INTO public.whatsapp_outbound_queue (account_id, kind)
+  VALUES (current_setting('ci.account_a')::UUID, 'text'),
+         (current_setting('ci.account_a')::UUID, 'reaction');
+
+  BEGIN
+    INSERT INTO public.whatsapp_outbound_queue (account_id, kind, broadcast_id)
+    VALUES (current_setting('ci.account_a')::UUID, 'template', 'b2000000-0000-4000-8000-0000000000b1');
+    RAISE EXCEPTION 'a queue row was allowed to reference another account''s broadcast';
+  EXCEPTION WHEN foreign_key_violation OR check_violation THEN NULL;
+  END;
+
+  BEGIN
+    INSERT INTO public.whatsapp_outbound_queue (account_id, kind, recipient_id)
+    VALUES (current_setting('ci.account_a')::UUID, 'template', 'b4000000-0000-4000-8000-0000000000b1');
+    RAISE EXCEPTION 'a queue row was allowed to reference another account''s recipient';
+  EXCEPTION WHEN foreign_key_violation OR check_violation THEN NULL;
+  END;
+
+  BEGIN
+    INSERT INTO public.whatsapp_outbound_queue (account_id, kind, broadcast_id, recipient_id)
+    VALUES (current_setting('ci.account_a')::UUID, 'template',
+            'b2000000-0000-4000-8000-0000000000a1', 'b5000000-0000-4000-8000-0000000000a2');
+    RAISE EXCEPTION 'a queue row was allowed to mix another broadcast''s recipient';
+  EXCEPTION WHEN foreign_key_violation OR check_violation THEN NULL;
+  END;
+
+  INSERT INTO public.whatsapp_outbound_queue (account_id, kind, broadcast_id, recipient_id)
+  VALUES (current_setting('ci.account_a')::UUID, 'template',
+          'b2000000-0000-4000-8000-0000000000a1', 'b4000000-0000-4000-8000-0000000000a1')
+  RETURNING id INTO v_queue_a;
+
+  BEGIN
+    UPDATE public.whatsapp_outbound_queue
+    SET broadcast_id = 'b2000000-0000-4000-8000-0000000000b1', recipient_id = NULL
+    WHERE id = v_queue_a;
+    RAISE EXCEPTION 'a queue row was allowed to move to another account''s broadcast';
+  EXCEPTION WHEN foreign_key_violation OR check_violation THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.whatsapp_outbound_queue
+    SET recipient_id = 'b4000000-0000-4000-8000-0000000000b1'
+    WHERE id = v_queue_a;
+    RAISE EXCEPTION 'a queue row was allowed to move to another account''s recipient';
+  EXCEPTION WHEN foreign_key_violation OR check_violation THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.whatsapp_outbound_queue
+    SET account_id = current_setting('ci.account_b')::UUID
+    WHERE id = v_queue_a;
+    RAISE EXCEPTION 'a queue row was allowed to move to another account while linked';
+  EXCEPTION WHEN foreign_key_violation OR check_violation THEN NULL;
+  END;
+
+  DELETE FROM public.broadcasts WHERE id = 'b2000000-0000-4000-8000-0000000000a1';
+
+  IF NOT EXISTS (SELECT 1 FROM public.whatsapp_outbound_queue WHERE id = v_queue_a) THEN
+    RAISE EXCEPTION 'deleting a broadcast deleted its queue row instead of clearing the link';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.whatsapp_outbound_queue
+    WHERE id = v_queue_a AND (broadcast_id IS NOT NULL OR recipient_id IS NOT NULL)
+  ) THEN
+    RAISE EXCEPTION 'deleting a broadcast left its queue row pointing at it';
+  END IF;
+END
+$$;
+
 ROLLBACK;

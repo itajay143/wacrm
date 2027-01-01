@@ -1,5 +1,5 @@
 -- ============================================================
--- 086_whatsapp_message_parts
+-- 088_whatsapp_message_parts
 --
 -- Multi-part template key/id persistence (GAP-25).
 --
@@ -20,7 +20,8 @@
 --     of every provider message id for a multi-part broadcast send.
 --     `whatsapp_message_id` keeps the first id.
 --   * `complete_whatsapp_outbound_queue_broadcast` also stores all part
---     ids from `p_result->'parts'` on the recipient row.
+--     ids from `p_result->'parts'` on the recipient row, preserving
+--     migration 085's cancelled in-flight row handling.
 --
 -- Both columns are NULL for single-part sends. GIN (`jsonb_path_ops`)
 -- indexes support the `@>` containment lookups used by message-key
@@ -66,6 +67,8 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
+  v_row_status TEXT;
+  v_effective_status TEXT;
   v_updated BOOLEAN;
   v_message_ids JSONB;
 BEGIN
@@ -80,33 +83,55 @@ BEGIN
     RAISE EXCEPTION 'account_id is required' USING ERRCODE = '22023';
   END IF;
 
-  IF p_recipient_status = 'sent' AND p_result IS NOT NULL THEN
-    IF jsonb_typeof(p_result->'parts') = 'array' THEN
-      IF jsonb_array_length(p_result->'parts') > 1 THEN
-        SELECT jsonb_agg(part.value->>'providerMessageId' ORDER BY part.ordinality)
-          INTO v_message_ids
-        FROM jsonb_array_elements(p_result->'parts')
-          WITH ORDINALITY AS part(value, ordinality)
-        WHERE part.value->>'providerMessageId' IS NOT NULL;
-      END IF;
-    END IF;
+  SELECT q.status INTO v_row_status
+  FROM public.whatsapp_outbound_queue q
+  WHERE q.id = p_id
+    AND q.account_id = p_account_id
+    AND q.lease_owner = p_worker_id
+    AND q.status IN ('processing', 'cancelled')
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN FALSE;
+  END IF;
+
+  -- A row cancelled while the worker was sending may still complete as
+  -- `sent` (the message actually left). Any other outcome stays
+  -- cancelled so cancellation wins over failure/requeue and the row is
+  -- never retried.
+  v_effective_status := p_status;
+  IF v_row_status = 'cancelled' AND p_status <> 'sent' THEN
+    v_effective_status := 'cancelled';
+  END IF;
+
+  IF v_effective_status = 'sent'
+     AND p_recipient_status = 'sent'
+     AND p_result IS NOT NULL
+     AND jsonb_typeof(p_result->'parts') = 'array'
+     AND jsonb_array_length(p_result->'parts') > 1 THEN
+    SELECT jsonb_agg(part.value->>'providerMessageId' ORDER BY part.ordinality)
+      INTO v_message_ids
+    FROM jsonb_array_elements(p_result->'parts')
+      WITH ORDINALITY AS part(value, ordinality)
+    WHERE part.value->>'providerMessageId' IS NOT NULL;
   END IF;
 
   UPDATE public.whatsapp_outbound_queue
-  SET status = p_status,
-      result = CASE WHEN p_status = 'sent' THEN COALESCE(p_result, result) ELSE result END,
-      error = p_error,
-      sent_at = CASE WHEN p_status = 'sent' THEN NOW() ELSE sent_at END,
+  SET status = v_effective_status,
+      result = CASE WHEN v_effective_status = 'sent' THEN COALESCE(p_result, result) ELSE result END,
+      error = CASE
+        WHEN v_effective_status = 'cancelled' THEN COALESCE(error, p_error)
+        ELSE p_error
+      END,
+      sent_at = CASE WHEN v_effective_status = 'sent' THEN COALESCE(sent_at, NOW()) ELSE sent_at END,
       next_attempt_at = CASE
-        WHEN p_status = 'queued' THEN COALESCE(p_retry_at, NOW())
+        WHEN v_effective_status = 'queued' THEN COALESCE(p_retry_at, NOW())
         ELSE next_attempt_at
       END,
       lease_owner = NULL,
       lease_until = NULL
   WHERE id = p_id
-    AND account_id = p_account_id
-    AND lease_owner = p_worker_id
-    AND status = 'processing';
+    AND account_id = p_account_id;
   v_updated := FOUND;
   IF NOT v_updated THEN
     RETURN FALSE;
@@ -115,11 +140,12 @@ BEGIN
   IF p_recipient_id IS NOT NULL
      AND p_broadcast_id IS NOT NULL
      AND p_recipient_status IS NOT NULL
-     AND p_status IN ('sent', 'failed') THEN
+     AND v_effective_status IN ('sent', 'failed') THEN
     UPDATE public.broadcast_recipients r
     SET status = CASE
           WHEN r.status IN ('delivered', 'read', 'replied') THEN r.status
           WHEN r.status = 'sent' AND p_recipient_status = 'failed' THEN r.status
+          WHEN r.status = 'cancelled' AND p_recipient_status = 'failed' THEN r.status
           ELSE p_recipient_status
         END,
         sent_at = CASE
@@ -138,7 +164,7 @@ BEGIN
         END,
         error_message = CASE
           WHEN p_recipient_status = 'failed'
-               AND r.status NOT IN ('sent', 'delivered', 'read', 'replied')
+               AND r.status NOT IN ('sent', 'delivered', 'read', 'replied', 'cancelled')
             THEN p_error
           ELSE r.error_message
         END

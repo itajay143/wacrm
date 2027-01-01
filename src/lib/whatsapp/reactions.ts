@@ -5,7 +5,7 @@
  * `message_reactions` (never new `messages` rows). A reaction can arrive
  * before the target message is inserted (media download/DB write still
  * in flight, offline replay ordering, or a worker restart); instead of
- * dropping it we park it in `whatsapp_pending_reactions` (migration 085)
+ * dropping it we park it in `whatsapp_pending_reactions` (migration 087)
  * and reconcile it when the target message becomes available — inline
  * after the inbound message insert, and via the worker's periodic sweep.
  */

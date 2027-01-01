@@ -236,6 +236,7 @@ describe('summarizeReport', () => {
         },
         broadcasts: { total: 2, sending: 1, pending_recipients: 4 },
         pending_statuses: { total: 1, with_wamid: 1 },
+        mirror_inbound_media_accounts: 1,
       },
       flowEvents: { planned: 2, updated: 0 },
       bsuidContacts: { total: 0, withCandidateMatch: 0, rows: [] },
@@ -271,6 +272,7 @@ describe('summarizeReport', () => {
     expect(text).toContain('contacts: 5 total')
     expect(text).toContain('broadcasts: 2 total (1 sending), 4 pending recipient(s)')
     expect(text).toContain('pending_message_statuses: 1 row(s) (1 with a provider id)')
+    expect(text).toContain('1 account(s) still have mirror_inbound_media enabled')
     expect(text).toContain('Dry run: nothing was written')
   })
 })

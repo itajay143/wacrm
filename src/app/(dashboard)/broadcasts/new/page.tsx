@@ -35,6 +35,8 @@ export default function NewBroadcastPage() {
     Record<string, { type: 'static' | 'field' | 'custom_field'; value: string }>
   >({});
   const [headerMediaUrl, setHeaderMediaUrl] = useState('');
+  const [headerText, setHeaderText] = useState('');
+  const [buttonParams, setButtonParams] = useState<Record<number, string>>({});
   const [name, setName] = useState('');
 
   async function handleSend() {
@@ -54,6 +56,8 @@ export default function NewBroadcastPage() {
         },
         variables,
         headerMediaUrl,
+        headerText,
+        buttonParams,
       });
       if (interruption === 'lease_lost') toast.warning(t('toastSendTakenOver'));
       if (interruption === 'lease_error') toast.error(t('toastSendInterrupted'));
@@ -206,6 +210,12 @@ export default function NewBroadcastPage() {
               onUpdate={setVariables}
               headerMediaUrl={headerMediaUrl}
               onHeaderMediaUrlChange={setHeaderMediaUrl}
+              headerText={headerText}
+              onHeaderTextChange={setHeaderText}
+              buttonParams={buttonParams}
+              onButtonParamChange={(index, value) =>
+                setButtonParams((prev) => ({ ...prev, [index]: value }))
+              }
               onNext={() => setCurrentStep(3)}
               onBack={() => setCurrentStep(1)}
             />

@@ -15,10 +15,13 @@ import type { ActivityItem, ActivityKind } from '@/lib/dashboard/types'
 import { cn } from '@/lib/utils'
 import { EmptyState } from './empty-state'
 import { Skeleton } from './skeleton'
+import { Button } from '@/components/ui/button'
 
 interface ActivityFeedProps {
   items: ActivityItem[] | null
   loading: boolean
+  error?: boolean
+  onRetry?: () => void
 }
 
 const PAGE_SIZES = [5, 10, 20, 50] as const
@@ -34,7 +37,12 @@ const KIND_ICON: Record<ActivityKind, ComponentType<{ className?: string }>> = {
 
 import { useTranslations } from 'next-intl'
 
-export function ActivityFeed({ items, loading }: ActivityFeedProps) {
+export function ActivityFeed({
+  items,
+  loading,
+  error = false,
+  onRetry,
+}: ActivityFeedProps) {
   const t = useTranslations('Dashboard.activityFeed')
   // Start at 5 — a quick scan of the most recent events without
   // dominating vertical real estate. User expands explicitly via the
@@ -62,13 +70,22 @@ export function ActivityFeed({ items, loading }: ActivityFeedProps) {
         </Link>
       </header>
 
-      {loading || !items ? (
+      {loading || (!items && !error) ? (
         <div className="space-y-2 p-5">
           {Array.from({ length: 5 }).map((_, i) => (
             <Skeleton key={i} className="h-10 w-full" />
           ))}
         </div>
-      ) : items.length === 0 ? (
+      ) : error && (!items || items.length === 0) ? (
+        <div className="flex flex-col items-center gap-3 p-5 text-center">
+          <p className="text-sm text-muted-foreground">{t('loadFailed')}</p>
+          {onRetry && (
+            <Button variant="outline" size="sm" onClick={onRetry}>
+              {t('retry')}
+            </Button>
+          )}
+        </div>
+      ) : !items || items.length === 0 ? (
         <div className="p-5">
           <EmptyState
             icon={Inbox}

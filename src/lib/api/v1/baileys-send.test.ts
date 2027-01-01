@@ -72,6 +72,7 @@ const TEMPLATE_ROW: MessageTemplate = {
   category: 'Utility',
   language: 'en_US',
   body_text: 'Your order {{1}} ships on {{2}}',
+  source: 'local',
   created_at: '2027-01-01T00:00:00Z',
 };
 

@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { loadDueExecutions } from '@/lib/automations/due-executions'
+import { dispatchDueTimeBasedAutomations } from '@/lib/automations/time-based'
 import {
   claimPendingExecution,
   expireAwaitingReplies,
@@ -46,11 +47,14 @@ export async function GET(request: Request) {
   // status and explains the outcome on the log.
   const expired = await expireAwaitingReplies()
   const requeued = await requeueStalledExecutions()
+  const scheduled = await dispatchDueTimeBasedAutomations()
 
   const { data: due, error } = await loadDueExecutions(new Date().toISOString())
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  if (!due || due.length === 0) return NextResponse.json({ processed: 0, expired, requeued })
+  if (!due || due.length === 0) {
+    return NextResponse.json({ processed: 0, expired, requeued, scheduled })
+  }
 
   let processed = 0
   const deadline = Date.now() + BATCH_BUDGET_MS
@@ -93,5 +97,5 @@ export async function GET(request: Request) {
     }
   }
 
-  return NextResponse.json({ processed, expired, requeued })
+  return NextResponse.json({ processed, expired, requeued, scheduled })
 }

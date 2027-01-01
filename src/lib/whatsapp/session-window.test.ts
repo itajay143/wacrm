@@ -68,6 +68,15 @@ describe('resolveWindowGuardrail', () => {
     ).toBe(true);
   });
 
+  it('clamps the per-account off switch to enforced for Cloud API', () => {
+    expect(
+      resolveWindowGuardrail(
+        { provider: 'cloud_api', enforce24hWindow: false },
+        {},
+      ).enforced,
+    ).toBe(true);
+  });
+
   it('honours the global env switch', () => {
     for (const value of ['false', '0', 'off', 'OFF', ' False ']) {
       expect(

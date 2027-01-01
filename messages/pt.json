@@ -102,7 +102,9 @@
         "unknown": "Desconhecido",
         "aContact": "um contato",
         "automationFallback": "Automação"
-      }
+      },
+      "loadFailed": "Não foi possível carregar a atividade.",
+      "retry": "Tentar novamente"
     },
     "emptyState": {
       "title": "Ainda não há dados suficientes"
@@ -399,7 +401,8 @@
       "assigneeNoLongerMember": "Esse colega não é mais membro desta conta",
       "networkError": "erro de rede",
       "documentFallback": "Documento",
-      "you": "Você"
+      "you": "Você",
+      "statusUpdateFailed": "Não foi possível atualizar o status da conversa."
     },
     "sessionTimer": {
       "expired": "Expirada",
@@ -452,7 +455,9 @@
         "audio": "áudio"
       },
       "uploadFailed": "Falha ao enviar o arquivo.",
-      "sessionExpiredHintBaileys": "A janela de 24 horas terminou. Envie um modelo para reabrir a conversa (regra de negócio)."
+      "sessionExpiredHintBaileys": "A janela de 24 horas terminou. Envie um modelo para reabrir a conversa (regra de negócio).",
+      "quickRepliesLoadFailed": "Não foi possível carregar as respostas rápidas.",
+      "retry": "Tentar novamente"
     },
     "bubble": {
       "photo": "Foto",
@@ -563,7 +568,9 @@
       "noDeals": "Sem negócios",
       "addNotePlaceholder": "Adicionar uma nota...",
       "unnamed": "Contato sem nome",
-      "noPhone": "Sem número de telefone"
+      "noPhone": "Sem número de telefone",
+      "notesLoadFailed": "Não foi possível carregar as notas.",
+      "noteAddFailed": "Não foi possível adicionar a nota."
     },
     "aiBanner": {
       "pausedTitle": "O assistente de IA está pausado aqui",
@@ -662,7 +669,8 @@
       "phoneRequired": "O número de telefone é obrigatório",
       "phoneNeedsCountryCode": "Inclua o código do país — o número deve começar com + (ex.: +5511999990000)",
       "notAuthenticated": "Não autenticado",
-      "notLinkedToAccount": "Seu perfil não está vinculado a uma conta."
+      "notLinkedToAccount": "Seu perfil não está vinculado a uma conta.",
+      "phoneOptionalHint": "Opcional — este contato é identificado pelo endereço do WhatsApp"
     },
     "detailView": {
       "tabs": {
@@ -733,7 +741,11 @@
       "toastTemplateSent": "Modelo \"{name}\" enviado",
       "toastTemplateFailed": "Falha ao enviar o modelo: {reason}",
       "networkError": "erro de rede",
-      "noPhone": "Sem número de telefone"
+      "noPhone": "Sem número de telefone",
+      "phoneOptionalHint": "Opcional — este contato é identificado pelo endereço do WhatsApp",
+      "loadFailed": "Não foi possível carregar o contato.",
+      "notFound": "Contato não encontrado",
+      "retry": "Tentar novamente"
     },
     "importModal": {
       "title": "Importar contatos",
@@ -887,7 +899,8 @@
       "toastMarkedLost": "Marcado como perdido",
       "toastReopened": "Negócio reaberto",
       "toastFailedDelete": "Falha ao excluir o negócio",
-      "toastDeleted": "Negócio excluído"
+      "toastDeleted": "Negócio excluído",
+      "unknownContact": "Contato desconhecido"
     },
     "settings": {
       "managePipeline": "Gerenciar pipeline",
@@ -1012,7 +1025,11 @@
       "unknownError": "Erro desconhecido",
       "unknownContact": "Desconhecido",
       "queueProcessingTitle": "Enviando em segundo plano",
-      "queueProcessingHint": "{count} na fila — esta página é atualizada automaticamente."
+      "queueProcessingHint": "{count} na fila — esta página é atualizada automaticamente.",
+      "queueStalledTitle": "O envio em segundo plano parece estar inativo",
+      "queueStalledHint": "{count} mensagens ainda estão na fila, mas nada está avançando. Forçar retomada as coloca na fila novamente — uma mensagem em andamento pode ser entregue duas vezes.",
+      "forceResume": "Forçar retomada",
+      "toastForceResumeStarted": "{count} destinatários foram colocados na fila novamente."
     },
     "new": {
       "title": "Novo disparo",
@@ -1123,7 +1140,18 @@
           "company": "Empresa"
         },
         "sampleName": "João Silva",
-        "sampleCompany": "Empresa Exemplo Ltda."
+        "sampleCompany": "Empresa Exemplo Ltda.",
+        "headerTextTitle": "Texto do cabeçalho",
+        "headerTextLabel": "Valor para {var}",
+        "headerTextPlaceholder": "Texto exibido no cabeçalho",
+        "headerTextRequired": "Informe um valor para a variável do cabeçalho {var} antes de continuar.",
+        "buttonParamsTitle": "Valores dos botões",
+        "buttonParamsDesc": "Este modelo pede um valor dentro dos botões.",
+        "urlButtonParamLabel": "Sufixo para “{label}” ({var})",
+        "urlButtonParamPlaceholder": "ex.: verao-2027",
+        "copyCodeParamLabel": "Código para “{label}”",
+        "copyCodeParamPlaceholder": "ex.: ECONOMIZE20",
+        "buttonParamRequired": "Preencha o valor de “{label}” antes de continuar."
       },
       "scheduleSend": {
         "title": "Revisar e enviar",
@@ -1165,7 +1193,8 @@
       "fetchRecipientsFailed": "Falha ao buscar os destinatários do disparo",
       "apiRequestFailed": "Falha na requisição à API de disparo",
       "noPhoneOnContact": "O contato não tem número de telefone",
-      "unknownError": "Erro desconhecido"
+      "unknownError": "Erro desconhecido",
+      "providerLookupFailed": "Não foi possível determinar o provedor do WhatsApp. Verifique sua conexão e tente novamente."
     }
   },
   "Automations": {
@@ -1337,7 +1366,16 @@
         "languageLabel": "Idioma",
         "select": "Selecione um modelo…",
         "unknown": "{name} ({lang}) — não está na lista de aprovados",
-        "unknownLang": "desconhecido"
+        "unknownLang": "desconhecido",
+        "bodyVarLabel": "Valor para {var}",
+        "bodyVarPlaceholder": "Texto para {var}",
+        "headerTextLabel": "Texto do cabeçalho ({var})",
+        "headerTextPlaceholder": "Texto exibido no cabeçalho",
+        "buttonParamsTitle": "Valores dos botões",
+        "urlButtonParamLabel": "Sufixo para “{label}” ({var})",
+        "urlButtonParamPlaceholder": "ex.: verao-2027",
+        "copyCodeParamLabel": "Código para “{label}”",
+        "copyCodeParamPlaceholder": "ex.: ECONOMIZE20"
       },
       "branches": {
         "yes": "Sim",
@@ -2114,7 +2152,9 @@
       "guardrailTitle": "Aplicar janela de 24 horas",
       "guardrailDesc": "Permitir apenas respostas livres dentro de 24 horas após a última mensagem do contato. Desative para que os agentes possam iniciar conversas a qualquer momento.",
       "guardrailUpdated": "Janela de 24 horas atualizada",
-      "guardrailUpdateFailed": "Não foi possível atualizar a janela de 24 horas"
+      "guardrailUpdateFailed": "Não foi possível atualizar a janela de 24 horas",
+      "webMediaTitle": "Mídias recebidas são sempre salvas",
+      "webMediaDesc": "O WhatsApp Web baixa automaticamente imagens, vídeos, áudios e documentos recebidos para o seu armazenamento. A opção de anexos da Cloud API não se aplica."
     },
     "sections": {
       "overview": "Visão geral",
@@ -2411,7 +2451,9 @@
       "kindInteractive": "Interativa",
       "textPlaceholder": "O texto da mensagem a inserir",
       "cancel": "Cancelar",
-      "save": "Salvar"
+      "save": "Salvar",
+      "loadError": "Não foi possível carregar as respostas rápidas.",
+      "retry": "Tentar novamente"
     }
   },
   "SignupPage": {
@@ -2767,7 +2809,8 @@
       "conversationLookupFailed": "falha ao buscar a conversa: {message}",
       "conversationNotFound": "conversa não encontrada nesta conta",
       "templateMalformedLocal": "A linha do modelo está malformada localmente — edite-a em Configurações → Modelos e tente novamente.",
-      "templateNotFoundLocal": "Modelo não encontrado localmente — crie-o em Configurações → Modelos antes de enviar."
+      "templateNotFoundLocal": "Modelo não encontrado localmente — crie-o em Configurações → Modelos antes de enviar.",
+      "templateParamsRequired": "O modelo exige valores para: {fields}"
     },
     "engine": {
       "needsContact": "{step} precisa de um contato",
@@ -3082,7 +3125,10 @@
       "templateMalformed": "O registro local do modelo está corrompido — use \"Sincronizar da Meta\" em Configurações para corrigi-lo antes de disparar.",
       "invalidPhoneFormat": "Formato de número de telefone inválido",
       "templateMalformedLocal": "A linha do modelo está malformada localmente — edite-a em Configurações → Modelos e tente novamente.",
-      "templateNotFoundLocal": "Modelo não encontrado localmente — crie-o em Configurações → Modelos antes de transmitir."
+      "templateNotFoundLocal": "Modelo não encontrado localmente — crie-o em Configurações → Modelos antes de transmitir.",
+      "broadcastNotFound": "Disparo não encontrado para esta conta",
+      "invalidRecipient": "Um ou mais destinatários não pertencem a este disparo",
+      "invalidScope": "scope deve ser pending, failed ou all"
     },
     "whatsappConfig": {
       "fetchFailed": "Falha ao buscar a configuração",
@@ -3119,7 +3165,8 @@
       "unknownMetaError": "Erro desconhecido da API da Meta",
       "metaError": "Erro da API da Meta: {message}",
       "dbDeleteFailed": "Reação enviada, mas falhou ao removê-la localmente",
-      "dbUpsertFailed": "Reação enviada, mas falhou ao salvá-la localmente"
+      "dbUpsertFailed": "Reação enviada, mas falhou ao salvá-la localmente",
+      "invalidEmoji": "emoji deve ser um único emoji"
     },
     "send": {
       "idsRequired": "É necessário informar conversation_id ou contact_id, além de message_type",
@@ -3160,7 +3207,8 @@
     },
     "provider": {
       "invalidBody": "Corpo da solicitação inválido — esperava-se que enforce_24h_window fosse true ou false.",
-      "updateFailed": "Falha ao atualizar as configurações do provedor de WhatsApp."
+      "updateFailed": "Falha ao atualizar as configurações do provedor de WhatsApp.",
+      "guardrailLocked": "A janela de 24 horas é sempre aplicada a contas Cloud API."
     }
   }
 }

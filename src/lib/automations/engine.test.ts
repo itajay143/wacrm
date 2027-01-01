@@ -91,6 +91,12 @@ vi.mock("./admin-client", () => {
       return { data: state.owned, error: null };
     }
     if (table === "conversations") {
+      if (type === "update") {
+        return {
+          data: state.ownedConversation ? [state.ownedConversation] : [],
+          error: null,
+        };
+      }
       return { data: state.ownedConversation, error: null };
     }
     if (table === "custom_fields") {
@@ -108,7 +114,12 @@ vi.mock("./admin-client", () => {
       // The dispatch list query (no id filter) keeps returning every row,
       // as it always has; a by-id lookup (resume) gets the matching row.
       const byId = ops.filters.some(([, k]) => k === "id");
-      if (!byId) return { data: state.automations, error: null };
+      if (!byId) {
+        return {
+          data: state.automations.filter((r) => matches(r, ops.filters)),
+          error: null,
+        };
+      }
       return { data: one(state.automations.filter((r) => matches(r, ops.filters))), error: null };
     }
     if (table === "automation_logs") {
@@ -167,7 +178,41 @@ vi.mock("./admin-client", () => {
         state.fromCalls.push(t);
         return builder(t);
       },
-      rpc: () => Promise.resolve({ error: null }),
+      rpc: (name: string, args?: Record<string, unknown>) => {
+        if (name === "park_automation_reply_wait" && args) {
+          if (state.pendingUpdateError) {
+            return Promise.resolve({ data: null, error: state.pendingUpdateError });
+          }
+          for (const row of state.pending) {
+            if (
+              row.account_id === args.p_account_id &&
+              row.contact_id === args.p_contact_id &&
+              row.status === "awaiting_reply"
+            ) {
+              row.status = "superseded";
+            }
+          }
+          const row = {
+            id: `p${state.pending.length + 1}`,
+            automation_id: args.p_automation_id,
+            account_id: args.p_account_id,
+            user_id: args.p_user_id,
+            contact_id: args.p_contact_id,
+            log_id: args.p_log_id,
+            parent_step_id: args.p_parent_step_id ?? null,
+            branch: args.p_branch ?? null,
+            next_step_position: args.p_next_step_position,
+            parked_step_id: args.p_parked_step_id,
+            context: args.p_context ?? {},
+            run_at: args.p_run_at,
+            status: "awaiting_reply",
+            created_at: new Date().toISOString(),
+          };
+          state.pending.push(row);
+          return Promise.resolve({ data: row.id, error: null });
+        }
+        return Promise.resolve({ error: null });
+      },
     }),
   };
 });
@@ -952,7 +997,12 @@ describe("wait_for_reply", () => {
   });
 
   it("fails the run instead of parking when there is no contact (issue #642)", async () => {
-    h.state.automations = [menuAutomation({ trigger_type: "time_based" })];
+    h.state.automations = [
+      menuAutomation({
+        trigger_type: "time_based",
+        trigger_config: { schedule: "* * * * *" },
+      }),
+    ];
     h.state.steps = userMenu();
 
     await runAutomationsForTrigger({
@@ -1311,5 +1361,117 @@ describe("wait_for_reply", () => {
         vi.useRealTimers();
       }
     });
+  });
+});
+
+describe("triggerMatches — time_based", () => {
+  const timeBased = (schedule: unknown) =>
+    ({
+      id: "a1",
+      account_id: ACCOUNT,
+      user_id: "u1",
+      trigger_type: "time_based",
+      trigger_config: { schedule },
+      is_active: true,
+    }) as unknown as Automation;
+
+  it("matches HH:mm and cron schedules against UTC", () => {
+    // 2026-01-05 is a Monday.
+    const monday = new Date("2026-01-05T09:00:00Z");
+    expect(triggerMatches(timeBased("09:00"), {}, monday)).toBe(true);
+    expect(triggerMatches(timeBased("09:01"), {}, monday)).toBe(false);
+    expect(triggerMatches(timeBased("0 9 * * 1-5"), {}, monday)).toBe(true);
+    expect(triggerMatches(timeBased("0 9 * * 0,6"), {}, monday)).toBe(false);
+  });
+
+  it("never matches a missing or malformed schedule", () => {
+    const now = new Date("2026-01-05T09:00:00Z");
+    expect(triggerMatches(timeBased(undefined), {}, now)).toBe(false);
+    expect(triggerMatches(timeBased(""), {}, now)).toBe(false);
+    expect(triggerMatches(timeBased("not a schedule"), {}, now)).toBe(false);
+  });
+});
+
+describe("conversation_assigned dispatch", () => {
+  const assignAutomation = {
+    id: "a1",
+    account_id: ACCOUNT,
+    user_id: "u1",
+    trigger_type: "new_message_received",
+    trigger_config: {},
+    is_active: true,
+  };
+  const followUpAutomation = {
+    id: "a2",
+    account_id: ACCOUNT,
+    user_id: "u1",
+    trigger_type: "conversation_assigned",
+    trigger_config: {},
+    is_active: true,
+  };
+  const steps = [
+    {
+      id: "s1",
+      automation_id: "a1",
+      step_type: "assign_conversation",
+      step_config: { mode: "specific", agent_id: "agent-9" },
+      position: 0,
+      parent_step_id: null,
+      branch: null,
+    },
+    {
+      id: "s2",
+      automation_id: "a2",
+      step_type: "send_message",
+      step_config: { text: "assigned" },
+      position: 0,
+      parent_step_id: null,
+      branch: null,
+    },
+  ];
+
+  it("fires conversation_assigned automations after assign_conversation", async () => {
+    h.state.owned = { id: "c1" };
+    h.state.ownedConversation = { id: "conv1" };
+    h.state.automations = [assignAutomation, followUpAutomation];
+    h.state.steps = steps;
+
+    await runAutomationsForTrigger({
+      accountId: ACCOUNT,
+      triggerType: "new_message_received",
+      contactId: "c1",
+      context: { conversation_id: "conv1" },
+    });
+
+    expect(engineSendText).toHaveBeenCalledTimes(1);
+    expect(engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: "conv1",
+        contactId: "c1",
+        text: "assigned",
+      }),
+    );
+    expect(
+      h.state.logInserts.some(
+        (l) => l.automation_id === "a2" && l.trigger_event === "conversation_assigned",
+      ),
+    ).toBe(true);
+  });
+
+  it("stops assignment trigger chains at the depth limit", async () => {
+    h.state.owned = { id: "c1" };
+    h.state.ownedConversation = { id: "conv1" };
+    h.state.automations = [assignAutomation, followUpAutomation];
+    h.state.steps = steps;
+
+    await runAutomationsForTrigger({
+      accountId: ACCOUNT,
+      triggerType: "new_message_received",
+      contactId: "c1",
+      context: { conversation_id: "conv1", vars: { _assign_chain_depth: 3 } },
+    });
+
+    expect(engineSendText).not.toHaveBeenCalled();
+    expect(h.state.logInserts.some((l) => l.automation_id === "a2")).toBe(false);
   });
 });

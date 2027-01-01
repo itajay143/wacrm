@@ -86,7 +86,10 @@ export function resolveWindowGuardrail(
   env: Record<string, string | undefined> = process.env,
 ): WindowGuardrailResolution {
   const envDisabled = isWindowGuardrailDisabledByEnv(env);
-  const accountDisabled = config.enforce24hWindow === false;
+  // Cloud API is governed by Meta's own 24-hour window, so the
+  // per-account switch only applies to WhatsApp Web accounts.
+  const accountDisabled =
+    config.provider !== 'cloud_api' && config.enforce24hWindow === false;
   return {
     enforced: !envDisabled && !accountDisabled,
     windowMs: CUSTOMER_SERVICE_WINDOW_MS,

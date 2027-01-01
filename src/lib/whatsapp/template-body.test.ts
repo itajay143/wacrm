@@ -249,3 +249,56 @@ describe('templateHeaderMediaUrl', () => {
     expect(templateHeaderMediaUrl(null)).toBeNull();
   });
 });
+
+describe('resolveTemplateRow — provider/source separation', () => {
+  const localRow = row({ id: 'tpl-local', name: 'promo', source: 'local' });
+  const metaRow = row({
+    id: 'tpl-meta',
+    name: 'promo',
+    source: 'meta',
+    meta_template_id: 'meta-1',
+  });
+
+  it('returns only local rows for WhatsApp Web accounts', async () => {
+    const resolved = await resolveTemplateRow(
+      dbReturning([metaRow, localRow]),
+      'acct-1',
+      'promo',
+      'en_US',
+      'baileys'
+    );
+    expect(resolved.row?.id).toBe('tpl-local');
+  });
+
+  it('returns only Meta rows for Cloud API accounts', async () => {
+    const resolved = await resolveTemplateRow(
+      dbReturning([localRow, metaRow]),
+      'acct-1',
+      'promo',
+      'en_US',
+      'cloud_api'
+    );
+    expect(resolved.row?.id).toBe('tpl-meta');
+  });
+
+  it('treats a local-only template as missing on Cloud API', async () => {
+    const resolved = await resolveTemplateRow(
+      dbReturning([localRow]),
+      'acct-1',
+      'promo',
+      'en_US',
+      'cloud_api'
+    );
+    expect(resolved.row).toBeNull();
+  });
+
+  it('keeps the legacy all-rows lookup when no provider is supplied', async () => {
+    const resolved = await resolveTemplateRow(
+      dbReturning([metaRow, localRow]),
+      'acct-1',
+      'promo',
+      'en_US'
+    );
+    expect(resolved.row).toBeDefined();
+  });
+});

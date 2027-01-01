@@ -87,6 +87,20 @@ describe("applyInboxFilter", () => {
     expect(applyInboxFilter(list, "all", NOW)).toBe(list);
   });
 
+  it("matches nothing for expiring when the 24h guardrail is off", () => {
+    const closing = [conv("closing", { last_inbound_at: ago(23 * 60) })];
+    expect(applyInboxFilter(closing, "expiring", NOW)).toHaveLength(1);
+    expect(
+      applyInboxFilter(closing, "expiring", NOW, { enforceWindow: false }),
+    ).toEqual([]);
+    // Other filters are unaffected by the guardrail.
+    expect(
+      applyInboxFilter(list, "waiting", NOW, { enforceWindow: false }).map(
+        (c) => c.id,
+      ),
+    ).toEqual(["old", "recent"]);
+  });
+
   it("does not reorder the caller's array", () => {
     const before = list.map((c) => c.id);
     applyInboxFilter(list, "waiting", NOW);

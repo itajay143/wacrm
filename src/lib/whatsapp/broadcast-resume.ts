@@ -17,9 +17,9 @@
 // ============================================================
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { supabaseAdmin } from '@/lib/flows/admin-client';
 
 import { BroadcastError, type BroadcastPlan } from '@/lib/whatsapp/broadcast-core';
+import { finalizeBroadcastStatus } from '@/lib/whatsapp/broadcast-status';
 import {
   normalizeProvider,
   type WhatsAppProvider,
@@ -51,6 +51,16 @@ export const RESUME_SCOPES: readonly ResumeScope[] = [
 export const RESUME_MAX_PER_REQUEST = 1000;
 
 export const RESUME_MAX_SCAN_PAGES = 25;
+
+/**
+ * Normalize an untrusted `scope` input. Missing means 'pending'; any
+ * other unknown value (including the never-implemented 'cancelled') is
+ * rejected so a stale client cannot re-send pending recipients.
+ */
+export function parseResumeScope(raw: unknown): ResumeScope | null {
+  if (raw === undefined || raw === null) return 'pending';
+  return RESUME_SCOPES.includes(raw as ResumeScope) ? (raw as ResumeScope) : null;
+}
 
 function scopeStatuses(scope: ResumeScope): string[] {
   if (scope === 'pending') return ['pending'];
@@ -190,7 +200,7 @@ export async function planBroadcastResume(
     throw new BroadcastError('not_found', 'Broadcast not found', 404);
   }
 
-  const { data: config, error: configError } = await supabaseAdmin()
+  const { data: config, error: configError } = await db
     .from('whatsapp_config')
     .select('*')
     .eq('account_id', accountId)
@@ -260,13 +270,21 @@ export async function planBroadcastResume(
       ? 'No phone or WhatsApp address on contact'
       : 'No valid phone number on contact';
   for (const ids of chunk(unsendable)) {
-    await db
+    const { error: unsendableErr } = await db
       .from('broadcast_recipients')
       .update({
         status: 'failed',
         error_message: unsendableMessage,
       })
-      .in('id', ids);
+      .in('id', ids)
+      .eq('broadcast_id', broadcastId);
+    if (unsendableErr) {
+      throw new BroadcastError(
+        'internal',
+        `Failed to mark unsendable recipients: ${unsendableErr.message}`,
+        500
+      );
+    }
   }
 
   const slice = sendable.slice(0, RESUME_MAX_PER_REQUEST);
@@ -274,6 +292,9 @@ export async function planBroadcastResume(
   const remaining = sendable.length - slice.length + unloaded;
 
   if (slice.length === 0 && remaining === 0) {
+    // Every in-scope row was unsendable and just stamped failed; settle
+    // the broadcast instead of leaving it in `sending` forever.
+    await finalizeBroadcastStatus(db, broadcastId);
     throw new BroadcastError(
       'nothing_to_resume',
       scope === 'failed'
@@ -287,7 +308,8 @@ export async function planBroadcastResume(
     db,
     accountId,
     broadcast.template_name,
-    broadcast.template_language
+    broadcast.template_language,
+    provider
   );
   if (resolvedTemplate.malformed) {
     throw new BroadcastError(
@@ -313,7 +335,12 @@ export async function planBroadcastResume(
     templateName: broadcast.template_name,
     templateLanguage: resolvedTemplate.language,
     phoneNumberId: config.phone_number_id,
-    accessToken: config.access_token ? decrypt(config.access_token) : '',
+    // Only Cloud API sends use the Meta token; a Baileys account keeps
+    // sending even if the retained token cannot be decrypted.
+    accessToken:
+      provider === 'cloud_api' && config.access_token
+        ? decrypt(config.access_token)
+        : '',
     templateRow: resolvedTemplate.row,
     planned: slice.map(({ row, target }) => ({
       recipientRowId: row.id,

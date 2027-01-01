@@ -21,15 +21,16 @@ import { requireRole, toErrorResponse } from '@/lib/auth/account';
 import {
   BroadcastError,
   deliverBroadcast,
+  enqueueBroadcastPlan,
   finalizeBroadcastStatus,
 } from '@/lib/whatsapp/broadcast-core';
+import { cancelActiveBroadcastQueueRows } from '@/lib/whatsapp/broadcast-queue';
 import {
   claimBroadcastDelivery,
   markBroadcastSending,
+  parseResumeScope,
   planBroadcastResume,
   releaseBroadcastDelivery,
-  RESUME_SCOPES,
-  type ResumeScope,
 } from '@/lib/whatsapp/broadcast-resume';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 import {
@@ -64,9 +65,17 @@ export async function POST(
 
     const { id } = await params;
     const body = await request.json().catch(() => ({}));
-    const scope: ResumeScope = RESUME_SCOPES.includes(body?.scope)
-      ? body.scope
-      : 'pending';
+    // Reject unknown scopes instead of silently falling back to
+    // 'pending' — a typo (or a stale client sending `cancelled`) must
+    // not re-send pending recipients by surprise.
+    const scope = parseResumeScope(body?.scope);
+    if (!scope) {
+      return NextResponse.json(
+        { error: t('broadcast.invalidScope'), code: 'invalid_scope' },
+        { status: 400 }
+      );
+    }
+    const force = body?.force === true;
 
     // Claim BEFORE planning. Two clicks on Resume, or a click while an
     // earlier pass is still running, would otherwise both build a plan
@@ -92,13 +101,46 @@ export async function POST(
       scope
     );
 
+    const admin = supabaseAdmin();
+
+    // Baileys: enqueue synchronously so the response reports what was
+    // actually queued (not just planned) and an all-skipped / empty pass
+    // can settle the broadcast immediately. The worker sends in the
+    // background and finalizes when the queue drains.
+    if (plan.provider === 'baileys') {
+      if (force) {
+        await cancelActiveBroadcastQueueRows(admin, accountId, id);
+      }
+      const enqueued = await enqueueBroadcastPlan(admin, plan);
+      await markBroadcastSending(supabase, id);
+      const queued = enqueued.enqueued + enqueued.requeued;
+      if (queued === 0 && enqueued.skipped === 0) {
+        await finalizeBroadcastStatus(admin, id).catch(() => {});
+      }
+      claimedId = null;
+      await releaseBroadcastDelivery(admin, id).catch(() => {});
+      return NextResponse.json(
+        {
+          success: true,
+          broadcast_id: id,
+          scope,
+          force,
+          resuming: plan.planned.length,
+          queued,
+          skipped: enqueued.skipped,
+          remaining,
+          unsendable,
+        },
+        { status: 202 }
+      );
+    }
+
     await markBroadcastSending(supabase, id);
     claimedId = null; // ownership passes to the after() block
 
     // Service-role client for the fan-out: it outlives the request, and
     // every id in the plan was already resolved through an
     // account-scoped read above.
-    const admin = supabaseAdmin();
     after(async () => {
       try {
         await deliverBroadcast(admin, plan);
@@ -120,11 +162,6 @@ export async function POST(
         broadcast_id: id,
         scope,
         resuming: plan.planned.length,
-        // Baileys accounts hand the pass to the worker queue instead of
-        // sending inline (deliverBroadcast enqueues).
-        ...(plan.provider === 'baileys'
-          ? { queued: plan.planned.length }
-          : {}),
         // > 0 when the backlog exceeded one pass's cap; the UI offers
         // Resume again rather than silently dropping them.
         remaining,

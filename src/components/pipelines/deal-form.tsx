@@ -322,14 +322,14 @@ export function DealForm({
                 <option value="">{t("selectContact")}</option>
                 {contactOptions.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {contactDisplayName(c, c.phone || '')}
+                    {contactDisplayName(c, c.phone || t("unknownContact"))}
                   </option>
                 ))}
               </select>
 
               {linkedConversation && (
                 <Link
-                  href="/inbox"
+                  href={`/inbox?c=${encodeURIComponent(linkedConversation.id)}`}
                   className="mt-1 inline-flex items-center gap-1.5 self-start rounded-md bg-primary/10 px-2 py-1 text-xs text-primary hover:bg-primary/20"
                 >
                   <MessageSquare className="h-3 w-3" />

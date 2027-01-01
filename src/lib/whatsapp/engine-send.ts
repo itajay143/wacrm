@@ -11,6 +11,7 @@ import { assertConversationInAccount } from '@/lib/whatsapp/conversation-scope';
 import { getT } from '@/lib/i18n/translate';
 import type { ProviderMessageKey } from '@/lib/whatsapp/events';
 import type { ProviderSendResult } from '@/lib/whatsapp/transport';
+import { applyPendingMessageStatuses } from '@/lib/whatsapp/message-status-sync';
 
 const t = getT('LibErrors');
 
@@ -127,8 +128,24 @@ export async function persistBotMessage(
     ...args.row,
   });
   if (msgErr) {
-    // Meta already has the message; the engine logs this error.
+    // Provider already has the message; the engine logs this error.
     throw new Error(t('send.dbInsertFailed', { message: msgErr.message }));
+  }
+
+  // Early delivery/read receipts that arrived before the row existed are
+  // parked in pending_message_statuses. Apply them now, like the manual
+  // send path does, so bot/flow messages do not stay stuck at `sent`.
+  const waMessageId =
+    typeof args.row.message_id === 'string' ? args.row.message_id : '';
+  if (waMessageId) {
+    try {
+      await applyPendingMessageStatuses(db, args.accountId, waMessageId);
+    } catch (err) {
+      console.warn(
+        '[engine-send] applying pending message statuses failed:',
+        err instanceof Error ? err.message : err,
+      );
+    }
   }
 
   await db

@@ -169,6 +169,26 @@ describe('POST /api/whatsapp/react — WhatsApp Web (Baileys)', () => {
     expect(h.setBusinessReaction).not.toHaveBeenCalled()
   })
 
+  it('rejects a non-emoji or multi-emoji reaction before sending', async () => {
+    for (const bad of ['hello', '👍👍', '1', '👍\n', ' ']) {
+      const res = await POST(request({ message_id: 'msg-1', emoji: bad }))
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({
+        error: 'emoji must be a single emoji character',
+      })
+    }
+    expect(h.sendReaction).not.toHaveBeenCalled()
+  })
+
+  it('accepts a single emoji grapheme (including ZWJ sequences)', async () => {
+    h.sendReaction.mockResolvedValue({ providerMessageId: '3EB0ABC' })
+    const res = await POST(request({ message_id: 'msg-1', emoji: '👨‍👩‍👧‍👦' }))
+    expect(res.status).toBe(200)
+    expect(h.sendReaction).toHaveBeenCalledWith(
+      expect.objectContaining({ emoji: '👨‍👩‍👧‍👦' }),
+    )
+  })
+
   it('maps an unsupported feature to 501', async () => {
     h.sendReaction.mockRejectedValue(
       new BaileysTransportError('baileys_unsupported', 'not available', 501),

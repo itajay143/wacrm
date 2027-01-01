@@ -102,7 +102,9 @@
         "unknown": "알 수 없음",
         "aContact": "연락처",
         "automationFallback": "자동화"
-      }
+      },
+      "loadFailed": "활동을 불러오지 못했습니다.",
+      "retry": "다시 시도"
     },
     "emptyState": {
       "title": "아직 데이터가 충분하지 않습니다"
@@ -399,7 +401,8 @@
       "assigneeNoLongerMember": "해당 팀원은 더 이상 이 계정의 멤버가 아닙니다",
       "networkError": "네트워크 오류",
       "documentFallback": "문서",
-      "you": "나"
+      "you": "나",
+      "statusUpdateFailed": "대화 상태를 업데이트하지 못했습니다."
     },
     "sessionTimer": {
       "expired": "만료됨",
@@ -452,7 +455,9 @@
         "audio": "오디오"
       },
       "uploadFailed": "업로드에 실패했습니다.",
-      "sessionExpiredHintBaileys": "24시간 창이 종료되었습니다. 대화를 다시 열려면 템플릿을 보내세요(비즈니스 가드레일)."
+      "sessionExpiredHintBaileys": "24시간 창이 종료되었습니다. 대화를 다시 열려면 템플릿을 보내세요(비즈니스 가드레일).",
+      "quickRepliesLoadFailed": "빠른 답장을 불러오지 못했습니다.",
+      "retry": "다시 시도"
     },
     "bubble": {
       "photo": "사진",
@@ -563,7 +568,9 @@
       "noDeals": "딜 없음",
       "addNotePlaceholder": "메모 추가...",
       "unnamed": "이름 없는 연락처",
-      "noPhone": "전화번호 없음"
+      "noPhone": "전화번호 없음",
+      "notesLoadFailed": "메모를 불러오지 못했습니다.",
+      "noteAddFailed": "메모를 추가하지 못했습니다."
     },
     "aiBanner": {
       "pausedTitle": "이 대화에서 AI 어시스턴트가 일시 중지됨",
@@ -662,7 +669,8 @@
       "phoneRequired": "전화번호는 필수입니다",
       "phoneNeedsCountryCode": "국가 코드를 포함하세요. 번호는 +로 시작해야 합니다 (예: +14155550123)",
       "notAuthenticated": "인증되지 않았습니다",
-      "notLinkedToAccount": "프로필이 계정에 연결되어 있지 않습니다."
+      "notLinkedToAccount": "프로필이 계정에 연결되어 있지 않습니다.",
+      "phoneOptionalHint": "선택 사항 — 이 연락처는 WhatsApp 주소로 식별됩니다"
     },
     "detailView": {
       "tabs": {
@@ -733,7 +741,11 @@
       "toastTemplateSent": "\"{name}\" 템플릿을 보냈습니다",
       "toastTemplateFailed": "템플릿을 보내지 못했습니다: {reason}",
       "networkError": "네트워크 오류",
-      "noPhone": "전화번호 없음"
+      "noPhone": "전화번호 없음",
+      "phoneOptionalHint": "선택 사항 — 이 연락처는 WhatsApp 주소로 식별됩니다",
+      "loadFailed": "연락처를 불러오지 못했습니다.",
+      "notFound": "연락처를 찾을 수 없습니다",
+      "retry": "다시 시도"
     },
     "importModal": {
       "title": "연락처 가져오기",
@@ -887,7 +899,8 @@
       "toastMarkedLost": "실패로 표시했습니다",
       "toastReopened": "딜이 재개되었습니다",
       "toastFailedDelete": "딜을 삭제하지 못했습니다",
-      "toastDeleted": "딜이 삭제되었습니다"
+      "toastDeleted": "딜이 삭제되었습니다",
+      "unknownContact": "알 수 없는 연락처"
     },
     "settings": {
       "managePipeline": "파이프라인 관리",
@@ -1012,7 +1025,11 @@
       "unknownError": "알 수 없는 오류",
       "unknownContact": "알 수 없음",
       "queueProcessingTitle": "백그라운드에서 전송 중",
-      "queueProcessingHint": "{count}개 대기 중 — 이 페이지는 자동으로 업데이트됩니다."
+      "queueProcessingHint": "{count}개 대기 중 — 이 페이지는 자동으로 업데이트됩니다.",
+      "queueStalledTitle": "백그라운드 전송이 멈춘 것 같습니다",
+      "queueStalledHint": "{count}개 메시지가 대기 중이지만 진행되지 않고 있습니다. 강제 재개는 다시 대기열에 넣습니다. 이미 전송 중인 메시지는 두 번 전달될 수 있습니다.",
+      "forceResume": "강제 재개",
+      "toastForceResumeStarted": "수신자 {count}명을 다시 대기열에 넣었습니다."
     },
     "new": {
       "title": "새 브로드캐스트",
@@ -1123,7 +1140,18 @@
           "company": "회사"
         },
         "sampleName": "홍길동",
-        "sampleCompany": "예시 주식회사"
+        "sampleCompany": "예시 주식회사",
+        "headerTextTitle": "헤더 텍스트",
+        "headerTextLabel": "{var}의 값",
+        "headerTextPlaceholder": "헤더에 표시될 텍스트",
+        "headerTextRequired": "계속하기 전에 헤더 변수 {var}의 값을 입력하세요.",
+        "buttonParamsTitle": "버튼 값",
+        "buttonParamsDesc": "이 템플릿은 버튼 안에 값을 요구합니다.",
+        "urlButtonParamLabel": "“{label}” 접미사 ({var})",
+        "urlButtonParamPlaceholder": "예: summer-2027",
+        "copyCodeParamLabel": "“{label}” 코드",
+        "copyCodeParamPlaceholder": "예: SAVE20",
+        "buttonParamRequired": "계속하기 전에 “{label}”의 값을 입력하세요."
       },
       "scheduleSend": {
         "title": "검토 및 전송",
@@ -1165,7 +1193,8 @@
       "fetchRecipientsFailed": "브로드캐스트 수신자를 가져오지 못했습니다",
       "apiRequestFailed": "브로드캐스트 API 요청 실패",
       "noPhoneOnContact": "연락처에 전화번호가 없습니다",
-      "unknownError": "알 수 없는 오류"
+      "unknownError": "알 수 없는 오류",
+      "providerLookupFailed": "WhatsApp 공급자를 확인하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요."
     }
   },
   "Automations": {
@@ -1337,7 +1366,16 @@
         "languageLabel": "언어",
         "select": "템플릿 선택…",
         "unknown": "{name} ({lang}) — 승인 목록에 없음",
-        "unknownLang": "알 수 없음"
+        "unknownLang": "알 수 없음",
+        "bodyVarLabel": "{var}의 값",
+        "bodyVarPlaceholder": "{var}에 들어갈 텍스트",
+        "headerTextLabel": "헤더 텍스트 ({var})",
+        "headerTextPlaceholder": "헤더에 표시될 텍스트",
+        "buttonParamsTitle": "버튼 값",
+        "urlButtonParamLabel": "“{label}” 접미사 ({var})",
+        "urlButtonParamPlaceholder": "예: summer-2027",
+        "copyCodeParamLabel": "“{label}” 코드",
+        "copyCodeParamPlaceholder": "예: SAVE20"
       },
       "branches": {
         "yes": "예",
@@ -2114,7 +2152,9 @@
       "guardrailTitle": "24시간 창 적용",
       "guardrailDesc": "연락처의 마지막 메시지로부터 24시간 이내에만 자유 형식 답장을 허용합니다. 끄면 상담원이 언제든지 대화를 시작할 수 있습니다.",
       "guardrailUpdated": "24시간 제한이 업데이트되었습니다",
-      "guardrailUpdateFailed": "24시간 제한을 업데이트하지 못했습니다"
+      "guardrailUpdateFailed": "24시간 제한을 업데이트하지 못했습니다",
+      "webMediaTitle": "수신 미디어는 항상 저장됩니다",
+      "webMediaDesc": "WhatsApp Web은 수신된 이미지, 동영상, 오디오 및 문서를 자동으로 저장소에 다운로드합니다. Cloud API 첨부 파일 스위치는 적용되지 않습니다."
     },
     "sections": {
       "overview": "개요",
@@ -2411,7 +2451,9 @@
       "kindInteractive": "인터랙티브",
       "textPlaceholder": "삽입할 메시지 텍스트",
       "cancel": "취소",
-      "save": "저장"
+      "save": "저장",
+      "loadError": "빠른 답장을 불러오지 못했습니다.",
+      "retry": "다시 시도"
     }
   },
   "SignupPage": {
@@ -2767,7 +2809,8 @@
       "conversationLookupFailed": "대화 조회에 실패했습니다: {message}",
       "conversationNotFound": "이 계정에서 대화를 찾을 수 없습니다",
       "templateMalformedLocal": "템플릿 행이 로컬에서 손상되었습니다. 설정 → 템플릿에서 수정한 후 다시 시도하세요.",
-      "templateNotFoundLocal": "로컬에서 템플릿을 찾을 수 없습니다. 보내기 전에 설정 → 템플릿에서 만드세요."
+      "templateNotFoundLocal": "로컬에서 템플릿을 찾을 수 없습니다. 보내기 전에 설정 → 템플릿에서 만드세요.",
+      "templateParamsRequired": "템플릿에 필요한 값: {fields}"
     },
     "engine": {
       "needsContact": "{step}에는 연락처가 필요합니다",
@@ -3082,7 +3125,10 @@
       "templateMalformed": "로컬 템플릿 데이터가 손상되었습니다 — 브로드캐스트 전에 설정에서 \"Meta에서 동기화\"를 실행해 복구하세요.",
       "invalidPhoneFormat": "전화번호 형식이 올바르지 않습니다",
       "templateMalformedLocal": "템플릿 행이 로컬에서 손상되었습니다. 설정 → 템플릿에서 수정한 후 다시 시도하세요.",
-      "templateNotFoundLocal": "로컬에서 템플릿을 찾을 수 없습니다. 방송을 보내기 전에 설정 → 템플릿에서 만드세요."
+      "templateNotFoundLocal": "로컬에서 템플릿을 찾을 수 없습니다. 방송을 보내기 전에 설정 → 템플릿에서 만드세요.",
+      "broadcastNotFound": "이 계정의 브로드캐스트를 찾을 수 없습니다",
+      "invalidRecipient": "하나 이상의 수신자가 이 브로드캐스트에 속하지 않습니다",
+      "invalidScope": "scope는 pending, failed, all 중 하나여야 합니다"
     },
     "whatsappConfig": {
       "fetchFailed": "설정을 가져오지 못했습니다",
@@ -3119,7 +3165,8 @@
       "unknownMetaError": "알 수 없는 Meta API 오류",
       "metaError": "Meta API 오류: {message}",
       "dbDeleteFailed": "반응은 전송되었지만 로컬에서 삭제하지 못했습니다",
-      "dbUpsertFailed": "반응은 전송되었지만 로컬에 저장하지 못했습니다"
+      "dbUpsertFailed": "반응은 전송되었지만 로컬에 저장하지 못했습니다",
+      "invalidEmoji": "emoji는 단일 이모지 문자여야 합니다"
     },
     "send": {
       "idsRequired": "conversation_id 또는 contact_id와 message_type이 필요합니다",
@@ -3160,7 +3207,8 @@
     },
     "provider": {
       "invalidBody": "잘못된 요청 본문입니다. enforce_24h_window는 true 또는 false여야 합니다.",
-      "updateFailed": "WhatsApp 공급자 설정을 업데이트하지 못했습니다."
+      "updateFailed": "WhatsApp 공급자 설정을 업데이트하지 못했습니다.",
+      "guardrailLocked": "Cloud API 계정에는 24시간 창이 항상 적용됩니다."
     }
   }
 }

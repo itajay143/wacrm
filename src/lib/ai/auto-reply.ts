@@ -12,6 +12,7 @@ import {
   loadAccountMetaCredentials,
 } from '@/lib/flows/meta-send'
 import { getTransport } from '@/lib/whatsapp/transport'
+import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
 
 interface DispatchArgs {
@@ -177,11 +178,23 @@ export async function dispatchInboundToAiReply(
       // Only set the assignee when a target is configured AND the thread
       // isn't already owned — never stomp an existing human assignment.
       if (config.handoffAgentId) {
-        await db
+        const { data: assigned } = await db
           .from('conversations')
           .update({ assigned_agent_id: config.handoffAgentId })
           .eq('id', conversationId)
           .is('assigned_agent_id', null)
+          .select('id')
+        if (Array.isArray(assigned) && assigned.length > 0) {
+          await runAutomationsForTrigger({
+            accountId,
+            triggerType: 'conversation_assigned',
+            contactId,
+            context: {
+              conversation_id: conversationId,
+              agent_id: config.handoffAgentId,
+            },
+          })
+        }
       }
       return
     }

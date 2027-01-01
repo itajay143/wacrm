@@ -4,6 +4,8 @@ import Link from 'next/link'
 import { CheckCircle2 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 
+import { useWindowGuardrail } from '@/hooks/use-window-guardrail'
+
 import { buttonVariants } from '@/components/ui/button'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -38,6 +40,7 @@ const WINDOW_WARNING_MINUTES = 120
 export function ReplyQueueCard({ data, now }: { data: DashboardOverview | null; now: number }) {
   const t = useTranslations('Dashboard.overview.queue')
   const formatDuration = useFormatDuration()
+  const windowGuardrail = useWindowGuardrail()
   const names = new Map((data?.replies.team ?? []).map((m) => [m.userId, m.name]))
 
   return (
@@ -83,7 +86,9 @@ export function ReplyQueueCard({ data, now }: { data: DashboardOverview | null; 
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium text-foreground">{name}</p>
                       <p className="truncate text-xs text-muted-foreground">{q.preview || t('noPreview')}</p>
-                      {windowLeft > 0 && windowLeft <= WINDOW_WARNING_MINUTES ? (
+                      {windowGuardrail.enforced &&
+                      windowLeft > 0 &&
+                      windowLeft <= WINDOW_WARNING_MINUTES ? (
                         <Badge variant="outline" className="mt-1 border-status-serious/40 text-status-serious">
                           {t('windowLeft', { time: formatDuration(windowLeft) })}
                         </Badge>

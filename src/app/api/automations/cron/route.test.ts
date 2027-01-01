@@ -6,10 +6,15 @@ const h = vi.hoisted(() => ({
   claimPendingExecution: vi.fn(),
   resumePendingExecution: vi.fn(),
   loadDueExecutions: vi.fn(),
+  dispatchDueTimeBasedAutomations: vi.fn(),
 }));
 
 vi.mock('@/lib/automations/due-executions', () => ({
   loadDueExecutions: h.loadDueExecutions,
+}));
+
+vi.mock('@/lib/automations/time-based', () => ({
+  dispatchDueTimeBasedAutomations: h.dispatchDueTimeBasedAutomations,
 }));
 
 vi.mock('@/lib/automations/engine', () => ({
@@ -53,6 +58,8 @@ beforeEach(() => {
   h.claimPendingExecution.mockReset();
   h.resumePendingExecution.mockReset();
   h.loadDueExecutions.mockReset();
+  h.dispatchDueTimeBasedAutomations.mockReset();
+  h.dispatchDueTimeBasedAutomations.mockResolvedValue(0);
   h.expireAwaitingReplies.mockResolvedValue(0);
   h.requeueStalledExecutions.mockResolvedValue(0);
   h.loadDueExecutions.mockResolvedValue({ data: [], error: null });
@@ -88,9 +95,22 @@ describe('GET /api/automations/cron', () => {
     h.requeueStalledExecutions.mockResolvedValue(1);
     const res = await call();
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ processed: 0, expired: 2, requeued: 1 });
+    expect(await res.json()).toEqual({ processed: 0, expired: 2, requeued: 1, scheduled: 0 });
     expect(h.expireAwaitingReplies).toHaveBeenCalledTimes(1);
     expect(h.requeueStalledExecutions).toHaveBeenCalledTimes(1);
+  });
+
+  it('dispatches due time-based automations on each cron tick', async () => {
+    h.dispatchDueTimeBasedAutomations.mockResolvedValue(2);
+    const res = await call();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      processed: 0,
+      expired: 0,
+      requeued: 0,
+      scheduled: 2,
+    });
+    expect(h.dispatchDueTimeBasedAutomations).toHaveBeenCalledTimes(1);
   });
 
   it('claims and resumes each due execution (including Baileys accounts)', async () => {
@@ -102,7 +122,7 @@ describe('GET /api/automations/cron', () => {
 
     const res = await call();
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ processed: 1, expired: 0, requeued: 0 });
+    expect(await res.json()).toEqual({ processed: 1, expired: 0, requeued: 0, scheduled: 0 });
     expect(h.claimPendingExecution).toHaveBeenCalledWith('pe-1');
     expect(h.claimPendingExecution).toHaveBeenCalledWith('pe-2');
     expect(h.resumePendingExecution).toHaveBeenCalledTimes(1);
@@ -157,7 +177,7 @@ describe('GET /api/automations/cron', () => {
 
       const res = await call();
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ processed: 1, expired: 0, requeued: 0 });
+      expect(await res.json()).toEqual({ processed: 1, expired: 0, requeued: 0, scheduled: 0 });
       expect(h.resumePendingExecution).toHaveBeenCalledTimes(2);
     } finally {
       errorSpy.mockRestore();

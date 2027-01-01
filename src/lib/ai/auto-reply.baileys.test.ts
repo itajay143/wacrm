@@ -68,6 +68,10 @@ vi.mock('./admin-client', () => ({
   }),
 }));
 
+vi.mock('@/lib/automations/engine', () => ({
+  runAutomationsForTrigger: vi.fn(),
+}));
+
 import { dispatchInboundToAiReply } from './auto-reply';
 
 const ARGS = {

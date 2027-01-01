@@ -58,10 +58,6 @@ export const AUTOMATION_TEMPLATES: Record<TemplateSlug, AutomationTemplateDefini
           text: t('welcome_message.text'),
         },
       },
-      {
-        step_type: 'add_tag',
-        step_config: { tag_id: '' },
-      },
     ],
   },
   out_of_office: {

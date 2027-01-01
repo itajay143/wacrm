@@ -61,6 +61,8 @@ import {
   blankListPayload,
 } from "@/components/interactive/interactive-builder"
 import { interactivePayloadPreviewText } from "@/lib/whatsapp/interactive"
+import { templateSendRequirements } from "@/lib/whatsapp/template-param-requirements"
+import { extractTemplateVariables } from "@/lib/whatsapp/template-validators"
 import { createClient } from "@/lib/supabase/client"
 import {
   childPath,
@@ -283,6 +285,15 @@ function ResourcesProvider({ children }: { children: ReactNode }) {
     // actually be sent (anything else 400s at send time), matching the
     // broadcast picker.
     void (async () => {
+      // Templates are split by provider source: Baileys sends local rows,
+      // Cloud API sends Meta rows (same split as the broadcast picker).
+      const providerView = await fetch("/api/whatsapp/provider", {
+        cache: "no-store",
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null)
+      const templateSource =
+        providerView?.local_templates === true ? "local" : "meta"
       const [tagsRes, templatesRes, customFieldsRes, pipelinesRes, stagesRes] =
         await Promise.all([
           supabase.from("tags").select("*").order("name"),
@@ -290,6 +301,7 @@ function ResourcesProvider({ children }: { children: ReactNode }) {
             .from("message_templates")
             .select("*")
             .eq("status", "APPROVED")
+            .eq("source", templateSource)
             .order("name"),
           supabase.from("custom_fields").select("*").order("field_name"),
           supabase.from("pipelines").select("id, name").order("name"),
@@ -572,19 +584,114 @@ function DealPipelineFields({
 
 /** Template dropdown showing approved templates by name + language,
  *  storing both template_name and language. Falls back to manual name +
- *  language inputs when no approved templates are synced yet. */
+ *  language inputs when no approved templates are synced yet. When the
+ *  selected template has body / header / button variables, their values
+ *  are collected here so the send carries real parameters (missing ones
+ *  are rejected before sending). */
 function SendTemplateFields({
   templateName,
   language,
+  variables,
+  headerText,
+  buttonParams,
   onChange,
   t,
 }: {
   templateName: string
   language: string
-  onChange: (patch: { template_name: string; language: string }) => void
+  variables: Record<string, string>
+  headerText: string
+  buttonParams: Record<string, string>
+  onChange: (patch: Record<string, unknown>) => void
   t: ReturnType<typeof useTranslations>
 }) {
   const { templates } = useResources()
+  const selected =
+    templates.find(
+      (tmpl) =>
+        tmpl.name === templateName &&
+        (tmpl.language ?? "en_US") === (language || "en_US"),
+    ) ?? templates.find((tmpl) => tmpl.name === templateName)
+
+  const bodyKeys = selected
+    ? extractTemplateVariables(selected.body_text ?? "")
+    : []
+  const requirements = templateSendRequirements(selected)
+
+  const paramsFields = selected ? (
+    <>
+      {bodyKeys.map((key) => (
+        <FieldBlock
+          key={`body-${key}`}
+          label={t("templates.bodyVarLabel", { var: `{{${key}}}` })}
+        >
+          <Input
+            value={variables[key] ?? ""}
+            placeholder={t("templates.bodyVarPlaceholder", { var: `{{${key}}}` })}
+            onChange={(e) =>
+              onChange({ variables: { ...variables, [key]: e.target.value } })
+            }
+            className="bg-muted text-foreground"
+          />
+        </FieldBlock>
+      ))}
+      {requirements.headerTextVariable !== null && (
+        <FieldBlock
+          label={t("templates.headerTextLabel", {
+            var: `{{${requirements.headerTextVariable}}}`,
+          })}
+        >
+          <Input
+            value={headerText}
+            placeholder={t("templates.headerTextPlaceholder")}
+            onChange={(e) => onChange({ header_text: e.target.value })}
+            className="bg-muted text-foreground"
+          />
+        </FieldBlock>
+      )}
+      {requirements.buttonParams.length > 0 && (
+        <div className="space-y-2 rounded-md border border-border bg-card/40 p-2">
+          <p className="text-xs font-medium text-foreground">
+            {t("templates.buttonParamsTitle")}
+          </p>
+          {requirements.buttonParams.map((field) => (
+            <FieldBlock
+              key={`button-${field.index}`}
+              label={
+                field.type === "URL"
+                  ? t("templates.urlButtonParamLabel", {
+                      label: field.label,
+                      var: `{{${field.variable ?? "1"}}}`,
+                    })
+                  : t("templates.copyCodeParamLabel", {
+                      label: field.label,
+                    })
+              }
+            >
+              <Input
+                value={buttonParams[String(field.index)] ?? ""}
+                placeholder={
+                  field.type === "URL"
+                    ? t("templates.urlButtonParamPlaceholder")
+                    : field.example ??
+                      t("templates.copyCodeParamPlaceholder")
+                }
+                onChange={(e) =>
+                  onChange({
+                    button_params: {
+                      ...buttonParams,
+                      [String(field.index)]: e.target.value,
+                    },
+                  })
+                }
+                className="bg-muted text-foreground"
+              />
+            </FieldBlock>
+          ))}
+        </div>
+      )}
+    </>
+  ) : null
 
   if (templates.length === 0) {
     return (
@@ -620,31 +727,42 @@ function SendTemplateFields({
   )
 
   return (
-    <FieldBlock label={t("templates.templateLabel")}>
-      <select
-        value={current}
-        onChange={(e) => {
-          const [name, lang] = e.target.value.split("::")
-          onChange({ template_name: name ?? "", language: lang ?? "" })
-        }}
-        className={SELECT_CLASS}
-      >
-        <option value="">{t("templates.select")}</option>
-        {templates.map((tmpl) => {
-          const lang = tmpl.language ?? "en_US"
-          return (
-            <option key={tmpl.id} value={toValue(tmpl.name, lang)}>
-              {tmpl.name} ({lang})
+    <>
+      <FieldBlock label={t("templates.templateLabel")}>
+        <select
+          value={current}
+          onChange={(e) => {
+            const [name, lang] = e.target.value.split("::")
+            onChange({
+              template_name: name ?? "",
+              language: lang ?? "",
+              // Variables belong to the previous template — clear them so
+              // stale values never leak into the new template's send.
+              variables: {},
+              header_text: "",
+              button_params: {},
+            })
+          }}
+          className={SELECT_CLASS}
+        >
+          <option value="">{t("templates.select")}</option>
+          {templates.map((tmpl) => {
+            const lang = tmpl.language ?? "en_US"
+            return (
+              <option key={tmpl.id} value={toValue(tmpl.name, lang)}>
+                {tmpl.name} ({lang})
+              </option>
+            )
+          })}
+          {current && !hasMatch && (
+            <option value={current}>
+              {t("templates.unknown", { name: templateName, lang: language || t("templates.unknownLang") })}
             </option>
-          )
-        })}
-        {current && !hasMatch && (
-          <option value={current}>
-            {t("templates.unknown", { name: templateName, lang: language || t("templates.unknownLang") })}
-          </option>
-        )}
-      </select>
-    </FieldBlock>
+          )}
+        </select>
+      </FieldBlock>
+      {paramsFields}
+    </>
   )
 }
 
@@ -1453,6 +1571,11 @@ function StepEditor({
         <SendTemplateFields
           templateName={(cfg.template_name as string) ?? ""}
           language={(cfg.language as string) ?? ""}
+          variables={(cfg.variables as Record<string, string> | undefined) ?? {}}
+          headerText={(cfg.header_text as string) ?? ""}
+          buttonParams={
+            (cfg.button_params as Record<string, string> | undefined) ?? {}
+          }
           onChange={(patch) => set(patch)}
           t={t}
         />

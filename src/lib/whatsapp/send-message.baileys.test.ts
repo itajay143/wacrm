@@ -168,6 +168,41 @@ describe('sendMessageToConversation — WhatsApp Web (Baileys)', () => {
     });
   });
 
+  it('persists the quick-reply interactive payload for a local template send', async () => {
+    h.templateRows = [
+      {
+        ...LOCAL_TEMPLATE,
+        buttons: [
+          { type: 'QUICK_REPLY', text: 'Yes' },
+          { type: 'QUICK_REPLY', text: 'No' },
+        ],
+      },
+    ];
+    h.sendTemplate.mockResolvedValue({
+      providerMessageId: '3EB0QR',
+      key: { remoteJid: '123456@lid', id: '3EB0QR', fromMe: true },
+    });
+
+    await sendMessageToConversation(db(), 'acct-1', {
+      conversationId: 'cv-1',
+      messageType: 'template',
+      templateName: 'promo',
+      templateParams: ['Ada'],
+    });
+
+    expect(h.capturedMessage).toMatchObject({
+      content_type: 'template',
+      interactive_payload: {
+        kind: 'buttons',
+        body: 'Hello Ada',
+        buttons: [
+          { id: 'quick_reply_1', title: 'Yes' },
+          { id: 'quick_reply_2', title: 'No' },
+        ],
+      },
+    });
+  });
+
   it('rejects a template that does not exist locally with an actionable 400', async () => {
     h.templateRows = [];
     await expect(
@@ -185,7 +220,9 @@ describe('sendMessageToConversation — WhatsApp Web (Baileys)', () => {
   });
 
   it('points local-template repair at Settings instead of Meta sync', async () => {
-    h.templateRows = [{ id: 'broken', name: 'promo', language: 'en_US' }];
+    h.templateRows = [
+      { id: 'broken', name: 'promo', language: 'en_US', source: 'local' },
+    ];
     await expect(
       sendMessageToConversation(db(), 'acct-1', {
         conversationId: 'cv-1',

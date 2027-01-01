@@ -59,7 +59,10 @@ export async function GET() {
       return reply(baileysHealthFromRow((session ?? null) as SessionHealthRow | null))
     }
 
-    if (config.status !== 'connected' || !config.phone_number_id) {
+    // Judge Cloud API by credentials, not the stored status: switching to
+    // WhatsApp Web and back resets status to 'disconnected' while valid
+    // Meta credentials remain, and the account is still usable.
+    if (!config.phone_number_id || !config.access_token) {
       return reply({ state: 'disconnected', ...EMPTY })
     }
 

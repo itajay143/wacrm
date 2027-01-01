@@ -115,6 +115,18 @@ export async function PATCH(request: Request) {
       )
     }
 
+    // Cloud API accounts are governed by Meta's own 24-hour window; the
+    // per-account guardrail switch only applies to WhatsApp Web accounts.
+    if (value === false) {
+      const current = await loadProviderView(accountId)
+      if (current.provider !== 'baileys') {
+        return NextResponse.json(
+          { error: t('provider.guardrailLocked') },
+          { status: 400 },
+        )
+      }
+    }
+
     const { error } = await supabaseAdmin()
       .from('whatsapp_config')
       .update({ enforce_24h_window: value })

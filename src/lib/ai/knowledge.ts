@@ -48,23 +48,36 @@ export async function ingestDocument(
     }
   }
 
+  const rows = chunks.map((content, i) => ({
+    document_id: documentId,
+    account_id: accountId,
+    chunk_index: i,
+    content,
+    embedding: embeddings ? toVectorLiteral(embeddings[i]) : null,
+  }))
+
+  // Atomic replace (migration 083): delete + insert in one transaction,
+  // so a failed re-ingest never leaves two generations searchable.
+  const { error: rpcErr } = await db.rpc('replace_ai_knowledge_chunks', {
+    p_document_id: documentId,
+    p_account_id: accountId,
+    p_chunks: rows.map((row) => ({
+      chunk_index: row.chunk_index,
+      content: row.content,
+      embedding: row.embedding,
+    })),
+  })
+  if (!rpcErr) return { keywordOnly: embedError !== null, embedError }
+  const missingRpc =
+    rpcErr.code === 'PGRST202' || rpcErr.code === '42883'
+  if (!missingRpc) throw rpcErr
+
+  // Fallback for databases that have not applied migration 083 yet.
   const { data: previousChunks, error: listErr } = await db
     .from('ai_knowledge_chunks')
     .select('id')
     .eq('document_id', documentId)
   if (listErr) throw listErr
-
-  if (chunks.length > 0) {
-    const rows = chunks.map((content, i) => ({
-      document_id: documentId,
-      account_id: accountId,
-      chunk_index: i,
-      content,
-      embedding: embeddings ? toVectorLiteral(embeddings[i]) : null,
-    }))
-    const { error: insErr } = await db.from('ai_knowledge_chunks').insert(rows)
-    if (insErr) throw insErr
-  }
 
   const previousIds = (previousChunks ?? []).map((row: { id: string }) => row.id)
   for (let i = 0; i < previousIds.length; i += CHUNK_DELETE_BATCH) {
@@ -73,6 +86,11 @@ export async function ingestDocument(
       .delete()
       .in('id', previousIds.slice(i, i + CHUNK_DELETE_BATCH))
     if (delErr) throw delErr
+  }
+
+  if (rows.length > 0) {
+    const { error: insErr } = await db.from('ai_knowledge_chunks').insert(rows)
+    if (insErr) throw insErr
   }
 
   return { keywordOnly: embedError !== null, embedError }

@@ -13,7 +13,7 @@ import {
   type ExistingContact,
 } from '@/lib/contacts/dedupe';
 import { parseInternationalPhone } from '@/lib/whatsapp/phone-utils';
-import { contactDisplayName } from '@/lib/contacts/display';
+import { contactDisplayName, hasWhatsAppIdentity } from '@/lib/contacts/display';
 import {
   Dialog,
   DialogContent,
@@ -52,6 +52,7 @@ export function ContactForm({
   const supabase = createClient();
   const { accountId } = useAuth();
   const isEdit = !!contact;
+  const phoneOptional = isEdit && hasWhatsAppIdentity(contact);
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -127,7 +128,7 @@ export function ContactForm({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
 
-    if (!phone.trim()) {
+    if (!phone.trim() && !phoneOptional) {
       toast.error(t('phoneRequired'));
       return;
     }
@@ -139,7 +140,7 @@ export function ContactForm({
     // webhook store Meta's digits-only form, and editing their name must
     // not be blocked by a phone the user never touched.
     const phoneChanged = !isEdit || phone.trim() !== (contact?.phone ?? '');
-    if (phoneChanged && !parseInternationalPhone(phone)) {
+    if (phone.trim() && phoneChanged && !parseInternationalPhone(phone)) {
       toast.error(t('phoneNeedsCountryCode'));
       return;
     }
@@ -264,7 +265,8 @@ export function ContactForm({
 
           <div className="space-y-2">
             <Label htmlFor="cf-phone" className="text-muted-foreground">
-              {t('phoneLabel')} <span className="text-red-400">*</span>
+              {t('phoneLabel')}{' '}
+              {!phoneOptional && <span className="text-red-400">*</span>}
             </Label>
             <Input
               id="cf-phone"
@@ -305,7 +307,7 @@ export function ContactForm({
               </div>
             ) : (
               <p className="text-xs text-muted-foreground">
-                {t('phoneHint')}
+                {phoneOptional ? t('phoneOptionalHint') : t('phoneHint')}
               </p>
             )}
           </div>

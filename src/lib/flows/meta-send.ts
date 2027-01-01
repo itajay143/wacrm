@@ -53,10 +53,16 @@ export async function loadAccountMetaCredentials(
   if (configErr || !config) {
     throw new Error(t('send.notConfigured'))
   }
+  const provider = normalizeProvider(config.provider)
   return {
     phoneNumberId: config.phone_number_id ?? '',
-    accessToken: config.access_token ? decrypt(config.access_token) : '',
-    provider: normalizeProvider(config.provider),
+    // Only Cloud API sends need the Meta token. A Baileys account keeps
+    // working even when the keyring for a retained token is unavailable.
+    accessToken:
+      provider === 'cloud_api' && config.access_token
+        ? decrypt(config.access_token)
+        : '',
+    provider,
   }
 }
 

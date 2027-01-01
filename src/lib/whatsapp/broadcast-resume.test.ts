@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { BroadcastError } from './broadcast-core';
 import {
   claimBroadcastDelivery,
+  parseResumeScope,
   planBroadcastResume,
   releaseBroadcastDelivery,
   RESUME_MAX_PER_REQUEST,
@@ -28,6 +29,25 @@ vi.mock('@/lib/flows/admin-client', () => ({
     return b;
   },
 }));
+
+describe('parseResumeScope', () => {
+  it('defaults a missing scope to pending', () => {
+    expect(parseResumeScope(undefined)).toBe('pending');
+    expect(parseResumeScope(null)).toBe('pending');
+  });
+
+  it('accepts the three supported scopes', () => {
+    expect(parseResumeScope('pending')).toBe('pending');
+    expect(parseResumeScope('failed')).toBe('failed');
+    expect(parseResumeScope('all')).toBe('all');
+  });
+
+  it('rejects unknown scopes (including the unimplemented cancelled)', () => {
+    expect(parseResumeScope('cancelled')).toBeNull();
+    expect(parseResumeScope('bogus')).toBeNull();
+    expect(parseResumeScope(42)).toBeNull();
+  });
+});
 
 // ============================================================
 // Claim / release — the mutex that stops a double-send.
@@ -153,6 +173,7 @@ interface PlanWrites {
   failedIds?: unknown;
   failedIdBatches?: unknown[];
   failedUpdate?: Record<string, unknown>;
+  broadcastUpdate?: Record<string, unknown>;
   ranges?: [number, number][];
 }
 
@@ -161,9 +182,21 @@ function planDb(fx: PlanFixture, writes: PlanWrites = {}): SupabaseClient {
   return {
     from(table: string) {
       let range: [number, number] | null = null;
+      let pendingUpdate: Record<string, unknown> | null = null;
+      let countMode = false;
+      let headMode = false;
+      let inIds: unknown[] | null = null;
+      const eqFilters: [string, unknown][] = [];
       const b: Record<string, unknown> = {
-        select: () => b,
-        eq: () => b,
+        select: (_cols?: string, opts?: { count?: string; head?: boolean }) => {
+          if (opts?.count) countMode = true;
+          if (opts?.head) headMode = true;
+          return b;
+        },
+        eq: (col: string, val: unknown) => {
+          eqFilters.push([col, val]);
+          return b;
+        },
         order: () => b,
         range: (from: number, to: number) => {
           range = [from, to];
@@ -175,11 +208,14 @@ function planDb(fx: PlanFixture, writes: PlanWrites = {}): SupabaseClient {
           if (col === 'id') {
             writes.failedIds = vals;
             writes.failedIdBatches = [...(writes.failedIdBatches ?? []), vals];
+            inIds = Array.isArray(vals) ? vals : [];
           }
           return b;
         },
         update: (row: Record<string, unknown>) => {
-          writes.failedUpdate = row;
+          pendingUpdate = row;
+          if (table === 'broadcasts') writes.broadcastUpdate = row;
+          else writes.failedUpdate = row;
           return b;
         },
         maybeSingle: async () => ({
@@ -193,8 +229,31 @@ function planDb(fx: PlanFixture, writes: PlanWrites = {}): SupabaseClient {
         then: (
           resolve: (r: { data: unknown[]; count?: number; error: null }) => unknown,
         ) => {
+          if (pendingUpdate) {
+            const patch = pendingUpdate;
+            pendingUpdate = null;
+            if (table === 'broadcast_recipients' && fx.recipients) {
+              for (const row of fx.recipients) {
+                if (
+                  inIds === null ||
+                  inIds.includes((row as Record<string, unknown>).id)
+                ) {
+                  Object.assign(row, patch);
+                }
+              }
+            }
+            return resolve({ data: [], error: null });
+          }
           if (table === 'broadcast_recipients') {
             const all = fx.recipients ?? [];
+            if (countMode && headMode) {
+              const matched = all.filter((row) =>
+                eqFilters.every(
+                  ([col, val]) => (row as Record<string, unknown>)[col] === val,
+                ),
+              );
+              return resolve({ data: [], count: matched.length, error: null });
+            }
             return resolve({
               data: range ? all.slice(range[0], range[1] + 1) : all,
               count: fx.recipientCount ?? all.length,
@@ -379,6 +438,7 @@ describe('planBroadcastResume', () => {
               name: 'order_update',
               language: 'en_US',
               body_text: 'Hi',
+              source: 'local',
             },
           ],
         },
@@ -601,5 +661,28 @@ describe('planBroadcastResume', () => {
       'pending',
     );
     expect(plan.templateRow?.language).toBe('en');
+  });
+
+  it('finalizes the broadcast before refusing when every in-scope row is unsendable', async () => {
+    const writes: PlanWrites = {};
+    await expect(
+      planBroadcastResume(
+        planDb(
+          {
+            broadcast: BROADCAST,
+            config: CONFIG,
+            recipients: [
+              { ...recipient('bad1', null), broadcast_id: 'bc-1' },
+              { ...recipient('bad2', 'nonsense'), broadcast_id: 'bc-1' },
+            ],
+          },
+          writes,
+        ),
+        'acct-1',
+        'bc-1',
+        'pending',
+      ),
+    ).rejects.toMatchObject({ code: 'nothing_to_resume' });
+    expect(writes.broadcastUpdate).toMatchObject({ status: 'failed' });
   });
 });

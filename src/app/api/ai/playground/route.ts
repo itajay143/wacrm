@@ -30,6 +30,13 @@ export async function POST(request: Request) {
 
     const limit = checkRateLimit(`ai-playground:${userId}`, RATE_LIMITS.aiDraft)
     if (!limit.success) return rateLimitResponse(limit)
+    // Cap the whole team's draws on the shared BYO provider key, like
+    // the draft endpoint.
+    const accountLimit = checkRateLimit(
+      `ai-playground-acct:${accountId}`,
+      RATE_LIMITS.aiDraftAccount,
+    )
+    if (!accountLimit.success) return rateLimitResponse(accountLimit)
 
     const body = await request.json().catch(() => null)
     const rawMessages = Array.isArray(body?.messages) ? body.messages : null

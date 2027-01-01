@@ -327,21 +327,25 @@ export function MessageThread({
   const guardrailEnforced = providerView.enforce_24h_window;
   const provider = providerView.provider;
   const sessionInfo = useMemo(() => {
-    if (!messages.length) return { expired: false, remaining: "" };
+    // The conversation row tracks the latest inbound even when the
+    // thread only has the newest page of messages loaded; fall back to
+    // the loaded page for conversations that predate last_inbound_at.
+    const lastInboundAt =
+      conversation?.last_inbound_at ??
+      [...messages]
+        .reverse()
+        .find((m) => m.sender_type === "customer")
+        ?.created_at ??
+      null;
 
-    // Find last customer message
-    const lastCustomerMsg = [...messages]
-      .reverse()
-      .find((m) => m.sender_type === "customer");
-
-    if (!lastCustomerMsg) {
+    if (!lastInboundAt) {
       return guardrailEnforced
         ? { expired: true, remaining: tTimer("noCustomerMessages") }
         : { expired: false, remaining: tTimer("guardrailOff") };
     }
 
-    const windowState = customerServiceWindowState(lastCustomerMsg.created_at);
-    const hoursSince = differenceInHours(new Date(), new Date(lastCustomerMsg.created_at));
+    const windowState = customerServiceWindowState(lastInboundAt);
+    const hoursSince = differenceInHours(new Date(), new Date(lastInboundAt));
 
     if (!guardrailEnforced) {
       if (windowState.expired) {
@@ -366,7 +370,7 @@ export function MessageThread({
         : tTimer("xmRemaining", { minutes: Math.floor(hoursLeft * 60) });
 
     return { expired: false, remaining };
-  }, [messages, tTimer, guardrailEnforced]);
+  }, [conversation?.last_inbound_at, messages, tTimer, guardrailEnforced]);
 
   // Store latest callback in a ref so fetchMessages doesn't need to
   // depend on `onMessagesLoaded` — otherwise parent re-renders cause
@@ -803,14 +807,20 @@ export function MessageThread({
       if (!conversation) return;
 
       const supabase = createClient();
-      await supabase
+      const { error } = await supabase
         .from("conversations")
         .update({ status })
         .eq("id", conversation.id);
 
+      if (error) {
+        console.error("Failed to update conversation status:", error);
+        toast.error(t("statusUpdateFailed"));
+        return;
+      }
+
       onStatusChange(conversation.id, status);
     },
-    [conversation, onStatusChange]
+    [conversation, onStatusChange, t]
   );
 
   const handleOpenTemplates = useCallback(() => {
@@ -1014,6 +1024,21 @@ export function MessageThread({
       }
 
       onAssignChange(conversation.id, assignedAgentId);
+
+      if (!rejected && assignedAgentId) {
+        void fetch("/api/automations/engine", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            trigger_type: "conversation_assigned",
+            contact_id: conversation.contact_id,
+            context: {
+              conversation_id: conversation.id,
+              agent_id: assignedAgentId,
+            },
+          }),
+        }).catch(() => {});
+      }
     },
     [conversation, onAssignChange, t],
   );

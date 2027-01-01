@@ -5,6 +5,8 @@ import { useState, type ComponentType, type ReactNode } from 'react'
 import { AlertTriangle, ChevronRight, Clock, MessageSquare, UserPlus } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 
+import { useWindowGuardrail } from '@/hooks/use-window-guardrail'
+
 import type { DashboardOverview } from '@/lib/dashboard/overview'
 import { minutesBetween } from '@/lib/dashboard/overview'
 import { cn } from '@/lib/utils'
@@ -65,6 +67,7 @@ export function AttentionRow({
 }) {
   const t = useTranslations('Dashboard.overview.attention')
   const formatDuration = useFormatDuration()
+  const windowGuardrail = useWindowGuardrail()
   const [failedOpen, setFailedOpen] = useState(false)
 
   if (!data) {
@@ -104,15 +107,17 @@ export function AttentionRow({
           meta={t('onlineNow', { count: onlineCount })}
         />
       </Link>
-      <Link href="/inbox?filter=expiring" className={TILE_CLASS}>
-        <TileBody
-          icon={Clock}
-          tone={a.windowsClosing > 0 ? 'serious' : 'calm'}
-          value={a.windowsClosing}
-          label={t('closing')}
-          meta={t('closingMeta')}
-        />
-      </Link>
+      {windowGuardrail.enforced ? (
+        <Link href="/inbox?filter=expiring" className={TILE_CLASS}>
+          <TileBody
+            icon={Clock}
+            tone={a.windowsClosing > 0 ? 'serious' : 'calm'}
+            value={a.windowsClosing}
+            label={t('closing')}
+            meta={t('closingMeta')}
+          />
+        </Link>
+      ) : null}
       <button type="button" className={TILE_CLASS} onClick={() => setFailedOpen(true)}>
         <TileBody
           icon={AlertTriangle}

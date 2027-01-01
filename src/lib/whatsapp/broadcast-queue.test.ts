@@ -7,6 +7,7 @@ import {
   buildBroadcastQueuePayload,
   enqueueBroadcastRecipients,
   enqueuePendingBroadcastRecipients,
+  cancelActiveBroadcastQueueRows,
   getBroadcastQueueStatus,
   sanitizeTemplateMessageParams,
   OUTBOUND_QUEUE_TABLE,
@@ -274,11 +275,15 @@ describe('enqueueBroadcastRecipients', () => {
       [OUTBOUND_QUEUE_TABLE]: [
         {
           id: 'q-existing',
+          account_id: 'acct-1',
+          broadcast_id: 'bc-1',
           idempotency_key: 'broadcast:bc-1:r-1',
           status: 'queued',
         },
         {
           id: 'q-sent',
+          account_id: 'acct-1',
+          broadcast_id: 'bc-1',
           idempotency_key: 'broadcast:bc-1:r-2',
           status: 'sent',
         },
@@ -298,11 +303,81 @@ describe('enqueueBroadcastRecipients', () => {
     expect(state.tables[OUTBOUND_QUEUE_TABLE]).toHaveLength(2);
   });
 
+  it('ignores a same-key queue row owned by another account or broadcast', async () => {
+    const { db, state } = makeDb({
+      [OUTBOUND_QUEUE_TABLE]: [
+        {
+          id: 'q-victim',
+          account_id: 'acct-victim',
+          broadcast_id: 'bc-victim',
+          idempotency_key: 'broadcast:bc-1:r-1',
+          status: 'failed',
+          attempts: 5,
+          error: 'victim error',
+        },
+      ],
+    });
+
+    const result = await enqueueBroadcastRecipients(db, {
+      ...baseInput,
+      recipients: [
+        { recipientRowId: 'r-1', phone: '14155550123', params: ['Mallory'] },
+      ],
+    });
+
+    expect(result).toEqual({ enqueued: 1, requeued: 0, skipped: 0 });
+    const victim = state.tables[OUTBOUND_QUEUE_TABLE].find(
+      (r) => r.id === 'q-victim',
+    );
+    // The victim row is untouched: still failed, original error, no
+    // attacker payload written to it.
+    expect(victim).toMatchObject({
+      status: 'failed',
+      error: 'victim error',
+      account_id: 'acct-victim',
+    });
+    expect(JSON.stringify(victim)).not.toContain('Mallory');
+  });
+
+  it('gives a pending recipient with a terminal sent queue row a fresh key on retry', async () => {
+    const { db, state } = makeDb({
+      [OUTBOUND_QUEUE_TABLE]: [
+        {
+          id: 'q-sent',
+          account_id: 'acct-1',
+          broadcast_id: 'bc-1',
+          idempotency_key: 'broadcast:bc-1:r-1',
+          status: 'sent',
+        },
+      ],
+      broadcast_recipients: [
+        { id: 'r-1', broadcast_id: 'bc-1', status: 'pending' },
+      ],
+    });
+
+    const result = await enqueueBroadcastRecipients(db, {
+      ...baseInput,
+      resetRecipientsToPending: true,
+      recipients: [
+        { recipientRowId: 'r-1', phone: '14155550123', params: ['Ann'] },
+      ],
+    });
+
+    expect(result).toEqual({ enqueued: 1, requeued: 0, skipped: 0 });
+    const keys = state.tables[OUTBOUND_QUEUE_TABLE].map(
+      (r) => r.idempotency_key as string,
+    );
+    expect(keys[0]).toBe('broadcast:bc-1:r-1');
+    expect(keys[1]).toMatch(/^broadcast:bc-1:r-1:retry:/);
+  });
+
   it('re-queues failed/cancelled rows and resets their recipients to pending', async () => {
     const { db, state } = makeDb({
       [OUTBOUND_QUEUE_TABLE]: [
         {
           id: 'q-failed',
+          account_id: 'acct-1',
+          broadcast_id: 'bc-1',
           idempotency_key: 'broadcast:bc-1:r-1',
           status: 'failed',
           attempts: 5,
@@ -312,14 +387,16 @@ describe('enqueueBroadcastRecipients', () => {
         },
         {
           id: 'q-cancelled',
+          account_id: 'acct-1',
+          broadcast_id: 'bc-1',
           idempotency_key: 'broadcast:bc-1:r-2',
           status: 'cancelled',
           attempts: 0,
         },
       ],
       broadcast_recipients: [
-        { id: 'r-1', status: 'failed', error_message: 'boom' },
-        { id: 'r-2', status: 'failed', error_message: 'cancelled' },
+        { id: 'r-1', broadcast_id: 'bc-1', status: 'failed', error_message: 'boom' },
+        { id: 'r-2', broadcast_id: 'bc-1', status: 'failed', error_message: 'cancelled' },
       ],
     });
 
@@ -532,6 +609,36 @@ describe('enqueuePendingBroadcastRecipients', () => {
     ).rejects.toMatchObject({ code: 'template_not_found', status: 400 });
   });
 
+  it('finalizes the broadcast when every pending recipient is unsendable', async () => {
+    const { db, state } = fixture({
+      broadcasts: [
+        {
+          id: 'bc-1',
+          account_id: 'acct-1',
+          template_name: 'promo',
+          template_language: 'en_US',
+          status: 'sending',
+        },
+      ],
+      broadcast_recipients: [
+        {
+          id: 'r-bad',
+          broadcast_id: 'bc-1',
+          status: 'pending',
+          created_at: '2027-01-01T00:00:01Z',
+          template_params: [],
+          contact: { phone: 'not-a-phone' },
+        },
+      ],
+    });
+    const result = await enqueuePendingBroadcastRecipients(db, {
+      accountId: 'acct-1',
+      broadcastId: 'bc-1',
+    });
+    expect(result).toMatchObject({ enqueued: 0, unsendable: 1, remaining: 0 });
+    expect(state.tables.broadcasts[0].status).toBe('failed');
+  });
+
   it('reports remaining pending recipients beyond the per-request cap', async () => {
     const many = Array.from({ length: 5 }, (_, i) => ({
       id: `r-${i}`,
@@ -630,5 +737,91 @@ describe('getBroadcastQueueStatus', () => {
     await expect(
       getBroadcastQueueStatus(db, 'acct-1', 'bc-1'),
     ).rejects.toBeInstanceOf(BroadcastQueueError);
+  });
+
+  it('flags stale active rows when a processing lease expired or a queued row is overdue', async () => {
+    const base = {
+      whatsapp_config: [{ account_id: 'acct-1', provider: 'baileys' }],
+      broadcasts: [
+        {
+          id: 'bc-1',
+          account_id: 'acct-1',
+          status: 'sending',
+          total_recipients: 1,
+          sent_count: 0,
+          delivered_count: 0,
+          read_count: 0,
+          replied_count: 0,
+          failed_count: 0,
+        },
+      ],
+      broadcast_recipients: [{ id: 'r-1', broadcast_id: 'bc-1', status: 'pending' }],
+    };
+    const fresh = makeDb({
+      ...base,
+      [OUTBOUND_QUEUE_TABLE]: [
+        {
+          id: 'q-1',
+          broadcast_id: 'bc-1',
+          status: 'processing',
+          lease_until: new Date(Date.now() + 60_000).toISOString(),
+        },
+      ],
+    });
+    expect((await getBroadcastQueueStatus(fresh.db, 'acct-1', 'bc-1')).stale).toBe(
+      false,
+    );
+
+    const expired = makeDb({
+      ...base,
+      [OUTBOUND_QUEUE_TABLE]: [
+        {
+          id: 'q-1',
+          broadcast_id: 'bc-1',
+          status: 'processing',
+          lease_until: new Date(Date.now() - 60_000).toISOString(),
+        },
+      ],
+    });
+    expect(
+      (await getBroadcastQueueStatus(expired.db, 'acct-1', 'bc-1')).stale,
+    ).toBe(true);
+
+    const overdue = makeDb({
+      ...base,
+      [OUTBOUND_QUEUE_TABLE]: [
+        {
+          id: 'q-1',
+          broadcast_id: 'bc-1',
+          status: 'queued',
+          next_attempt_at: new Date(Date.now() - 10 * 60_000).toISOString(),
+        },
+      ],
+    });
+    expect(
+      (await getBroadcastQueueStatus(overdue.db, 'acct-1', 'bc-1')).stale,
+    ).toBe(true);
+  });
+});
+
+describe('cancelActiveBroadcastQueueRows', () => {
+  it('cancels only active rows of the given account and broadcast', async () => {
+    const { db, state } = makeDb({
+      [OUTBOUND_QUEUE_TABLE]: [
+        { id: 'q-1', account_id: 'acct-1', broadcast_id: 'bc-1', status: 'queued' },
+        { id: 'q-2', account_id: 'acct-1', broadcast_id: 'bc-1', status: 'processing' },
+        { id: 'q-3', account_id: 'acct-1', broadcast_id: 'bc-1', status: 'sent' },
+        { id: 'q-4', account_id: 'acct-2', broadcast_id: 'bc-2', status: 'queued' },
+      ],
+    });
+    const cancelled = await cancelActiveBroadcastQueueRows(db, 'acct-1', 'bc-1');
+    expect(cancelled).toBe(2);
+    const byId = new Map(
+      state.tables[OUTBOUND_QUEUE_TABLE].map((r) => [r.id as string, r]),
+    );
+    expect(byId.get('q-1')).toMatchObject({ status: 'cancelled', lease_owner: null });
+    expect(byId.get('q-2')).toMatchObject({ status: 'cancelled', lease_owner: null });
+    expect(byId.get('q-3')).toMatchObject({ status: 'sent' });
+    expect(byId.get('q-4')).toMatchObject({ status: 'queued' });
   });
 });

@@ -133,6 +133,7 @@ interface BroadcastQueuePoll {
   };
   pending_recipients: number;
   done: boolean;
+  stale?: boolean;
 }
 
 const RECIPIENT_STATUSES: readonly RecipientStatus[] = [
@@ -238,6 +239,7 @@ export default function BroadcastDetailPage() {
   const queueActive =
     (queueStatus?.queue?.queued ?? 0) > 0 ||
     (queueStatus?.queue?.processing ?? 0) > 0;
+  const queueStalled = queueActive && queueStatus?.stale === true;
 
   // The worker queue sends in the background; keep the stats, recipient
   // table and Resume banner live while anything is still in flight.
@@ -291,13 +293,13 @@ export default function BroadcastDetailPage() {
    * stuck 'sending'. This is the recovery, and the same call retries
    * failed recipients.
    */
-  async function handleResume(scope: 'pending' | 'failed') {
+  async function handleResume(scope: 'pending' | 'failed', force = false) {
     setResumingScope(scope);
     try {
       const res = await fetch(`/api/whatsapp/broadcast/${broadcastId}/resume`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scope }),
+        body: JSON.stringify({ scope, ...(force ? { force: true } : {}) }),
       });
       const payload = await res.json().catch(() => ({}));
 
@@ -311,12 +313,16 @@ export default function BroadcastDetailPage() {
       }
 
       toast.success(
-        payload.remaining > 0
-          ? t('toastResumeStartedCapped', {
-              count: payload.resuming,
-              remaining: payload.remaining,
+        force
+          ? t('toastForceResumeStarted', {
+              count: payload.queued ?? payload.resuming,
             })
-          : t('toastResumeStarted', { count: payload.resuming }),
+          : payload.remaining > 0
+            ? t('toastResumeStartedCapped', {
+                count: payload.resuming,
+                remaining: payload.remaining,
+              })
+            : t('toastResumeStarted', { count: payload.resuming }),
       );
       // Delivery runs server-side after the 202, so the counts here are
       // a snapshot — reload to pick up the first of it.
@@ -471,17 +477,39 @@ export default function BroadcastDetailPage() {
             <Loader2 className="h-4 w-4 animate-spin text-primary" />
             <div>
               <p className="font-medium text-foreground">
-                {t('queueProcessingTitle')}
+                {queueStalled
+                  ? t('queueStalledTitle')
+                  : t('queueProcessingTitle')}
               </p>
               <p className="mt-0.5 text-muted-foreground">
-                {t('queueProcessingHint', {
-                  count:
-                    (queueStatus?.queue.queued ?? 0) +
-                    (queueStatus?.queue.processing ?? 0),
-                })}
+                {queueStalled
+                  ? t('queueStalledHint', {
+                      count:
+                        (queueStatus?.queue.queued ?? 0) +
+                        (queueStatus?.queue.processing ?? 0),
+                    })
+                  : t('queueProcessingHint', {
+                      count:
+                        (queueStatus?.queue.queued ?? 0) +
+                        (queueStatus?.queue.processing ?? 0),
+                    })}
               </p>
             </div>
           </div>
+          {queueStalled && (
+            <Button
+              size="sm"
+              onClick={() => handleResume('pending', true)}
+              disabled={resumingScope !== null}
+            >
+              {resumingScope === 'pending' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <PlayCircle className="h-3.5 w-3.5" />
+              )}
+              {t('forceResume')}
+            </Button>
+          )}
         </div>
       )}
 

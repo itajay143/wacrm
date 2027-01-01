@@ -698,7 +698,19 @@ export function WhatsAppConfig() {
       />
       {providerSelector}
       {provider === 'baileys' ? (
-        <WhatsAppConnect isAdmin={canEditSettings} />
+        <div className="space-y-4">
+          <WhatsAppConnect isAdmin={canEditSettings} />
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-foreground">
+                {t('webMediaTitle')}
+              </CardTitle>
+              <CardDescription className="text-muted-foreground">
+                {t('webMediaDesc')}
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        </div>
       ) : (
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
       {/* Main config form */}

@@ -114,6 +114,15 @@ export function TemplatePicker({
         return;
       }
 
+      // Provider first: WhatsApp Web (Baileys) accounts send local
+      // templates (`source='local'`), Cloud API accounts send Meta rows.
+      const view = await fetch("/api/whatsapp/provider", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null);
+      if (cancelled) return;
+      const local = view?.local_templates === true;
+      setLocalMode(local);
+
       // Scope by RLS (message_templates_select → is_account_member), NOT by
       // user_id. Templates are account-owned, so filtering on the caller's
       // user_id hid templates that a teammate created — leaving them unable
@@ -122,6 +131,7 @@ export function TemplatePicker({
         .from("message_templates")
         .select("*")
         .eq("status", "APPROVED")
+        .eq("source", local ? "local" : "meta")
         .order("created_at", { ascending: false });
 
       if (cancelled) return;
@@ -132,15 +142,6 @@ export function TemplatePicker({
         setTemplates((data as MessageTemplate[]) ?? []);
       }
       setLoading(false);
-
-      // Local (Baileys) accounts store templates active immediately;
-      // only the empty-state wording differs from Meta-approved mode.
-      fetch("/api/whatsapp/provider", { cache: "no-store" })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((view) => {
-          if (!cancelled && view?.local_templates === true) setLocalMode(true);
-        })
-        .catch(() => {});
     })();
 
     return () => {

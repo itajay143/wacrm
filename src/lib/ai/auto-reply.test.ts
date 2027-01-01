@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   engineSendText: vi.fn(),
   loadAccountMetaCredentials: vi.fn(),
   sendTypingIndicator: vi.fn(),
+  runAutomationsForTrigger: vi.fn(),
   state: {
     conv: null as Record<string, unknown> | null,
     autoResponders: [] as { id: string }[],
@@ -31,6 +32,9 @@ vi.mock('@/lib/flows/meta-send', () => ({
 }))
 vi.mock('@/lib/whatsapp/meta-api', () => ({
   sendTypingIndicator: h.sendTypingIndicator,
+}))
+vi.mock('@/lib/automations/engine', () => ({
+  runAutomationsForTrigger: h.runAutomationsForTrigger,
 }))
 vi.mock('./admin-client', () => ({
   supabaseAdmin: () => ({
@@ -72,8 +76,10 @@ vi.mock('./admin-client', () => ({
           const filter = Object.assign(result, {
             is: (column: string) => {
               record.isNull.push(column)
-              return result
+              return filter
             },
+            select: () =>
+              Promise.resolve({ data: [{ id: 'conv-1' }], error: null }),
           })
           return { eq: () => filter }
         },
@@ -134,6 +140,7 @@ beforeEach(() => {
     accessToken: 'tok',
   })
   h.sendTypingIndicator.mockResolvedValue(undefined)
+  h.runAutomationsForTrigger.mockReset()
 })
 
 describe('dispatchInboundToAiReply — eligibility gates', () => {
@@ -346,5 +353,11 @@ describe('dispatchInboundToAiReply — handoff', () => {
     expect(pause?.isNull).toEqual([])
     expect(assign?.payload).toEqual({ assigned_agent_id: 'agent-7' })
     expect(assign?.isNull).toEqual(['assigned_agent_id'])
+    expect(h.runAutomationsForTrigger).toHaveBeenCalledWith({
+      accountId: 'acct-1',
+      triggerType: 'conversation_assigned',
+      contactId: 'contact-1',
+      context: { conversation_id: 'conv-1', agent_id: 'agent-7' },
+    })
   })
 })

@@ -163,11 +163,25 @@ describe('PATCH /api/whatsapp/provider', () => {
     );
   }
 
-  it('lets an admin toggle the 24h guardrail', async () => {
+  it('lets an admin toggle the 24h guardrail for a Baileys account', async () => {
+    configRow = {
+      account_id: 'acct-1',
+      provider: 'baileys',
+      enforce_24h_window: true,
+    };
     const res = await patch({ enforce_24h_window: false });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ enforce_24h_window: false });
     expect(configUpdates).toEqual([{ enforce_24h_window: false }]);
+  });
+
+  it('refuses to disable the 24h guardrail for a Cloud API account', async () => {
+    const res = await patch({ enforce_24h_window: false });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      error: expect.stringContaining('Cloud API'),
+    });
+    expect(configUpdates).toHaveLength(0);
   });
 
   it('rejects non-admin callers', async () => {

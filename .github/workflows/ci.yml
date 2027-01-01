@@ -56,6 +56,13 @@ jobs:
       - name: Build
         run: npm run build
 
+      # The worker is a separate bundle (`dist/worker/index.mjs`) built
+      # with esbuild and run by the Compose `worker` service / Dockerfile
+      # `worker` target. Build it here so a broken import or a missing
+      # production dependency fails CI instead of the container build.
+      - name: Build worker bundle
+        run: npm run worker:build
+
   audit:
     name: Dependency audit (production)
     runs-on: ubuntu-latest

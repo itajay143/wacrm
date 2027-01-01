@@ -149,8 +149,10 @@ curl -X POST https://your-crm.example.com/api/v1/messages \
 `filename`); `text` doubles as the caption. `media_url` is either a
 public `https` URL or an `/api/media/…` URL from one of your own
 messages; the stored file is handed to the provider by the server (a
-signed link valid for 24 hours for Cloud API accounts; uploaded bytes
-through the worker for WhatsApp Web accounts). `template` needs a
+signed link valid for 24 hours for Cloud API accounts; WhatsApp Web
+accounts will hand the bytes to the worker once media sending is wired —
+today media sends over `baileys` return `baileys_unsupported` (501)).
+`template` needs a
 `template` object (`name` and `language` resolve a template from the
 account's template library — Meta-approved for Cloud API accounts,
 locally stored for WhatsApp Web accounts; see [Providers](#providers)):
@@ -370,12 +372,20 @@ API hides the choice behind the same contract:
 - **Broadcasts.** `POST /api/v1/broadcasts` persists the broadcast and
   its recipients and returns `202` for both providers. `cloud_api`
   accounts fan out in the background; `baileys` accounts enqueue the
-  sends for the worker, which paces them per account (rate limit +
-  jitter + retry/backoff) and stops on disconnect or ban. Poll
-  `GET /api/v1/broadcasts/{id}` the same way for both.
+  recipients for the worker's paced queue (rate limit + jitter +
+  retry/backoff, stop on disconnect or ban). The worker currently
+  executes text and reaction queue rows only, so queued template
+  broadcasts on `baileys` accounts are recorded failed as unsupported
+  until the post-merge wiring pass lands (see
+  [Wiring status](./whatsapp-web-baileys.md#wiring-status-after-phases-14)).
+  Poll `GET /api/v1/broadcasts/{id}` the same way for both.
 - **Inbound events.** `message.received`, `message.status_updated` and
-  `conversation.created` fire for both providers from the shared
-  inbound pipeline, with the same payload shapes.
+  `conversation.created` come from the shared inbound pipeline with the
+  same payload shapes. For `baileys` accounts message and conversation
+  events are wired today; receipt/status events are normalized by
+  `baileys-status.ts` and emitted once the worker event normalizer is
+  wired (see
+  [Wiring status](./whatsapp-web-baileys.md#wiring-status-after-phases-14)).
 - **Media.** `media_url` accepts a public `https://` URL or an
   `/api/media/…` URL from one of your own messages. The server fetches
   stored files and hands them to the provider (a 24-hour signed link for
@@ -466,9 +476,12 @@ delivery uuid you can dedupe on, and `data` varies by `event`:
 `whatsapp_message_id` in every payload is the same opaque provider id
 returned by `POST /api/v1/messages` and listed by
 `GET /api/v1/conversations/{id}/messages` (a Meta `wamid.…` or a
-WhatsApp Web key id). Events fire for both providers from the shared
-inbound pipeline, so a webhook integration does not need to know which
-provider the account uses.
+WhatsApp Web key id). Events come from the shared inbound pipeline for
+both providers — WhatsApp Web message/conversation events today and
+receipt/status events with the wiring pass (see
+[Wiring status](./whatsapp-web-baileys.md#wiring-status-after-phases-14)) —
+so a webhook integration does not need to know which provider the
+account uses.
 
 Headers: `X-Wacrm-Event`, `X-Wacrm-Webhook-Id`, and `X-Wacrm-Signature`.
 

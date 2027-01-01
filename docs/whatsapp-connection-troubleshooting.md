@@ -214,8 +214,8 @@ architecture, deployment and risk notes.
 ### Only admins can connect or disconnect
 
 The session endpoints and the Settings → WhatsApp connect panel are
-admin-only. Agents and viewers see the session status but cannot start
-pairing, disconnect, log out or restart it. If the connect button is
+admin-only: agents and viewers cannot read the session status or start
+pairing, disconnect, log out or restart it. If the connect panel is
 missing, check your role under Settings → Members.
 
 ### QR code does not appear or keeps expiring
@@ -274,18 +274,27 @@ error. Do not keep retrying: the worker stops the session on 403.
   interactive) is not available over WhatsApp Web in this build yet —
   see the wiring status in
   [WhatsApp Web (Baileys)](./whatsapp-web-baileys.md#wiring-status-after-phases-14).
-  Text, reactions and typing work today.
+  Text, outbound reactions and typing work today.
 - Broadcast sends are paced per account (rate limit + randomized delay
   + retry/backoff); a large broadcast draining slowly is expected. Poll
   the broadcast status in the dashboard or `GET /api/v1/broadcasts/{id}`.
+  Until the post-merge wiring pass renders template queue rows, the
+  worker records queued template sends as failed (`unsupported`) — see
+  the wiring status in
+  [WhatsApp Web (Baileys)](./whatsapp-web-baileys.md#wiring-status-after-phases-14).
 
 ### Messages arrive in the CRM but media is missing
 
-Inbound media is downloaded and stored in the private `chat-media`
-bucket at ingest. A download that fails (expired keys, oversize, an
-unsupported type) is stored as a placeholder with the reason; check the
-worker logs for the message id. Files over the 16 MB bucket cap are not
-stored.
+Inbound media persistence is implemented (`worker/media.ts`: download +
+decrypt, upload to the private `chat-media` bucket at ingest, 16 MB cap,
+MIME allow-list, placeholder with the reason on failure), but the
+worker's text-only event normalizer only calls it once the post-merge
+wiring pass lands — today non-text messages arrive as placeholders with
+their type and no file is stored. Check the wiring status in
+[WhatsApp Web (Baileys)](./whatsapp-web-baileys.md#wiring-status-after-phases-14).
+Once wired, a failed download (expired keys, oversize, unsupported type)
+is stored as a placeholder with the reason; check the worker logs for
+the message id. Files over the 16 MB bucket cap are not stored.
 
 ### Where the Baileys mapping lives
 

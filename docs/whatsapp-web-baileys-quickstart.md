@@ -33,7 +33,8 @@ auth state, commands/queue, local templates, messages key, contact
 identity, broadcast cancellation, durable inbound events, message cache,
 pending reactions, all-part template keys, queue links/kinds, dashboard
 KPI/setup fixes, resolved template text header, and `090` flips the
-provider defaults to `baileys`) and any later
+provider defaults to `baileys`; the schema-drop branch adds `091` to drop
+the Meta-only columns and set `source` default `local`) and any later
 file in `supabase/migrations/` — see the
 [runbook §3.1](whatsapp-web-baileys-rollout.md#31-migrations) for the
 full list. If the database still has Cloud API accounts, run the data

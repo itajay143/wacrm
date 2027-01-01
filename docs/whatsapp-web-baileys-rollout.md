@@ -1318,12 +1318,14 @@ sessionSummaries, queue, uptimeSeconds }`, Bearer or
    `087_whatsapp_outbound_queue_links_kinds.sql`,
    `088_whatsapp_inbound_reliability.sql`,
    `089_whatsapp_message_parts.sql`,
-   `090_whatsapp_provider_default.sql`,
+   `090_whatsapp_provider_default.sql` (Cloud API removal branch),
+   `091_whatsapp_cloud_api_schema_drop.sql` (schema-drop branch),
    `092_dashboard_overview_cancelled_and_setup.sql`,
    `093_message_template_header_text.sql`. All 90 migrations
-   replay from a clean baseline on PostgreSQL 16; all seven
-   `supabase/ci/*.sql` suites pass; the WhatsApp migrations (including
-   `090`) re-run idempotently; columns/RPC signatures match code.
+   replay from a clean baseline on PostgreSQL 16 on the removal branch
+   (91 on schema-drop); all seven `supabase/ci/*.sql` suites pass; the
+   WhatsApp migrations (including `090`/`091`) re-run idempotently;
+   columns/RPC signatures match code.
 5. **Internal events route** — verified end to end locally: worker
    `createHttpEventSink` → standalone app `POST
 /api/internal/whatsapp/events` → shared pipeline (200 `{ ok: true,

@@ -241,11 +241,19 @@ Pick the rollback that matches the phase:
 
 What was verified while preparing this branch (VPS-only environment):
 
-- Unit/integration suite (`npm test`, 291 files / 3225 tests),
+- Unit/integration suite (`npm test`, 291 files / 3237 tests),
   `npx tsc --noEmit`, `npm run lint` (0 errors, 42 pre-existing
   warnings), `npm run build`, `npm run worker:build`, production
   `npm audit --omit=dev --audit-level=high` (0 vulnerabilities) all pass
   on the removal branch after rebasing onto fork main `9ab22a2`.
+  Phase 18 audit follow-ups are included: PR #24's force-resume
+  duplicate-send fix (D1), restored `not_baileys` broadcast queue guard
+  (R1), guardrail PATCH row upsert (R2), config PATCH flips lingering
+  `cloud_api` rows (R3), legacy `cloud_api` removal alert in Settings
+  session/overview UI (R4), session-route provisioning/DB-error handling
+  (R5), legacy media decrypt 410 + config connected gating (R6), stale
+  copy/dead i18n keys/MCP wording/docs cleanup (R9/R10) and durable sink
+  enqueue wording (D9).
 - All 88 migrations (`001`–`090`, including
   `085_broadcast_cancellation.sql` … `089_whatsapp_message_parts.sql`
   from main and `090_whatsapp_provider_default.sql` from the removal
@@ -270,6 +278,18 @@ What was verified while preparing this branch (VPS-only environment):
   download/upload per media id, failure isolation), idempotent re-run,
   and rollback SQL restores both tables. Unit tests cover 16 cases
   including template media and shared-cache behavior.
+- **Schema-drop branch (`feat/wacr-16-cloud-api-schema-drop`, no PR):**
+  rebased onto the updated removal branch; `npm test` 290 files / 3227
+  tests, `tsc` clean, lint 0 errors, build/worker build/audit pass. All
+  89 migrations (`001`–`091`) replay with all seven `supabase/ci/*.sql`
+  suites passing; `091` is idempotent, its guard fixture refuses
+  `cloud_api`/`APPROVED source='meta'` rows then applies after data
+  migration, and the end-to-end flow (`001`–`090` → data migration →
+  media backfill → `091` → checks) passes. `091` also sets
+  `message_templates.source` DEFAULT `local` (R7), and both pre-Step-5
+  scripts refuse post-`091` runs with a clear error (R8). The legacy
+  media compat route/module and its harness guard probe are deleted
+  (`GUARD_PROBES` = 5 on schema-drop).
 
 What **cannot** be verified on this VPS and therefore gates the merge:
 

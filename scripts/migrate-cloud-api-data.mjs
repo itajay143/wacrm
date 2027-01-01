@@ -270,6 +270,12 @@ export function summarizeReport(report) {
     lines.push(
       `  contacts: ${report.inventory.contacts.total} total (${report.inventory.contacts.with_phone} with phone, ${report.inventory.contacts.with_wa_jid} with wa_jid, ${report.inventory.contacts.with_wa_lid} with wa_lid, ${report.inventory.contacts.with_bsuid} with BSUID, ${report.inventory.contacts.bsuid_only} BSUID-only)`,
     )
+    const identities = report.inventory.contact_identities
+    if (identities) {
+      lines.push(
+        `  contact_identities: ${identities.total} alias(es) (${identities.phone} phone, ${identities.jid} jid, ${identities.lid} lid, ${identities.bsuid} bsuid), ${report.inventory.contact_lid_mappings ?? 0} LID↔PN mapping(s)`,
+      )
+    }
     lines.push(
       `  broadcasts: ${report.inventory.broadcasts.total} total (${report.inventory.broadcasts.sending} sending), ${report.inventory.broadcasts.pending_recipients} pending recipient(s)`,
     )
@@ -285,11 +291,13 @@ export function summarizeReport(report) {
   lines.push('')
   lines.push('Reports (no mutation):')
   lines.push(
-    `  BSUID-only contacts: ${report.bsuidContacts.total} (${report.bsuidContacts.withCandidateMatch} account-scoped candidate match(es))`,
+    `  BSUID-only contacts: ${report.bsuidContacts.total} (${report.bsuidContacts.withCandidateMatch} account-scoped candidate match(es), ${report.bsuidContacts.withAddressAlias ?? 0} with a phone/jid/lid identity alias)`,
   )
   for (const row of report.bsuidContacts.rows) {
+    const aliases = Array.isArray(row.address_aliases) ? row.address_aliases : []
     lines.push(
       `  - ${row.id} (${row.account_id}) ${row.name ?? '(no name)'} wa_user_id=${row.wa_user_id}` +
+        (aliases.length > 0 ? ` aliases=${aliases.join(',')}` : '') +
         (row.candidate_contact_id ? ` candidate=${row.candidate_contact_id}` : ''),
     )
   }
@@ -343,6 +351,13 @@ async function tableCounts(client) {
 async function loadBsuidContacts(client) {
   const { rows } = await client.query(`
     SELECT b.id, b.account_id, b.name, b.wa_user_id, b.wa_username,
+           COALESCE((
+             SELECT array_agg(DISTINCT ci.kind ORDER BY ci.kind)
+               FROM public.contact_identities ci
+              WHERE ci.account_id = b.account_id
+                AND ci.contact_id = b.id
+                AND ci.kind IN ('phone', 'jid', 'lid')
+           ), '{}') AS address_aliases,
            (SELECT c.id
               FROM public.contacts c
              WHERE c.account_id = b.account_id
@@ -360,7 +375,10 @@ async function loadBsuidContacts(client) {
        AND b.wa_user_id <> ''
      ORDER BY b.account_id, b.id
   `)
-  return rows
+  return rows.map((row) => ({
+    ...row,
+    address_aliases: Array.isArray(row.address_aliases) ? row.address_aliases : [],
+  }))
 }
 
 async function loadLegacyMediaReport(client) {
@@ -419,9 +437,22 @@ async function loadInventory(client) {
   const { rows: mirrorRows } = await client.query(`
     SELECT COUNT(*)::int AS n FROM public.whatsapp_config WHERE mirror_inbound_media IS TRUE
   `)
+  const { rows: identityRows } = await client.query(`
+    SELECT COUNT(*)::int AS total,
+           COUNT(*) FILTER (WHERE kind = 'phone')::int AS phone,
+           COUNT(*) FILTER (WHERE kind = 'jid')::int AS jid,
+           COUNT(*) FILTER (WHERE kind = 'lid')::int AS lid,
+           COUNT(*) FILTER (WHERE kind = 'bsuid')::int AS bsuid
+      FROM public.contact_identities
+  `)
+  const { rows: lidMappingRows } = await client.query(`
+    SELECT COUNT(*)::int AS total FROM public.contact_lid_mappings
+  `)
   return {
     messages: msgRows[0],
     contacts: contactRows[0],
+    contact_identities: identityRows[0],
+    contact_lid_mappings: lidMappingRows[0].total,
     broadcasts: { ...bcRows[0], pending_recipients: pendingRecipients[0].n },
     pending_statuses: pendingStatusRows[0],
     mirror_inbound_media_accounts: mirrorRows[0].n,
@@ -680,6 +711,7 @@ export async function runMigration({ client, apply, nowMs = Date.now() }) {
       bsuidContacts: {
         total: bsuidRows.length,
         withCandidateMatch: bsuidRows.filter((r) => r.candidate_contact_id).length,
+        withAddressAlias: bsuidRows.filter((r) => r.address_aliases.length > 0).length,
         rows: bsuidRows,
       },
       legacyMedia,

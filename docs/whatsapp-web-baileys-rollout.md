@@ -197,6 +197,7 @@ additive and idempotent:
 | `087_whatsapp_outbound_queue_links_kinds.sql` | outbound queue kinds narrowed to `text`/`template`/`reaction`, account-scoped broadcast FK + same-account link trigger, unique `broadcasts(id, account_id)` index | 15.7  |
 | `088_whatsapp_inbound_reliability.sql` | `whatsapp_inbound_events` outbox + sequence and claim/complete/release/cleanup RPCs, encrypted `whatsapp_message_cache` + cleanup RPC, `whatsapp_pending_reactions`, `redeem_invitation` guard | 15.1 / 15.2 / 15.4 |
 | `089_whatsapp_message_parts.sql`   | `messages.whatsapp_message_parts` + `broadcast_recipients.whatsapp_message_ids` (GIN-indexed), updated `complete_whatsapp_outbound_queue_broadcast` storing all part ids while preserving cancellation | 15.1 / GAP-25 |
+| `090_whatsapp_provider_default.sql` | Cloud API removal branch: flips `whatsapp_config.provider` and `messages.provider` defaults to `baileys` (no existing row is rewritten) | 16 |
 | `092_dashboard_overview_cancelled_and_setup.sql` | `dashboard_overview`: broadcast delivered/read KPIs include `cancelled` campaigns; `setup.whatsappConnected` is provider-aware (Baileys session vs Cloud API config status) | 20 |
 | `093_message_template_header_text.sql` | `messages.template_header_text` — resolved text-header content of an outbound template send for the Inbox bubble | 20 |
 
@@ -224,11 +225,13 @@ select exists(select 1 from information_schema.schemata where schema_name = 'wha
 ```
 
 > **Note:** the WhatsApp Web migrations `075`–`089` are merged on fork
-> main. Version numbers are what the harness checks, so the checks
-> work even if a filename changes. All 87 migrations replay cleanly
-> from a baseline database and the WhatsApp migrations re-run
-> idempotently (verified locally on PostgreSQL 16 in Phase 10 and
-> re-checked in Phase 19 — see the
+> main. The Cloud API removal branch adds
+> `090_whatsapp_provider_default.sql`; version numbers are what the
+> harness checks, so the checks work even if a filename changes. All 88
+> migrations (`001`–`090`: 87 on main + `090` on the removal branch)
+> replay cleanly from a baseline database and the WhatsApp migrations
+> re-run idempotently (verified locally on PostgreSQL 16 in Phase 10,
+> re-checked in Phase 19, and re-checked with `090` in WACR-24 — see the
 > [verification doc](whatsapp-web-baileys-verification.md#local-verification-status-phase-19)).
 
 ### 3.2 Environment variables
@@ -1172,7 +1175,7 @@ prepared removal branch:
       404 without a Meta token) and backfilled by
       `npm run migrate:legacy-media`; delete it in the schema-drop wave.
 - [x] `whatsapp_config.provider` and `messages.provider` defaults flipped
-      to `baileys` in migration `086_whatsapp_provider_default.sql`
+      to `baileys` in migration `090_whatsapp_provider_default.sql`
       (existing rows converted by `npm run migrate:cloud-api-data`).
 - [x] `META_APP_SECRET`, `META_APP_ID`, `META_API_VERSION`,
       `WHATSAPP_TEMPLATES_DRY_RUN` removed from `.env.example`, CI and
@@ -1308,11 +1311,12 @@ sessionSummaries, queue, uptimeSeconds }`, Bearer or
    `087_whatsapp_outbound_queue_links_kinds.sql`,
    `088_whatsapp_inbound_reliability.sql`,
    `089_whatsapp_message_parts.sql`,
+   `090_whatsapp_provider_default.sql`,
    `092_dashboard_overview_cancelled_and_setup.sql`,
-   `093_message_template_header_text.sql`. All 89 migrations
+   `093_message_template_header_text.sql`. All 90 migrations
    replay from a clean baseline on PostgreSQL 16; all seven
-   `supabase/ci/*.sql` suites pass; the WhatsApp migrations re-run
-   idempotently; columns/RPC signatures match code.
+   `supabase/ci/*.sql` suites pass; the WhatsApp migrations (including
+   `090`) re-run idempotently; columns/RPC signatures match code.
 5. **Internal events route** — verified end to end locally: worker
    `createHttpEventSink` → standalone app `POST
 /api/internal/whatsapp/events` → shared pipeline (200 `{ ok: true,

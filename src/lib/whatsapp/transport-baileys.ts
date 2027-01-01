@@ -8,7 +8,7 @@
  * persisted on the message row (`whatsapp_message_key`, migration 080)
  * by the shared send paths so later replies/reactions can address it.
  * Multi-part template sends also return every part's result in `parts`,
- * persisted in `messages.whatsapp_message_parts` (migration 088).
+ * persisted in `messages.whatsapp_message_parts` (migration 089).
  *
  * Covers text (quoted contextKey), media (stored bytes / guarded URL
  * fetch in the worker), templates (local `renderTemplate` parts),

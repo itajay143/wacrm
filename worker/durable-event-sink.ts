@@ -1,5 +1,5 @@
 /**
- * Durable inbound event sink (migration 087).
+ * Durable inbound event sink (migration 088).
  *
  * Write-ahead path for normalized inbound events:
  *

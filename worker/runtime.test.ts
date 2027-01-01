@@ -30,6 +30,7 @@ function fakeAuthStore(): WorkerAuthStore {
 function fakeSink(): EventSink {
   return {
     enqueue: vi.fn(),
+    flush: vi.fn(async () => {}),
     stop: vi.fn(),
   }
 }

@@ -1,6 +1,6 @@
 /**
  * App-side processed-event receipts for the internal inbound events
- * route (migration 087).
+ * route (migration 088).
  *
  * The worker's durable outbox inserts one row per event keyed by
  * `dedupe_key`. After the inbound pipeline succeeds, the route marks

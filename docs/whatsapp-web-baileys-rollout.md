@@ -209,10 +209,13 @@ select exists(select 1 from information_schema.schemata where schema_name = 'wha
        to_regclass('public.whatsapp_auth_keys') as auth_keys;
 ```
 
-> **Note:** `081` (`081_contacts_jid_lid.sql`, Phase 3) is merged on
-> fork main; `079` (`079_whatsapp_templates_local.sql`) lands with Phase
-> 4 — see §12 Integration notes. Version numbers are what the harness
-> checks, so the checks work even if a filename changes.
+> **Note:** both `079_whatsapp_templates_local.sql` and
+> `081_contacts_jid_lid.sql` are merged on fork main. Version numbers
+> are what the harness checks, so the checks work even if a filename
+> changes. All 79 migrations replay cleanly from a baseline database and
+> 075–081 re-run idempotently (verified locally on PostgreSQL 16 in
+> Phase 10 — see the
+> [verification doc](whatsapp-web-baileys-verification.md#local-verification-status-phase-10)).
 
 ### 3.2 Environment variables
 
@@ -287,13 +290,21 @@ port**:
   app is healthy (`depends_on: service_healthy`) and checks its health
   with the Bearer secret.
 
-Start both services from the repository root:
+The `worker` service is in the opt-in Compose profile `whatsapp-web`, so
+a plain `docker compose --env-file .env.local up -d --build` starts only
+the app — Cloud API-only deployments do not crash-loop the worker when
+the optional worker environment variables are unset. Start both services
+explicitly from the repository root (or add `--profile whatsapp-web`):
 
 ```bash
 docker compose --env-file .env.local up -d --build app worker
 docker compose ps
 docker compose logs --tail=100 worker
 ```
+
+The worker container has no volumes: all session/auth state lives in
+the database (`whatsapp_sessions`, `whatsapp_auth*` / `whatsapp_auth`
+schema), so recreating the container does not lose a pairing.
 
 For local (non-Docker) development: `npm run worker:build && npm run
 worker:start` (or `npm run worker:dev`), with
@@ -519,6 +530,50 @@ real phone.
 - **Stability window before Meta sunset:** 30–60 days after the last
   account is migrated (§10).
 
+### 5.1 Local verification status (Phase 10)
+
+Every row was executed as far as this VPS allows without a Docker daemon
+or a real WhatsApp number. Full evidence, local findings and the exact
+remaining blockers are in
+[whatsapp-web-baileys-verification.md § Local verification status](whatsapp-web-baileys-verification.md#local-verification-status-phase-10).
+
+| ID  | Status                     | Local evidence / live blocker (short)                                                                                                                                                               |
+| --- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S1  | Verified locally           | Standalone app `/api/health` 200, real worker `/health` 200/401, local PG 075–081, harness read-only 6/6 pass.                                                                                      |
+| S2  | Blocked-live               | Needs a paired WhatsApp session and a real recipient.                                                                                                                                               |
+| S3  | Partially verified locally | Harness `--smoke` against a simulated API v1 app + local PG + real worker passed send/receipt/receive/persistence.                                                                                  |
+| S4  | Blocked-live               | Worker→app event delivery verified with a status event; real inbound needs the phone.                                                                                                               |
+| S5  | Partially verified locally | Pipeline idempotency + event sink retry verified; live burst requires the deployed stack.                                                                                                           |
+| S6  | Blocked-live               | `fromMe` handling unit-tested; real echo needs the linked phone.                                                                                                                                    |
+| S7  | Blocked-live               | Media/SSRF tests pass; real send needs a paired session.                                                                                                                                            |
+| S8  | Blocked-live               | Media download/storage unit-tested; live WhatsApp download needs a paired session.                                                                                                                  |
+| S9  | Partially verified locally | Status pipeline + harness receipt wait exercised; real receipts need the recipient phone.                                                                                                           |
+| S10 | Blocked-live               | Reaction tests pass; live round-trip needed.                                                                                                                                                        |
+| S11 | Blocked-live               | Quote/message-key tests pass; live quote rendering needed.                                                                                                                                          |
+| S12 | Blocked-live               | Interactive tests pass; live native/fallback delivery needed.                                                                                                                                       |
+| S13 | Partially verified locally | Migration 079 + render/CRUD tests; live template sends needed.                                                                                                                                      |
+| S14 | Partially verified locally | Worker SIGTERM graceful stop + lease release verified; **finding:** stale lease after a crash makes `resumeAll` skip the session with no retry until manual Restart/Connect. Live reconnect needed. |
+| S15 | Partially verified locally | App restart + events route verified; embedded mode has no SIGTERM stop hook (finding). Live session continuity needed.                                                                              |
+| S16 | Blocked-live               | No Docker daemon; image recipes + healthchecks step-simulated; worker is in the `whatsapp-web` profile.                                                                                             |
+| S17 | Blocked-live               | Disconnect matrix unit-tested; real unlink needs a paired session.                                                                                                                                  |
+| S18 | Partially verified locally | DB lease semantics + stale-lease rejection verified; real `440` needs two live sockets.                                                                                                             |
+| S19 | Blocked-live               | Unit tests only; needs a sandbox/blocked number.                                                                                                                                                    |
+| S20 | Blocked-live               | Unit tests only; needs live pairing.                                                                                                                                                                |
+| S21 | Partially verified locally | Queue schema/RPCs + queue tests; live pacing/delivery needed.                                                                                                                                       |
+| S22 | Partially verified locally | Automation/flow tests + migration replay; live inbound trigger needed.                                                                                                                              |
+| S23 | Blocked-live               | Unit tests only; needs live inbound.                                                                                                                                                                |
+| S24 | Partially verified locally | Migration 081 + identity tests; real LID inbound needed.                                                                                                                                            |
+| S25 | Partially verified locally | Harness smoke against simulated API v1 app + local PG; real instance/API key needed.                                                                                                                |
+| S26 | Partially verified locally | Webhook tests; live delivery needs the deployed stack.                                                                                                                                              |
+| S27 | Partially verified locally | `mcp-server` typecheck + API tests in CI; live Baileys-backed account needed.                                                                                                                       |
+| S28 | Blocked-live               | Build/typecheck/health verified; UI/Realtime/browser needs a deployed instance.                                                                                                                     |
+| S29 | Partially verified locally | All 7 CI SQL suites pass on local replay; internal auth/401/413 verified; authenticated cannot update provider; no secrets in logs. Live spot-check pending.                                        |
+| S30 | Partially verified locally | Migration 079 + guardrail tests; UI timer/template gate needs a browser + deployed instance.                                                                                                        |
+| S31 | Partially verified locally | Real standalone app embedded run: warning logged, `embedded: true`, 127.0.0.1-only bind, 401 without secret, failure modes handled, stale lease skipped. Pairing/send/receive blocked-live.         |
+| S32 | Partially verified locally | DB-level dump/restore/clear-lease/claim drill passed; real credentials + staging reconnect blocked-live.                                                                                            |
+| S33 | Partially verified locally | DB-level provider flip (authenticated denied, service_role keeps Meta creds, CHECK enforced); live Meta send/receive blocked-live.                                                                  |
+| S34 | Partially verified locally | Cloud API tests remain green in CI; DB-level rollback verified; live Cloud API account send/templates/webhook blocked-live.                                                                         |
+
 ## 6. Rollback drill
 
 Rollback is a configuration change, not a code deploy: the Meta
@@ -584,6 +639,16 @@ may still use `cloud_api`.
 Record the elapsed time of R2 in the rollout log. If rollback takes
 longer than 5 minutes, find out why before Stage 2 (usually: Meta
 credentials missing/expired, or the worker lease/socket not stopped).
+
+**Local DB-level verification (Phase 10):** on local PostgreSQL 16 with
+the full migration set, the SQL steps were exercised: `authenticated`
+cannot update `whatsapp_config.provider` (permission denied),
+`service_role` flips `baileys → cloud_api` while keeping
+`phone_number_id` / encrypted `access_token` / `verify_token`, an invalid
+provider is rejected by the CHECK constraint, the session row can be
+marked `disconnected` with its lease cleared, and the provider flips
+back to `baileys`. Steps R1/R3/R4/R5 that send or receive real messages
+remain blocked-live.
 
 ### 6.3 What rollback does and does not do
 
@@ -770,6 +835,17 @@ routine rollback (use §6 for provider rollback).
 5. If a session lands in `logged_out` (`401`), the restored credentials
    were revoked or too old — re-pair with a new QR (§4.2). Never try to
    restore the same credentials repeatedly.
+
+**Local DB-level drill (Phase 10):** `pg_dump --schema=whatsapp_auth
+--format=custom`, the fallback-table dump
+(`whatsapp_auth_creds`/`whatsapp_auth_keys`/`whatsapp_sessions`) and a
+full dump all completed; the full dump restored into a fresh database
+with the `whatsapp_auth` schema (18 tables created by the Baileys store
+at runtime) and session rows intact; after clearing leases the restored
+`claim_whatsapp_session` returned true; the schema-only dump restored
+into a separate database with the account/device rows intact. The
+staging reconnect-without-re-pair step (S32) still requires a real
+paired session.
 
 ### 8.4 Security rules for auth state
 
@@ -1069,78 +1145,83 @@ remains)**
 - **CI:** lint, typecheck, tests, build, production dependency audit,
   clean-database migration replay + SQL checks run on every PR.
 
-## 12. Integration notes (reconcile after Phases 2–5 merge)
+## 12. Phase 10 reconciliation status
 
-This runbook and the harness were prepared in parallel with Phases 2–5
-and then reconciled against Phase 2 as merged into fork main
-(`14b36a8`). What is already aligned:
+The runbook and harness were reconciled against fork main after Phases
+1–6 and the post-merge wiring landed (`bce53ab`), then exercised locally
+in Phase 10 as far as the VPS allows (no Docker daemon, no real WhatsApp
+number). Status of the earlier reconciliation items:
 
-1. **Docker Compose / Dockerfile** — verified against the merged
-   `docker-compose.yml` and `Dockerfile`: `worker` service with Dockerfile
-   target `worker`, entrypoint `node dist/worker/index.mjs`, no published
-   port, `WHATSAPP_WORKER_HOST=0.0.0.0`, `WHATSAPP_WORKER_PORT=3100`,
-   `WHATSAPP_APP_URL=http://app:3000`; the app gets
-   `WHATSAPP_WORKER_URL=http://worker:3100`; the worker depends on the
-   app healthcheck and its healthcheck uses the Bearer secret.
+1. **Docker Compose / Dockerfile** — aligned and statically verified
+   (45 assertions): `worker` target `worker`, `CMD node
+dist/worker/index.mjs`, no published port, `WHATSAPP_WORKER_HOST=0.0.0.0`,
+   `WHATSAPP_WORKER_PORT=3100`, `WHATSAPP_APP_URL=http://app:3000`, app
+   `WHATSAPP_WORKER_URL=http://worker:3100`, `depends_on:
+service_healthy`, Bearer-secret healthchecks, no volumes (state is
+   in the database). The worker service is now in the opt-in Compose
+   profile `whatsapp-web`: start it with `docker compose --env-file
+.env.local up -d --build app worker` (plain `up` starts only the app).
+   Both image recipes were step-simulated locally (prod-only worker tree
+   boots and serves `/health`; standalone app runner boots and answers
+   `/api/health`); actual `docker build`/`compose up` remains blocked
+   (no Docker daemon).
 2. **Session API routes and UI labels** — verified against the merged
-   `/api/whatsapp/session/{connect,status,disconnect,logout,restart}`
-   routes, the admin-only `PATCH /api/whatsapp/config` provider switch,
-   and the Settings → WhatsApp UI (**Cloud API (Meta)** / **WhatsApp Web
-   (QR)** selector; **Connect WhatsApp**, **Refresh QR code**,
-   **Disconnect**, **Log out**, **Restart**; 202 `queued: true` for
-   durable commands when the worker is unreachable). The harness does
-   not call session routes; it reads `whatsapp_sessions` and worker
-   `/health`.
-3. **Worker `/health` shape and auth** — verified against
-   `worker/internal-server.ts` and `src/lib/whatsapp/worker-protocol.ts`:
-   `{ ok, workerId, authStore, embedded, sessions, uptimeSeconds }` with
-   `Authorization: Bearer ${WHATSAPP_WORKER_SECRET}` (also accepts
-   `x-worker-secret`). If a later phase adds per-session details or
-   queue stats, extend `normalizeWorkerQueue` / `normalizeWorkerSessions`
-   in `scripts/verify-whatsapp-web.mjs`.
-4. **Migrations 075–078, 080** — verified filenames:
+   routes and Settings → WhatsApp UI labels; the harness still reads
+   `whatsapp_sessions` and worker `/health` only.
+3. **Worker `/health` shape and auth** — verified live against the real
+   worker bundle: `{ ok, workerId, authStore, embedded, sessions,
+uptimeSeconds }`, Bearer or `x-worker-secret`, 401 without/wrong
+   secret, 405/400/413 handling. Note: the worker `worker started` log
+   line redacts the `authStore` field (`worker/logger.ts` treats keys
+   containing `auth` as sensitive) — read the backend from `/health`
+   instead.
+4. **Migrations 075–081** — all seven filenames verified:
    `075_whatsapp_provider.sql`, `076_whatsapp_sessions.sql`,
    `077_whatsapp_auth_state.sql`, `078_whatsapp_commands_queue.sql`,
-   `080_messages_provider_key.sql`.
-5. **Internal events route** — verified: worker posts to
-   `${WHATSAPP_APP_URL}/api/internal/whatsapp/events` with
-   `Authorization: Bearer ${WHATSAPP_WORKER_SECRET}` (accepts Bearer or
-   `x-worker-secret`). Confirm the route stays unreachable publicly
-   through the reverse proxy.
-6. **Auth store** — verified: `SUPABASE_DB_URL` uses the official
-   Postgres auth store in schema `whatsapp_auth` (migration 077 creates
-   the schema and `wacrm_worker` role); without it the worker falls back
-   to encrypted `whatsapp_auth_creds` / `whatsapp_auth_keys` using
-   `ENCRYPTION_KEY`/`ENCRYPTION_KEYS`; worker `/health` reports the
-   active `authStore` (`postgres` | `supabase-encrypted`).
+   `079_whatsapp_templates_local.sql`, `080_messages_provider_key.sql`,
+   `081_contacts_jid_lid.sql`. All 79 migrations replay from a clean
+   baseline on PostgreSQL 16; all seven `supabase/ci/*.sql` suites pass;
+   075–081 re-run idempotently; columns/RPC signatures match code.
+5. **Internal events route** — verified end to end locally: worker
+   `createHttpEventSink` → standalone app `POST
+/api/internal/whatsapp/events` → shared pipeline (200 `{ ok: true,
+processed: 1 }`; 401 without/wrong secret; 400 malformed). Confirm
+   the route stays unreachable publicly through the reverse proxy on the
+   deployed instance.
+6. **Auth store** — verified against local PostgreSQL 16: migration 077
+   schema/role, official `openPostgresAuthStore` round-trip (save creds
+   - keys, reopen, clear; 18 Baileys/whatsmeow tables created at
+     runtime), worker `/health` reports `authStore: postgres`. The
+     encrypted fallback tables exist and are covered by the CI SQL checks;
+     the encrypted store itself is covered by unit tests.
+7. **Queue env names** — `WHATSAPP_SEND_RATE_PER_SEC` (default 1) and
+   `WHATSAPP_SEND_BURST` (default 3) unchanged; all worker tuning
+   variables (`WHATSAPP_AUTH_SCHEMA`, `WHATSAPP_SESSION_LEASE_SECONDS`,
+   `WHATSAPP_COMMAND_POLL_MS`, `WHATSAPP_QUEUE_POLL_MS`,
+   `WHATSAPP_EVENT_MAX_ATTEMPTS`) are now also listed in `.env.example`
+   and validated in `worker/config.ts`.
+8. **Embedded fallback** — verified in the real standalone app:
+   single-replica warning logged, `/health` reports `embedded: true`,
+   binds `127.0.0.1:${WHATSAPP_WORKER_PORT}` only, 401 without secret;
+   missing secret and port conflict log a startup error while the app
+   stays healthy. Findings: no SIGTERM stop hook (leases are not
+   released on app shutdown) and `resumeAll` does not retry a session
+   skipped because of a stale lease — see the
+   [verification doc](whatsapp-web-baileys-verification.md#findings-from-phase-10-not-fixed-here-flagged-for-follow-up).
+9. **Monitoring** — worker structured logs + `/health` fields verified;
+   no extra diagnostics endpoint landed in Phases 3–5, so §7.2–§7.4
+   queries remain valid.
+10. **Docs** — `docs/whatsapp-web-baileys.md` updated for the merged
+    wiring (media/template/interactive sends, inbound media, template
+    queue dispatch) and its verification/ops sections link to the Phase
+    10 status in the verification doc. Phase 5's provider-neutral docs
+    (`public-api.md`, `mcp.md`, troubleshooting, rotation, multi-WABA,
+    README, CHANGELOG) remain as merged.
+11. **Meta sunset file list** — §10.2 still follows audit §6.3; confirm
+    the final file inventory before opening the sunset PR (after the
+    30–60 day stability window and Captain approval).
 
-Still to reconcile after the remaining phases merge:
-
-7. **Migration 079 (local templates) and 081 (contacts JID/LID)** —
-   `081_contacts_jid_lid.sql` is merged on fork main (Phase 3);
-   `079_whatsapp_templates_local.sql` lands with Phase 4. The harness
-   checks versions `079`/`081` as warnings until deployed (filename
-   constants updated to match).
-8. **Broadcast pacing / queue env names** — Phase 2 defines
-   `WHATSAPP_SEND_RATE_PER_SEC` (default 1) and `WHATSAPP_SEND_BURST`
-   (default 3); Phase 4 may add queue-specific settings — update §3.2
-   and the `.env.example` references if names change.
-9. **Embedded fallback** — Phase 2's `src/instrumentation.ts` /
-   `worker/embedded.ts` start the runtime on
-   `127.0.0.1:${WHATSAPP_WORKER_PORT}` with `embedded: true` in
-   `/health`; confirm the single-replica warning in the app logs during
-   the Stage 1 S31 check.
-10. **Monitoring** — worker structured-log field names and any extra
-    diagnostics endpoint from Phase 5 (worker observability/alerts);
-    update §7.3/§7.4 if new metrics land.
-11. **Docs** — Phase 2 already updated `docs/whatsapp-web-baileys.md`
-    (including its own manual verification checklist) and
-    `docs/docker.md`. Phase 5 owns the final docs pass on
-    `docs/public-api.md`, `docs/mcp.md`,
-    `docs/whatsapp-connection-troubleshooting.md`,
-    `docs/encryption-key-rotation.md`, `docs/multi-waba.md`, README and
-    CHANGELOG; re-read this runbook against them after merge. Phase 5
-    may link the three Phase 6 docs from those pages.
-12. **Meta sunset file list** — §10.2 follows audit §6.3; confirm the
-    final file inventory after Phases 3–5 merge before opening the
-    sunset PR.
+Remaining live-only work is unchanged: build/run the containers on a
+Docker host, deploy with a hosted Supabase project, pair a real test
+number and run S1–S34 plus the 30–60 day soak. See the verification
+doc's [remaining blockers](whatsapp-web-baileys-verification.md#remaining-blockers-for-live-verification).

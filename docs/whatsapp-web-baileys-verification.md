@@ -145,6 +145,171 @@ With `--json` the output is one object:
 }
 ```
 
+## Local verification status (Phase 10)
+
+The executable parts of the rollout were verified on the VPS without a
+Docker daemon and without a real WhatsApp number. Nothing in this
+section is a substitute for the live soak run: it proves the image
+recipes, migrations, worker protocol, embedded fallback, database
+drills and the harness itself against local PostgreSQL 16, the real
+worker bundle and a real Next.js standalone server, with a simulated
+Supabase REST endpoint and a simulated API v1 app where a hosted
+project would be required.
+
+What was exercised locally:
+
+- **Dockerfile + Compose (static + step-simulated).** All stages
+  (`deps`, `builder`, `runner`, `worker-deps`, `worker-builder`,
+  `worker`) and Compose services were checked statically (45
+  assertions: build context/args, env files, healthchecks, internal-only
+  worker port, no volumes, `depends_on: service_healthy`, startup
+  commands — also guarded in CI by `scripts/deploy-config.test.ts`). The worker recipe was executed step by step in a temp
+  directory: `npm ci --omit=dev` (153 production packages),
+  `npm run worker:build` from a `.dockerignore`-filtered context, then
+  `node dist/worker/index.mjs` from a prod-only tree — it booted,
+  served `/health` (`authStore: postgres`, 401 without the secret),
+  handled the app-side worker client (22 checks) and shut down
+  gracefully on SIGTERM. The app recipe was simulated the same way:
+  `next build` with only the Dockerfile build args (no runtime
+  secrets), then `.next/standalone` + `.next/static` + `public` run as
+  `node server.js` — `/api/health` 200 and the internal events route
+  behaved as expected. The exact Compose healthcheck `node -e` commands
+  were run against both processes (healthy → exit 0; wrong worker
+  secret / worker down / database down after the 5 s probe cache → exit
+  1). An actual `docker build` / `docker compose up` is **blocked**:
+  this VPS has no `docker`, `podman` or `buildah` binary, no
+  `/var/run/docker.sock`, and `sudo` requires a password (see
+  [Remaining blockers](#remaining-blockers-for-live-verification)).
+- **Migrations and database drills.** All 79 migrations replay from the
+  Supabase-like baseline on PostgreSQL 16; all seven
+  `supabase/ci/*.sql` suites pass; migrations 075–081 re-run
+  idempotently; columns, tables and RPC signatures match the worker and
+  app code. The official Baileys Postgres auth store was opened against
+  the migration-077 schema (`whatsapp_auth`): save creds + keys,
+  reopen, clear — 18 whatsmeow/Baileys tables created at runtime. Lease
+  RPCs were tested for claim/renew/release/ownership/expiry; provider
+  rollback was tested at DB level (`authenticated` cannot update
+  `whatsapp_config.provider`, `service_role` flips to `cloud_api`
+  keeping Meta credentials, CHECK rejects invalid values, flips back);
+  backup/restore was tested with `pg_dump --schema=whatsapp_auth`,
+  fallback-table dumps and a full dump restored into a fresh database,
+  then clearing leases and re-claiming.
+- **Worker startup + app↔worker protocol.** The worker bundle from the
+  prod-only simulated image was started against local Postgres and a
+  simulated Supabase REST endpoint: `/health` 200 with
+  Bearer/`x-worker-secret`, 401 without/wrong secret, 405/400/413
+  handling, session status, safe `not_connected` / `not_configured`
+  errors, `disconnect`/`logout` command RPCs (no WhatsApp socket was
+  ever opened), app-side `worker-client.ts` 22 checks, graceful
+  SIGTERM shutdown (exit 0, `worker stopped`, port closed, no secret in
+  logs). The encrypted auth-store fallback was selected when
+  `SUPABASE_DB_URL` was unset with `ENCRYPTION_KEY` set (`/health`
+  reports `authStore: supabase-encrypted`); a resumable session with no
+  auth state was marked `logged_out` with the auth-state-missing error
+  and no socket was opened. The worker
+  `createHttpEventSink` delivered a status event to the real standalone
+  app's `POST /api/internal/whatsapp/events` (401 without/wrong secret,
+  400 malformed, 200 `{ ok: true, processed: 1 }`).
+- **Embedded worker fallback.** The standalone app was started with
+  `ENABLE_EMBEDDED_WHATSAPP_WORKER=true`: the single-replica warning was
+  logged, the in-process worker listened on `127.0.0.1:3101` only,
+  `/health` reported `embedded: true` + `authStore: postgres` + 401
+  without the secret, and the app stayed healthy. Failure modes were
+  verified: missing `WHATSAPP_WORKER_SECRET` and a port conflict log
+  `[instrumentation] embedded WhatsApp worker failed to start: …`
+  while the app keeps serving; a stale lease held by another worker
+  makes `resumeAll` log `session resume skipped` (lease held by another
+  worker) and open no socket.
+- **Verification harness.** `scripts/verify-whatsapp-web.test.ts` (54
+  tests) passes. The harness ran against the real standalone app, real
+  worker bundle and local PostgreSQL: read-only run **6 passed, 0
+  failed, 4 skipped**; `--smoke --wait-receipt --wait-reply` against a
+  simulated API v1 app backed by local PostgreSQL **10 passed, 0
+  failed**; REST-probe mode 5 passed / 5 skipped; negative runs (wrong
+  worker secret, missing migration 080, worker down, missing API key)
+  exit 1 with the expected check failing; `--help` exits 0 and usage
+  errors exit 2.
+
+### S1–S34 soak checklist status
+
+Status values: **verified locally** (executed on this VPS with the
+local stack described above), **partially verified locally** (some
+automated or local evidence exists, but the live step is outstanding),
+**blocked-live** (needs a real WhatsApp number/QR scan or a deployed
+instance and was not executed).
+
+| ID  | Check                                | Status                     | Local evidence / live blocker                                                                                                                                                                                                                                                                                       |
+| --- | ------------------------------------ | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S1  | App health, worker health, DB schema | Verified locally           | Real standalone app `/api/health` 200; real worker `/health` 200/401; local PG migrations 075–081; harness read-only run 6/6 pass. Compose bring-up itself is blocked (no Docker).                                                                                                                                  |
+| S2  | Outbound text — dashboard composer   | Blocked-live               | Composer/send-core tests in CI; requires a paired WhatsApp session and a real recipient.                                                                                                                                                                                                                            |
+| S3  | Outbound text — API v1               | Partially verified locally | Harness `--smoke` against a simulated API v1 app + local PG + real worker passed all 4 smoke checks; real delivery requires a paired number.                                                                                                                                                                        |
+| S4  | Inbound text                         | Blocked-live               | Normalizer/pipeline tests + worker→app HTTP event delivery verified with a status event; real inbound requires the linked phone.                                                                                                                                                                                    |
+| S5  | Idempotent inbound                   | Partially verified locally | Pipeline idempotency tests; worker event sink retry/HTTP delivery verified; retry during a live burst requires the deployed stack.                                                                                                                                                                                  |
+| S6  | `fromMe` echo                        | Blocked-live               | Normalizer ignores `fromMe` (unit tests); echo from the linked phone needs a live session.                                                                                                                                                                                                                          |
+| S7  | Outbound media                       | Blocked-live               | Transport/worker media + SSRF guard tests; real upload/send needs a live session.                                                                                                                                                                                                                                   |
+| S8  | Inbound media                        | Blocked-live               | Media download/storage unit tests; real WhatsApp download + Supabase Storage upload needs a live session. Migration 081 + auth schema verified locally.                                                                                                                                                             |
+| S9  | Receipts                             | Partially verified locally | Status pipeline + harness receipt wait exercised against the simulated app/DB; real receipts need the recipient phone.                                                                                                                                                                                              |
+| S10 | Reactions                            | Blocked-live               | Transport/worker reaction tests; real round-trip needs a live session.                                                                                                                                                                                                                                              |
+| S11 | Replies / quotes                     | Blocked-live               | Message-key/quote tests; real quote rendering needs a live session.                                                                                                                                                                                                                                                 |
+| S12 | Interactive messages                 | Blocked-live               | Native/fallback + inbound payload tests; real button/list delivery needs a live session.                                                                                                                                                                                                                            |
+| S13 | Local templates                      | Partially verified locally | Migration 079, template render/CRUD tests; live send from picker/broadcast/automation/flow/API/MCP needs a paired number.                                                                                                                                                                                           |
+| S14 | Worker restart                       | Partially verified locally | Real worker SIGTERM graceful shutdown verified (exit 0, `worker stopped`, port closed) and lease release RPC tested at DB level. **Finding:** after an ungraceful stop a stale lease makes `resumeAll` skip the session with no retry until manual Restart/Connect; reconnect without re-scan needs a live session. |
+| S15 | App restart                          | Partially verified locally | Standalone app restart with the worker running and the internal events route verified; worker→app delivery resumes on the HTTP path. Embedded mode lacks a SIGTERM stop hook (finding). Live session continuity needs a paired number.                                                                              |
+| S16 | Full deploy / recreate               | Blocked-live               | No Docker daemon. Image recipes step-simulated (worker prod-only tree boot + graceful stop; standalone app runner boot + healthchecks). Compose worker is now in the `whatsapp-web` profile.                                                                                                                        |
+| S17 | Phone unlink (`401 loggedOut`)       | Blocked-live               | Disconnect-matrix unit tests; unlinking the device needs a live session.                                                                                                                                                                                                                                            |
+| S18 | Duplicate socket (`440 conflict`)    | Partially verified locally | DB lease claim/renew/release/ownership/expiry verified on local PG; stale-lease claim rejected in the embedded run; real `440` socket behaviour needs a live session.                                                                                                                                               |
+| S19 | Banned/forbidden (`403`)             | Blocked-live               | Unit tests only; needs a sandbox/blocked number.                                                                                                                                                                                                                                                                    |
+| S20 | Restart required (`515`)             | Blocked-live               | Unit tests only; observed during real pairing/init.                                                                                                                                                                                                                                                                 |
+| S21 | Broadcast pacing                     | Partially verified locally | Queue schema/RPCs replayed and outbound-queue tests in CI; live pacing and recipient delivery need a paired number.                                                                                                                                                                                                 |
+| S22 | Automations & flows                  | Partially verified locally | Automation/flow tests + migration replay; live inbound trigger/reply needs a paired number.                                                                                                                                                                                                                         |
+| S23 | AI auto-reply                        | Blocked-live               | Unit tests only; needs live inbound messages.                                                                                                                                                                                                                                                                       |
+| S24 | Identity (PN/LID)                    | Partially verified locally | Migration 081 + identity/JID tests; real LID inbound needs a live session.                                                                                                                                                                                                                                          |
+| S25 | Public API v1                        | Partially verified locally | Harness `--smoke` exercised against a simulated API v1 app backed by local PG; API contract tests in CI; real instance/API key outstanding.                                                                                                                                                                         |
+| S26 | Outbound webhooks                    | Partially verified locally | Pipeline/webhook tests; live webhook delivery needs the deployed stack.                                                                                                                                                                                                                                             |
+| S27 | MCP                                  | Partially verified locally | `mcp-server` typecheck + API contract tests in CI; live Baileys-backed account needed.                                                                                                                                                                                                                              |
+| S28 | Dashboard & notifications            | Blocked-live               | Build/typecheck + health verified; UI/Realtime/browser notifications need a deployed instance and live data.                                                                                                                                                                                                        |
+| S29 | Security                             | Partially verified locally | All 7 CI SQL suites pass on local replay (RLS/grants/secret columns/tenant writes); internal endpoints reject unauthenticated calls (worker + app); authenticated cannot update provider; no secrets in logs. Live spot-check pending.                                                                              |
+| S30 | 24h guardrail                        | Partially verified locally | Migration 079 column + guardrail unit tests; UI timer/template gate needs a browser + deployed instance.                                                                                                                                                                                                            |
+| S31 | Embedded fallback                    | Partially verified locally | Real standalone app with embedded worker: warning logged, `embedded: true`, 127.0.0.1-only bind, 401 without secret, failure modes logged without breaking the app, stale lease skipped. Pairing/send/receive blocked-live; no graceful stop hook (finding).                                                        |
+| S32 | Backup/restore drill                 | Partially verified locally | DB-level drill: `pg_dump --schema=whatsapp_auth` (18 tables after Baileys init), fallback tables dump, full restore into a fresh DB, clear leases, claim succeeds. Real credentials/staging reconnect blocked-live.                                                                                                 |
+| S33 | Rollback drill                       | Partially verified locally | DB-level: `authenticated` cannot flip provider, `service_role` flips `baileys → cloud_api` keeping Meta credentials, invalid provider rejected, flips back. Live Meta send/receive blocked-live.                                                                                                                    |
+| S34 | No Cloud API regression              | Partially verified locally | Existing Meta/Cloud API tests remain green in CI (2,732 tests); provider rollback verified at DB level; live Cloud API account send/templates/webhook blocked-live.                                                                                                                                                 |
+
+### Findings from Phase 10 (not fixed here; flagged for follow-up)
+
+1. **`resumeAll` does not retry a skipped locked session** —
+   `worker/session-manager.ts` (`resumeAll`). On boot, if another
+   worker's lease is still unexpired (crash/SIGKILL, or an embedded
+   app restart inside the lease TTL), `connect` throws `locked`, the
+   error is caught and logged as `session resume skipped`, and nothing
+   retries until an admin clicks **Restart**/**Connect** or the process
+   restarts after the lease expires. Mitigation in the meantime: use
+   graceful stops (`docker compose restart`/`stop`), or wait
+   `WHATSAPP_SESSION_LEASE_SECONDS` and click **Restart**.
+2. **Embedded worker has no graceful shutdown hook** —
+   `src/instrumentation-node.ts` / `worker/embedded.ts` start the
+   runtime but do not call `runtime.stop()` on SIGTERM/SIGINT, so
+   sockets are not closed gracefully and leases are not released on app
+   stop (verified: no `worker stopped` log on SIGTERM). Combined with
+   finding 1, an embedded restart within the lease TTL skips auto-resume.
+3. **Worker logger redacts the `authStore` field** —
+   `worker/logger.ts` treats any key containing `auth` as sensitive, so
+   the `worker started` line logs `"authStore":"[redacted]"`. The value
+   is still available from `GET /health` (and the harness prints it).
+4. **Compose worker profile (fixed in this wave)** — the worker is now
+   in the opt-in `whatsapp-web` profile so plain `docker compose up`
+   starts only the app; start the worker with
+   `docker compose --env-file .env.local up -d --build app worker`.
+
+### Remaining blockers for live verification
+
+| Blocker                                | Why it blocks                                                                                                                                                               | What was verified instead                                                                                                                      |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| No Docker daemon                       | No `docker`/`podman`/`buildah` binary, no `/var/run/docker.sock`, `sudo` requires a password — cannot run `docker build` or `docker compose up`                             | Static Dockerfile/Compose checks (45), step-simulated worker and app image recipes, exact healthcheck commands against the simulated processes |
+| No real WhatsApp test number / QR scan | Pairing, inbound/outbound delivery, receipts, reactions, media, interactive, templates, broadcast pacing and 401/403/440/515 handling need a phone that can link the device | Worker bundle + auth store + lease RPCs + app↔worker protocol + harness smoke logic exercised locally without opening any WhatsApp socket      |
+| No deployed instance / credentials     | App, worker, hosted Supabase, API key and test phone are not provisioned for this project on this VPS                                                                       | Standalone app + worker + local PostgreSQL 16 + simulated Supabase REST/API v1                                                                 |
+| No authorized deployment environment   | Live soak S1–S34 and the 30–60 day stability window require an operator-owned staging/production deployment                                                                 | Everything executable locally is documented above; live items stay **blocked-live**                                                            |
+
 ## Fixing failures
 
 | Check                 | Typical cause                                                                                                                                                          | Fix                                                                                                                                   |
@@ -209,7 +374,10 @@ soak checklist:
 - Broadcast pacing timing and browser-vs-worker behavior.
 - Dashboard UI, Realtime updates, browser notifications and MCP UI
   flows.
-- Backup/restore and rollback drills (staging).
+- Backup/restore and rollback drills on a real deployment (the
+  database-level steps were verified locally — see
+  [Local verification status](#local-verification-status-phase-10);
+  staging reconnect and live Meta traffic remain manual).
 
 The harness also does not assert RLS/grants directly; the Migrations CI
 job (`supabase/ci/*.sql`) is the authoritative check for table

@@ -1,22 +1,21 @@
 # WhatsApp Web (Baileys) provider
 
-> **Status — Phases 1–4 implemented.** The worker service, session
-> manager, auth-state store, QR pairing, admin session API/UI, shared
-> inbound pipeline, identity helpers, local templates, the provider-aware
-> 24-hour guardrail and the app-side broadcast queue are in the
-> repository. The Cloud API remains the default and every existing
-> account keeps working unchanged.
+> **Status — Phases 1–6 implemented and wired.** The worker service,
+> session manager, auth-state store, QR pairing, admin session API/UI,
+> shared inbound pipeline, identity helpers, media persistence, local
+> templates, interactive messages, the provider-aware 24-hour guardrail,
+> the app-side broadcast queue and the worker-side template dispatch are
+> in the repository and connected end to end (see
+> [Wiring status](#wiring-status-phases-16-complete)). The Cloud API
+> remains the default and every existing account keeps working
+> unchanged.
 >
-> **Wiring status:** text send/receive, outbound reactions and typing
-> work end to end over WhatsApp Web. Inbound reactions/receipts, media
-> persistence, template rendering and interactive helpers are implemented
-> and unit-tested, but the post-merge wiring pass still has to connect
-> them to the worker's event normalizer / outbound queue and to
-> `transport-baileys.ts` (see
-> [Wiring status](#wiring-status-after-phases-14)). Until that lands,
-> media, template and interactive sends over Baileys fail with a typed
-> `baileys_unsupported` (501) error rather than silently falling back to
-> Meta.
+> **Verification status:** Phases 1–6 are verified by CI tests, the
+> migration/SQL replay and local Phase 10 checks (image recipe
+> simulation, worker/auth-store/protocol, embedded fallback, harness
+> runs). Live verification (Docker host, real WhatsApp number/QR scan,
+> soak S1–S34) is still outstanding — per-item status in
+> [whatsapp-web-baileys-verification.md](whatsapp-web-baileys-verification.md#local-verification-status-phase-10).
 
 wacrm can run a WhatsApp number through the **official Meta Cloud API**
 (`provider = 'cloud_api'`, default) or through **WhatsApp Web via
@@ -146,11 +145,13 @@ replica only** (with a startup warning and a DB lease).
 - **Transport abstraction** — `src/lib/whatsapp/transport.ts` defines
   `WhatsAppTransport` and `getTransport(accountId, options)` reading
   `whatsapp_config.provider`. `transport-meta.ts` wraps the Meta calls
-  unchanged; `transport-baileys.ts` sends text, reactions and typing
-  through the worker's internal RPC (with quoted-message keys for
-  replies). Media, template and interactive methods currently throw
-  `BaileysUnsupportedError` (HTTP 501, `baileys_unsupported`) — never a
-  silent Meta fallback.
+  unchanged; `transport-baileys.ts` sends text, media, templates,
+  interactive buttons/lists, reactions and typing through the worker's
+  internal RPC (with quoted-message keys for replies). A worker
+  `unsupported` error still maps to `baileys_unsupported` (501) — never
+  a silent Meta fallback; the only remaining `unsupported` path is a
+  queued broadcast row of kind `media` or `interactive` (the app only
+  enqueues template/text rows today).
 - **Identity (Phase 3)** — `src/lib/whatsapp/jid.ts` (PN/LID parsing,
   `areJidsSameUser`, target resolution), `wa-identity.ts` (contact
   send-target resolution: phone → PN JID → stored LID), `phone-utils.ts`
@@ -211,28 +212,29 @@ replica only** (with a startup warning and a DB lease).
   - `auth-store.ts` — primary official `openPostgresAuthStore` over `pg`
     (`search_path` = `whatsapp_auth`), fallback encrypted Supabase store
     using `ENCRYPTION_KEY`/`ENCRYPTION_KEYS` and `BufferJSON`.
-  - `event-normalizer.ts` — text inbound (`conversation` /
-    `extendedTextMessage`) plus placeholders for non-text; ignores
-    `fromMe`, groups, broadcasts, newsletters; maps PN/LID identities.
-    The full Baileys → normalized-event translation (media, reactions,
-    receipts, interactive replies, quotes) lives in
-    `src/lib/whatsapp/baileys-events.ts` + `baileys-status.ts` and is
-    ready to replace this text-only path in the wiring pass.
+  - `event-normalizer.ts` — delegates to the shared Baileys normalizers
+    in `src/lib/whatsapp/baileys-events.ts` + `baileys-status.ts`:
+    inbound text, media placeholders + download persistence, reactions,
+    receipts/status ladder, interactive replies + numbered fallback,
+    quotes, PN/LID identities; ignores `fromMe`, groups, broadcasts,
+    newsletters.
   - `event-forwarder.ts` — retrying HTTP sink to the app; embedded mode
     uses a direct pipeline sink.
   - `command-consumer.ts` — claims `whatsapp_session_commands` rows
     atomically and executes them; also used by the internal RPC so a
     command runs at most once.
   - `outbound-queue.ts` + `pacer.ts` — claims `whatsapp_outbound_queue`
-    rows with a lease, paces per account (token bucket), sends text and
-    reactions, marks other kinds failed as unsupported, requeues
-    retryable failures with exponential backoff and fails terminal
-    errors/exhausted attempts. Template queue rows produced by the Phase
-    4 broadcast enqueue are picked up once the wiring pass renders and
-    dispatches them (`template-render.ts`).
+    rows with a lease, paces per account (token bucket), sends text,
+    reaction and template rows (template rows render via
+    `template-render.ts`, update `broadcast_recipients` and finalize the
+    broadcast), marks `media`/`interactive` queue rows failed as
+    unsupported (the app only enqueues template/text rows today),
+    requeues retryable failures with exponential backoff, penalizes the
+    pacer on rate limits and fails terminal errors/exhausted attempts.
   - `internal-server.ts` — authenticated internal HTTP server.
   - `runtime.ts`, `index.ts`, `embedded.ts` — shared runtime assembly,
-    standalone entry with graceful shutdown, embedded fallback.
+    standalone entry with graceful shutdown (releases leases), embedded
+    fallback.
 - **App-side session API/UI** — admin-only routes
   `POST /api/whatsapp/session/{connect,disconnect,logout,restart}`,
   `GET /api/whatsapp/session/status`, and
@@ -322,7 +324,10 @@ callback) and listens on `127.0.0.1:WHATSAPP_WORKER_PORT`. The app's
 worker client defaults to that URL when `WHATSAPP_WORKER_URL` is unset.
 Use it with **one app replica only**: the DB lease still prevents
 double sockets, but a second replica would only add contention. Prefer
-the dedicated worker service in production.
+the dedicated worker service in production. Note: the embedded runtime
+is not stopped gracefully on app SIGTERM/SIGINT (no stop hook — flagged
+in the verification doc), so leases are not released on shutdown; see
+the stale-lease troubleshooting entry above.
 
 ## Auth state
 
@@ -422,8 +427,8 @@ lease lost to another worker stops the local session.
   limits (≤3, ≤20-char labels, body ≤1024, no media header) and a
   localized numbered-text fallback otherwise; URL/phone/copy-code
   buttons become text lines. Broadcast queue payloads carry a rendered
-  template snapshot; `transport-baileys.sendTemplate` will use the same
-  renderer in the wiring pass.
+  template snapshot; both `transport-baileys.sendTemplate` and the
+  worker's template queue dispatch use the same renderer.
 - **Interactive messages.** The stored `InteractiveMessagePayload` and
   its limits are unchanged (`interactive-limits.ts`). Native Baileys
   reply-buttons/list content, numbered-text fallback and inbound
@@ -432,8 +437,9 @@ lease lost to another worker stops the local session.
   live in `baileys-interactive.ts`, producing the same
   `interactive_reply_id` / `content_text` the Cloud API webhook
   produces so flows `collect_input`, automations `wait_for_reply` and
-  the inbox render unchanged once wired into the worker normalizer
-  (see [Wiring status](#wiring-status-after-phases-14)).
+  the inbox render unchanged — wired into the worker normalizer and
+  `transport-baileys.ts` (see
+  [Wiring status](#wiring-status-phases-16-complete)).
 - **24-hour guardrail.** WhatsApp Web has no Meta-enforced
   customer-service window; wacrm keeps its existing 24-hour timer and
   template gate as a configurable product guardrail for both providers
@@ -449,9 +455,9 @@ lease lost to another worker stops the local session.
   MIME allow-list, readable placeholder + `error_*` columns on failure).
   `mirror_inbound_media` remains a Cloud API toggle; the Baileys path
   always stores the file and serves it through the existing
-  `/api/media/...` proxy. The downloader is implemented and unit-tested;
-  the worker's text-only event normalizer starts calling it in the
-  wiring pass (see [Wiring status](#wiring-status-after-phases-14)).
+  `/api/media/...` proxy. The worker's inbound path downloads and stores
+  the media at ingest (see
+  [Wiring status](#wiring-status-phases-16-complete)).
 
 ## Broadcasts over the queue
 
@@ -469,48 +475,58 @@ For `baileys` accounts the browser no longer drives batches:
 - The worker's outbound queue claims rows with a lease, paces per
   account (`WHATSAPP_SEND_RATE_PER_SEC` / `WHATSAPP_SEND_BURST`),
   retries retryable failures with exponential backoff and fails
-  terminal errors. The queue currently executes text and reaction rows;
-  the wiring pass adds the template renderer and broadcast-recipient /
-  aggregate count updates for template rows.
+  terminal errors. It executes text, reaction and template rows
+  (template rows render via `template-render.ts`, update
+  `broadcast_recipients` and finalize the broadcast status);
+  `media`/`interactive` queue rows remain terminal `unsupported` because
+  the app does not enqueue them today.
 - The wizard hook and broadcast detail page poll queue progress; the
   broadcast tables, wizard, statuses, resume endpoint and public
   API/MCP contracts stay unchanged. Cloud API accounts keep the
   existing browser-batch / `after()` fan-out.
 
-## Wiring status after Phases 1–4
+## Wiring status (Phases 1–6 complete)
 
-The following pieces are implemented and unit-tested but need the
-post-merge wiring pass before they work end to end on a live number:
+The post-merge wiring landed in `bce53ab` and is covered by
+`worker/integration.test.ts`:
 
-1. **Worker inbound normalizer** — `worker/event-normalizer.ts` is
-   text-only (non-text becomes a placeholder). Replace it with the full
-   translation in `src/lib/whatsapp/baileys-events.ts` +
-   `baileys-status.ts`, persisting media first with `worker/media.ts`.
-2. **Worker outbound queue** — add template rows (render with
-   `template-render.ts`, dispatch parts, update `broadcast_recipients`
-   and call `finalizeBroadcastStatus`) and media/interactive kinds;
-   text and reactions already work.
-3. **`transport-baileys.ts`** — wire `sendMedia`, `sendTemplate`
-   (via `template-render.ts`), `sendInteractiveButtons` and
-   `sendInteractiveList` (via `baileys-interactive.ts`) through the
-   worker RPC; today they throw `BaileysUnsupportedError` (501).
-4. **Worker session** — expose the matching `sendMedia` / template /
-   interactive primitives on `BaileysSession`.
+1. **Worker inbound normalizer** — `worker/event-normalizer.ts`
+   delegates to `src/lib/whatsapp/baileys-events.ts` +
+   `baileys-status.ts`; `worker/session.ts` persists inbound media with
+   `worker/media.ts`, records disconnect failures and resolves quoted
+   interactive payloads.
+2. **Worker outbound queue** — template rows render with
+   `template-render.ts`, dispatch text/media/interactive parts, update
+   `broadcast_recipients` and call `finalizeBroadcastStatus`;
+   text/reaction rows work; `media`/`interactive` queue rows remain
+   terminal `unsupported` (not enqueued by the app today).
+3. **`transport-baileys.ts`** — `sendText`, `sendMedia`, `sendTemplate`
+   (via `template-render.ts`), `sendInteractiveButtons`/
+   `sendInteractiveList` (via `baileys-interactive.ts`),
+   `sendReaction` and `sendTyping` all go through the worker RPC.
+4. **Worker session** — exposes `sendMedia`, `sendTemplate` and
+   `sendInteractive` with native buttons/lists + numbered-text fallback
+   and `explainBaileysError` failure classification.
 
-Everything else — pairing, text send/receive, outbound reactions and
+Pairing, text/media/template/interactive send and receive, reactions,
 typing, identity write-back, local template CRUD/UI, the 24-hour
-guardrail, the app-side broadcast enqueue/polling, and the Cloud API
-paths — is wired today.
+guardrail, the app-side broadcast enqueue/polling + worker template
+dispatch, and the Cloud API paths are all wired. What remains is live
+verification on a deployed instance with a real number (see
+[verification doc](whatsapp-web-baileys-verification.md#local-verification-status-phase-10)).
 
 ## Manual verification checklist (live deployment)
 
 These require a deployed worker, a Supabase project with migrations
 applied and a real WhatsApp number; they are not covered by CI.
 
-1. **Boot** — `docker compose --env-file .env.local up --build -d`;
-   `docker compose ps` shows `app` and `worker` healthy; the worker logs
-   `worker started` with the auth-store backend; no secret or QR appears
-   in logs.
+1. **Boot** — `docker compose --env-file .env.local up --build -d app
+   worker` (the worker is in the opt-in `whatsapp-web` profile; plain
+   `up` starts only the app); `docker compose ps` shows `app` and
+   `worker` healthy; the worker logs `worker started` and `GET /health`
+   reports the auth-store backend (the `authStore` field in the log line
+   is redacted by the logger's key filter); no secret or QR appears in
+   logs.
 2. **Internal auth** — from inside the network,
    `curl -H "Authorization: Bearer $WHATSAPP_WORKER_SECRET"
    http://worker:3100/health` returns 200; without the header it returns
@@ -532,12 +548,13 @@ applied and a real WhatsApp number; they are not covered by CI.
    phone, the row stores `provider = 'baileys'` and
    `whatsapp_message_key`. Reactions and typing indicators work from
    the inbox.
-7. **Unsupported paths (before the wiring pass)** — sending media /
-   template / interactive from a Baileys account returns a clear
-   "not available yet" error (501), not a Meta call. After the wiring
-   pass, run the media, template, interactive and broadcast checks in
-   the [verification doc](./whatsapp-web-baileys-verification.md) and
-   the rollout soak checklist instead.
+7. **Media, templates and interactive sends** — from a Baileys account
+   send an image/document/audio, a local template and a buttons/list
+   message; they go through the worker RPC (native interactive or the
+   numbered-text fallback), not Meta. A queued broadcast row of kind
+   `media`/`interactive` still fails as `unsupported` (the app does not
+   enqueue them); run the S7/S12/S13 checks in the rollout soak
+   checklist.
 8. **Restart reconnect** — restart the worker container; the session
    resumes automatically from the auth store and status returns to
    `connected` without a new QR.
@@ -563,11 +580,16 @@ applied and a real WhatsApp number; they are not covered by CI.
     (`PATCH /api/whatsapp/provider {"enforce_24h_window": false}`) or
     the deployment with `WHATSAPP_ENFORCE_24H_WINDOW=false`, after which
     the composer stays enabled and shows the guardrail-off badge.
-14. **Broadcast enqueue** — start a broadcast on a Baileys account; the
-    API returns `202` with queued counts, the recipients land in
-    `whatsapp_outbound_queue`, and the detail page polls queue status.
-    Template dispatch itself completes with the wiring pass (step 2
-    above).
+14. **Broadcast enqueue + dispatch** — start a broadcast on a Baileys
+    account; the API returns `202` with queued counts, the recipients
+    land in `whatsapp_outbound_queue`, the detail page polls queue
+    status, and the worker renders/dispatches the template rows, updates
+    `broadcast_recipients` and finalizes the broadcast status.
+15. **Local Phase 10 status** — what was verified on the VPS without
+    Docker or a real number (image recipe simulation, migrations replay,
+    worker/auth-store/protocol, embedded fallback, harness runs) and the
+    per-item S1–S34 status are in
+    [whatsapp-web-baileys-verification.md](whatsapp-web-baileys-verification.md#local-verification-status-phase-10).
 
 ## Verification and rollout
 
@@ -587,6 +609,14 @@ applied and a real WhatsApp number; they are not covered by CI.
   [docs/whatsapp-web-baileys-rollout.md](./whatsapp-web-baileys-rollout.md)
   and the short
   [quick-start](./whatsapp-web-baileys-quickstart.md).
+- **Phase 10 local verification:** image-recipe simulation (no Docker
+  daemon on the VPS), 79-migration replay + all `supabase/ci/*.sql`
+  checks, official Postgres auth-store round-trip, lease/rollback/
+  backup-restore DB drills, worker + app↔worker protocol checks,
+  embedded-mode run and harness runs (read-only, guarded smoke against
+  a simulated API v1 app, REST mode, negative cases) are recorded with
+  the S1–S34 status and remaining blockers in
+  [docs/whatsapp-web-baileys-verification.md](./whatsapp-web-baileys-verification.md#local-verification-status-phase-10).
 
 ## Dependency pinning and upgrade cadence
 
@@ -631,9 +661,20 @@ applied and a real WhatsApp number; they are not covered by CI.
 - **`whatsapp_not_connected` (503)** — the session is not connected
   (disconnected, pairing, logged out, banned or in conflict); check the
   session status panel or `whatsapp_sessions`.
-- **`baileys_unsupported` (501)** — media, template or interactive
-  sends over Baileys before the wiring pass described above; use the
-  Cloud API provider until then.
+- **`baileys_unsupported` (501)** — a worker `unsupported` rejection.
+  Text, media, template and interactive sends are wired; the remaining
+  `unsupported` path is a queued broadcast row of kind `media` or
+  `interactive` (the app does not enqueue those kinds today).
+- **Session did not auto-resume after a restart** — if the previous
+  process stopped ungracefully (crash, SIGKILL, or an embedded app
+  restart inside the lease TTL), the `whatsapp_sessions` lease can
+  still be held by the old worker: `resumeAll` logs `session resume
+  skipped` (`Another worker instance holds this session lease`) and
+  does not retry. Wait for `WHATSAPP_SESSION_LEASE_SECONDS` to expire
+  and click **Restart**/**Connect**, or restart the process again after
+  the lease expires. Graceful stops (`docker compose restart`/`stop`)
+  release the lease immediately in the dedicated worker; the embedded
+  runtime currently has no SIGTERM stop hook.
 - **`baileys_error` (400/409/502)** — the worker rejected the send; 409
   means another worker holds the session lease, 400 a bad request. The
   error details and `baileys-errors.ts` explain the provider code.

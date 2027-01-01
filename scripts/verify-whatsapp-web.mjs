@@ -51,9 +51,10 @@ export const OPTIONAL_AUTH_TABLES = [
 
 // Migrations 075-081 of the migration plan. `required` checks fail when
 // the version is not recorded; `expected` checks warn (Phase 3/4 may not
-// be deployed yet); `conditional` (077) is only used with the encrypted
-// Supabase auth store — the official Postgres auth store creates its own
-// schema instead.
+// be deployed yet); `conditional` (077) records the auth-state objects —
+// the Postgres auth store's schema is created by 077 and its tables by
+// Baileys at runtime, so a missing 077 is reported as a note rather than
+// a hard failure (the schema probes above are authoritative).
 export const MIGRATION_EXPECTATIONS = [
   {
     version: '075',
@@ -71,7 +72,7 @@ export const MIGRATION_EXPECTATIONS = [
     version: '077',
     file: '077_whatsapp_auth_state.sql',
     requirement: 'conditional',
-    description: 'encrypted auth-state tables (custom store only)',
+    description: 'auth-state schema + encrypted fallback tables',
   },
   {
     version: '078',

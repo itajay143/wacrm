@@ -7,7 +7,8 @@ This page documents the live verification harness
 
 Related: [Rollout runbook](whatsapp-web-baileys-rollout.md) ·
 [Operator quick-start](whatsapp-web-baileys-quickstart.md) ·
-[Provider guide](whatsapp-web-baileys.md) ·
+[Provider guide](whatsapp-web-baileys.md) (including its
+[manual verification checklist](whatsapp-web-baileys.md#manual-verification-checklist-live-deployment)) ·
 [Public API](public-api.md)
 
 ## What the harness does

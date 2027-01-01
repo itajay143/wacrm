@@ -108,20 +108,26 @@ with `WHATSAPP_WORKER_URL=http://127.0.0.1:3100`.
 ## 4. Pair the first number
 
 1. As an admin, open **Settings → WhatsApp**.
-2. In the provider selector choose **WhatsApp Web** (this sets
-   `whatsapp_config.provider = 'baileys'` for the account; keep the
-   Meta credentials on file for rollback).
-3. In the WhatsApp Web panel click **Connect** — a QR code appears with
-   an expiry countdown (kept in worker memory only, never logged).
+2. In the **WhatsApp provider** selector choose **WhatsApp Web (QR)**
+   (or call the admin-only `PATCH /api/whatsapp/config` with
+   `{ "provider": "baileys" }`). This sets
+   `whatsapp_config.provider = 'baileys'` for the account; keep the Meta
+   credentials on file for rollback.
+3. In the **WhatsApp Web session** panel click **Connect WhatsApp** — a
+   QR code appears with a 60-second expiry countdown (kept in worker
+   memory only, never logged).
 4. On the phone: **WhatsApp → Settings → Linked devices → Link a
    device**, scan the QR.
-5. Wait for status **connected** with the phone number and push name.
-   If the QR expires, click **Refresh QR** or Connect again.
+5. Wait for status **Connected** with the phone number and push name.
+   If the QR expires, click **Refresh QR code** or **Connect WhatsApp**
+   again.
 
-**Disconnect** keeps credentials (the session reconnects later);
-**Log out** unlinks the device and clears auth state (a new QR is
-needed); **Restart** reopens the socket without a QR. All three are
-admin-only and recorded in `whatsapp_session_commands`.
+**Disconnect** keeps credentials (Connect reconnects without a QR if the
+device is still linked); **Log out** unlinks the device and clears auth
+state (a new QR is needed); **Restart** reopens the socket without a QR.
+All three are admin-only, recorded in `whatsapp_session_commands`, and
+return `202 { queued: true }` if the worker is temporarily unreachable
+(the command runs when the worker polls again).
 
 ## 5. Verify
 
@@ -151,11 +157,14 @@ set provider = 'cloud_api'
 where account_id = '<account-uuid>';
 ```
 
-Then Disconnect/Log out the Baileys session and restart the worker
-(`docker compose restart worker`). Sends and inbound messages return to
-the Meta Cloud API without a code deploy — see
-[runbook §6](whatsapp-web-baileys-rollout.md#6-rollback-drill) for the
-full drill.
+The UI switch (or the admin-only `PATCH /api/whatsapp/config` with
+`{ "provider": "cloud_api" }`) also best-effort disconnects the Baileys
+session and requires the stored Meta credentials. With the SQL fallback,
+click **Disconnect** (or **Log out**) in Settings → WhatsApp and restart
+the worker (`docker compose restart worker`) so it drops the socket.
+Sends and inbound messages return to the Meta Cloud API without a code
+deploy — see [runbook §6](whatsapp-web-baileys-rollout.md#6-rollback-drill)
+for the full drill.
 
 ## Next
 

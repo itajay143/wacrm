@@ -353,8 +353,13 @@ backup handling.
 
 ### 4.1 Enable the provider for the account
 
-Preferred: **Settings → WhatsApp** as an admin — choose **WhatsApp Web**
-and save. The provider is stored on `whatsapp_config.provider`.
+Preferred: **Settings → WhatsApp** as an admin — in the **WhatsApp
+provider** selector choose **WhatsApp Web (QR)** (the other option is
+**Cloud API (Meta)**). The provider is stored on
+`whatsapp_config.provider`; the same switch is available as the
+admin-only `PATCH /api/whatsapp/config` with
+`{ "provider": "baileys" }` (switching creates the config row if needed
+and keeps any stored Meta credentials for rollback).
 
 SQL fallback (service role only — `authenticated` cannot update
 `provider`, per migrations 067/074/075):
@@ -378,11 +383,12 @@ they are the rollback path.
 ### 4.2 Connect and scan the QR
 
 1. As an admin, open **Settings → WhatsApp** for the account, choose the
-   **WhatsApp Web** provider, then click **Connect** in the WhatsApp Web
-   panel (this queues a `connect` command; the worker starts pairing).
-2. A QR code appears with a short expiry countdown (WhatsApp rotates
-   the code roughly every 20–60 seconds). The worker keeps the QR in
-   memory only; it is never logged or stored long-term.
+   **WhatsApp Web (QR)** provider, then click **Connect WhatsApp** in the
+   **WhatsApp Web session** panel (this queues a `connect` command; the
+   worker starts pairing).
+2. A QR code appears with a 60-second expiry countdown and refreshes
+   while pairing. The worker keeps the QR in memory only; it is never
+   logged or persisted.
 3. On the phone that will hold the session: **WhatsApp → Settings →
    Linked devices → Link a device**, then scan the QR.
 4. The session moves `pairing → connecting → connected`; the panel
@@ -390,9 +396,9 @@ they are the rollback path.
 
 Notes:
 
-- If the QR expires, wait for the automatic refresh or click **Refresh
-  QR** / **Connect** again. Never share a QR screenshot — scanning it
-  links a device to the account.
+- If the QR expires, wait for the automatic refresh or click **Refresh QR
+  code** / **Connect WhatsApp** again. Never share a QR screenshot —
+  scanning it links a device to the account.
 - A phone can link up to 4 devices; the worker counts as one.
 - If the phone requires a passkey or reports a login failure, the panel
   shows the reason — resolve on the phone and connect again.
@@ -440,7 +446,12 @@ WACRM_API_KEY=... WACRM_SMOKE_TO=+14155550123 \
 | **Log out / unlink** | Calls WhatsApp logout and clears the account's auth rows | Cleared    | Retiring the number, phone lost, or `logged_out` recovery; requires a new QR     |
 
 All three are admin-only and go through the session API
-(`/api/whatsapp/session/*`), recorded in `whatsapp_session_commands`.
+(`/api/whatsapp/session/*`). Each action is stored as a durable row in
+`whatsapp_session_commands` and executed by the worker at most once; if
+the worker is unreachable the API answers `202 { queued: true }` and the
+row stays `pending` until the worker's poller picks it up. **Connect**
+reconnects with the stored credentials without a QR if the device is
+still linked, and starts a new QR pairing otherwise.
 
 ### 4.6 Re-pairing after `logged_out` / `401`
 
@@ -515,8 +526,14 @@ may still use `cloud_api`.
 
 ### 6.1 Procedure
 
-1. **Flip the provider back to `cloud_api`** (UI: Settings → WhatsApp →
-   Cloud API; or service-role SQL):
+1. **Flip the provider back to `cloud_api`.** Preferred: Settings →
+   WhatsApp → provider selector → **Cloud API (Meta)**, or the
+   admin-only `PATCH /api/whatsapp/config` with
+   `{ "provider": "cloud_api" }`. This requires the account's stored
+   Meta credentials and best-effort disconnects the worker session (if
+   the worker is down it marks the session row `disconnected`).
+   Service-role SQL fallback (when the UI/API is unavailable — then do
+   step 2 explicitly):
 
    ```sql
    update whatsapp_config
@@ -525,11 +542,12 @@ may still use `cloud_api`.
    ```
 
 2. **Stop/ignore the Baileys session** for that account so it does not
-   stay connected as a stray socket: in Settings → WhatsApp click
-   **Disconnect** (keeps credentials for a later retry) or **Log out**
-   (clears credentials — only if you do not plan to re-enable Baileys
-   without a new QR). If the worker is unreachable, stop the worker
-   service or remove its lease once it is down:
+   stay connected as a stray socket (skip when the UI/PATCH switch
+   already disconnected it): in Settings → WhatsApp click **Disconnect**
+   (keeps credentials for a later retry) or **Log out** (clears
+   credentials — only if you do not plan to re-enable Baileys without a
+   new QR). If the worker is unreachable, stop the worker service or
+   remove its lease once it is down:
 
    ```sql
    -- only when the worker is stopped: release a stale single-socket lease
@@ -545,12 +563,12 @@ may still use `cloud_api`.
    and webhook are still configured and valid. Inbound messages now
    arrive via `/api/whatsapp/webhook` (HMAC), and sends go through the
    Meta adapter.
-5. **Verify:** run the harness (`docker compose exec app node
-scripts/verify-whatsapp-web.mjs --app-url http://localhost:3000` in
-   Compose) — `accounts.sessions` should show the account on `cloud_api`;
-   send/receive a test message
-   through the dashboard and API v1. Check that no new rows are written
-   with `messages.provider = 'baileys'` for the account after the flip.
+5. **Verify:** run the harness in Compose
+   (`docker compose exec app node scripts/verify-whatsapp-web.mjs --app-url http://localhost:3000`)
+   — `accounts.sessions` should show the account on `cloud_api`; send
+   and receive a test message through the dashboard and API v1. Check
+   that no new rows are written with `messages.provider = 'baileys'`
+   for the account after the flip.
 
 ### 6.2 Drill steps (run on the test number)
 
@@ -1052,60 +1070,74 @@ remains)**
 
 ## 12. Integration notes (reconcile after Phases 2–5 merge)
 
-This runbook and the harness were prepared in parallel with Phases 2–5.
-Names below were aligned with the Phase 2 code as it landed
-(`worker/config.ts`, `worker/internal-server.ts`, `worker-protocol.ts`,
-`worker/auth-store.ts`, `docker-compose.yml`, `Dockerfile`, `.env.example`,
-session routes `/api/whatsapp/session/*`, internal events route
-`/api/internal/whatsapp/events`, migrations 076–078); re-check the
-remaining items against fork main before executing the rollout:
+This runbook and the harness were prepared in parallel with Phases 2–5
+and then reconciled against Phase 2 as merged into fork main
+(`14b36a8`). What is already aligned:
 
-1. **Docker Compose / Dockerfile** — aligned with Phase 2: `worker`
-   service (`target: worker`, `dist/worker/index.mjs`, no published
+1. **Docker Compose / Dockerfile** — verified against the merged
+   `docker-compose.yml` and `Dockerfile`: `worker` service with Dockerfile
+   target `worker`, entrypoint `node dist/worker/index.mjs`, no published
    port, `WHATSAPP_WORKER_HOST=0.0.0.0`, `WHATSAPP_WORKER_PORT=3100`,
-   `WHATSAPP_APP_URL=http://app:3000`, app gets
-   `WHATSAPP_WORKER_URL=http://worker:3100`, `depends_on: service_healthy`,
-   healthcheck with the Bearer secret). Confirm the merged
-   `docker-compose.yml` matches before the Stage 0 run.
-2. **Session API routes and UI labels** — Phase 2 adds
+   `WHATSAPP_APP_URL=http://app:3000`; the app gets
+   `WHATSAPP_WORKER_URL=http://worker:3100`; the worker depends on the
+   app healthcheck and its healthcheck uses the Bearer secret.
+2. **Session API routes and UI labels** — verified against the merged
    `/api/whatsapp/session/{connect,status,disconnect,logout,restart}`
-   and the Settings → WhatsApp provider selector (**Cloud API** /
-   **WhatsApp Web**) plus the connect panel (**Connect**, **Refresh QR**,
-   **Disconnect**, **Log out**, **Restart**). The harness does not call
-   session routes; it reads `whatsapp_sessions` and worker `/health`.
-3. **Worker `/health` shape** — aligned to
+   routes, the admin-only `PATCH /api/whatsapp/config` provider switch,
+   and the Settings → WhatsApp UI (**Cloud API (Meta)** / **WhatsApp Web
+   (QR)** selector; **Connect WhatsApp**, **Refresh QR code**,
+   **Disconnect**, **Log out**, **Restart**; 202 `queued: true` for
+   durable commands when the worker is unreachable). The harness does
+   not call session routes; it reads `whatsapp_sessions` and worker
+   `/health`.
+3. **Worker `/health` shape and auth** — verified against
+   `worker/internal-server.ts` and `src/lib/whatsapp/worker-protocol.ts`:
    `{ ok, workerId, authStore, embedded, sessions, uptimeSeconds }` with
-   `Authorization: Bearer ${WHATSAPP_WORKER_SECRET}`. If Phase 2/5 adds
-   per-session details or queue stats, extend `normalizeWorkerQueue` /
-   `normalizeWorkerSessions` in `scripts/verify-whatsapp-web.mjs`.
-4. **Migration 079 (local templates) and 081 (contacts JID/LID)** —
-   confirm the actual filenames and schema changes; the harness checks
-   versions `079`/`081` as warnings until deployed and expects
+   `Authorization: Bearer ${WHATSAPP_WORKER_SECRET}` (also accepts
+   `x-worker-secret`). If a later phase adds per-session details or
+   queue stats, extend `normalizeWorkerQueue` / `normalizeWorkerSessions`
+   in `scripts/verify-whatsapp-web.mjs`.
+4. **Migrations 075–078, 080** — verified filenames:
    `075_whatsapp_provider.sql`, `076_whatsapp_sessions.sql`,
    `077_whatsapp_auth_state.sql`, `078_whatsapp_commands_queue.sql`,
    `080_messages_provider_key.sql`.
-5. **Broadcast pacing / queue env names** — Phase 2 defines
+5. **Internal events route** — verified: worker posts to
+   `${WHATSAPP_APP_URL}/api/internal/whatsapp/events` with
+   `Authorization: Bearer ${WHATSAPP_WORKER_SECRET}` (accepts Bearer or
+   `x-worker-secret`). Confirm the route stays unreachable publicly
+   through the reverse proxy.
+6. **Auth store** — verified: `SUPABASE_DB_URL` uses the official
+   Postgres auth store in schema `whatsapp_auth` (migration 077 creates
+   the schema and `wacrm_worker` role); without it the worker falls back
+   to encrypted `whatsapp_auth_creds` / `whatsapp_auth_keys` using
+   `ENCRYPTION_KEY`/`ENCRYPTION_KEYS`; worker `/health` reports the
+   active `authStore` (`postgres` | `supabase-encrypted`).
+
+Still to reconcile after the remaining phases merge:
+
+7. **Migration 079 (local templates) and 081 (contacts JID/LID)** —
+   confirm the actual filenames and schema changes (Phase 4/3); the
+   harness checks versions `079`/`081` as warnings until deployed.
+8. **Broadcast pacing / queue env names** — Phase 2 defines
    `WHATSAPP_SEND_RATE_PER_SEC` (default 1) and `WHATSAPP_SEND_BURST`
    (default 3); Phase 4 may add queue-specific settings — update §3.2
-   and `.env.example` references if names change.
-6. **Embedded fallback** — confirm `ENABLE_EMBEDDED_WHATSAPP_WORKER`
-   startup warning and single-replica guard (Phase 2 `worker/embedded.ts`
-   - `src/instrumentation.ts`); confirm the app reaches the embedded
-     server at `127.0.0.1:${WHATSAPP_WORKER_PORT}`.
-7. **Internal events route** — worker posts to
-   `${WHATSAPP_APP_URL}/api/internal/whatsapp/events` with
-   `Authorization: Bearer ${WHATSAPP_WORKER_SECRET}`; Phase 2 adds the
-   route (accepts Bearer or `x-worker-secret`). Confirm it is not
-   reachable publicly through the reverse proxy.
-8. **Monitoring** — worker structured-log field names and any extra
-   diagnostics endpoint from Phase 5 (`worker observability/alerts`);
-   update §7.3/§7.4 if new metrics land.
-9. **Docs owned by Phase 5** — `docs/whatsapp-web-baileys.md`,
-   `docs/docker.md`, `docs/public-api.md`, `docs/mcp.md`,
-   `docs/whatsapp-connection-troubleshooting.md`,
-   `docs/encryption-key-rotation.md`, `docs/multi-waba.md` will be
-   updated by Phase 5; this runbook links to them and should be
-   re-read against them after merge.
-10. **Meta sunset file list** — §10.2 follows audit §6.3; confirm the
+   and the `.env.example` references if names change.
+9. **Embedded fallback** — Phase 2's `src/instrumentation.ts` /
+   `worker/embedded.ts` start the runtime on
+   `127.0.0.1:${WHATSAPP_WORKER_PORT}` with `embedded: true` in
+   `/health`; confirm the single-replica warning in the app logs during
+   the Stage 1 S31 check.
+10. **Monitoring** — worker structured-log field names and any extra
+    diagnostics endpoint from Phase 5 (worker observability/alerts);
+    update §7.3/§7.4 if new metrics land.
+11. **Docs** — Phase 2 already updated `docs/whatsapp-web-baileys.md`
+    (including its own manual verification checklist) and
+    `docs/docker.md`. Phase 5 owns the final docs pass on
+    `docs/public-api.md`, `docs/mcp.md`,
+    `docs/whatsapp-connection-troubleshooting.md`,
+    `docs/encryption-key-rotation.md`, `docs/multi-waba.md`, README and
+    CHANGELOG; re-read this runbook against them after merge. Phase 5
+    may link the three Phase 6 docs from those pages.
+12. **Meta sunset file list** — §10.2 follows audit §6.3; confirm the
     final file inventory after Phases 3–5 merge before opening the
     sunset PR.

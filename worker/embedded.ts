@@ -70,3 +70,92 @@ export async function startEmbeddedWorker(): Promise<WorkerRuntime> {
 export function getEmbeddedWorker(): WorkerRuntime | null {
   return globalStore.__wacrmEmbeddedWorker ?? null
 }
+
+/**
+ * Gracefully stop the embedded runtime: close sockets, release session
+ * leases and close the internal server / auth store. Safe to call when
+ * the worker never started (e.g. config error) or twice.
+ */
+export async function stopEmbeddedWorker(): Promise<void> {
+  if (!globalStore.__wacrmEmbeddedWorker && globalStore.__wacrmEmbeddedWorkerStarting) {
+    try {
+      await globalStore.__wacrmEmbeddedWorkerStarting
+    } catch {
+      // Startup failed — nothing was left running.
+    }
+  }
+  const runtime = globalStore.__wacrmEmbeddedWorker
+  if (!runtime) return
+  globalStore.__wacrmEmbeddedWorker = undefined
+  await runtime.stop()
+}
+
+/** Minimal process surface the shutdown hook needs (fakeable in tests). */
+export interface ShutdownProcess {
+  once(signal: 'SIGINT' | 'SIGTERM', listener: () => void): unknown
+  listenerCount(signal: 'SIGINT' | 'SIGTERM'): number
+  exit(code?: number): void
+}
+
+const hookedProcesses = new WeakSet<object>()
+
+/**
+ * Register SIGINT/SIGTERM handlers that stop the embedded worker before
+ * the process exits.
+ *
+ * Next.js' standalone `start-server.js` installs its own SIGINT/SIGTERM
+ * handlers that close the HTTP server and then call `process.exit(130 |
+ * 143)`. Both handlers fire for the same signal, and Next's cleanup is
+ * async, so we let it run and defer its `process.exit` until the worker
+ * has released its session leases and closed its sockets. When no other
+ * handler exists we stop the worker and exit ourselves with the
+ * conventional 128 + signal number.
+ */
+export function installEmbeddedWorkerShutdownHooks(
+  proc: ShutdownProcess = process
+): void {
+  if (hookedProcesses.has(proc)) return
+  hookedProcesses.add(proc)
+
+  const originalExit = proc.exit.bind(proc)
+  let shutdown: Promise<void> | null = null
+  let exitPatched = false
+  let exitRequested = false
+
+  const runShutdown = (): Promise<void> => {
+    if (!shutdown) shutdown = stopEmbeddedWorker()
+    return shutdown
+  }
+
+  const deferExit = (code?: number): void => {
+    if (exitRequested) return
+    exitRequested = true
+    void runShutdown()
+      .catch(() => undefined)
+      .finally(() => {
+        originalExit(code)
+      })
+  }
+
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    const otherHandlers = proc.listenerCount(signal) > 0
+    proc.once(signal, () => {
+      const stopping = runShutdown()
+      if (otherHandlers) {
+        if (!exitPatched) {
+          exitPatched = true
+          proc.exit = (code?: number): void => {
+            deferExit(code)
+          }
+        }
+        void stopping.catch(() => undefined)
+        return
+      }
+      void stopping
+        .catch(() => undefined)
+        .finally(() => {
+          originalExit(128 + (signal === 'SIGINT' ? 2 : 15))
+        })
+    })
+  }
+}

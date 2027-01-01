@@ -21,7 +21,9 @@ export async function registerNode(): Promise<void> {
   if (runtimeEnv.ENABLE_EMBEDDED_WHATSAPP_WORKER !== 'true') return
 
   try {
-    const { startEmbeddedWorker } = await import('../worker/embedded')
+    const { installEmbeddedWorkerShutdownHooks, startEmbeddedWorker } =
+      await import('../worker/embedded')
+    installEmbeddedWorkerShutdownHooks()
     await startEmbeddedWorker()
   } catch (err) {
     console.error(

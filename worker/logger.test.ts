@@ -33,6 +33,18 @@ describe('worker logger redaction', () => {
     expect(output).toContain('visible')
   })
 
+  it('keeps the non-secret authStore backend label visible', () => {
+    const { lines, sink } = collect()
+    const logger = createLogger('test', { sink, level: 'info' })
+    logger.info('worker started', {
+      authStore: 'postgres',
+      authState: { keys: ['secret'] },
+    })
+    const record = JSON.parse(lines[0])
+    expect(record.authStore).toBe('postgres')
+    expect(record.authState).toBe('[redacted]')
+  })
+
   it('scrubs Bearer tokens embedded in strings', () => {
     const { lines, sink } = collect()
     const logger = createLogger('test', { sink, level: 'info' })

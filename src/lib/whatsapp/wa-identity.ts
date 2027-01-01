@@ -220,13 +220,14 @@ export function resolveBaileysIdentity(input: BaileysIdentityInput): WaIdentity 
  * Best available label for a contact row's `name`, which is what the
  * inbox and contact list render. Prefers the profile name, then the
  * username, then the phone, and only falls back to the BSUID — an
- * opaque string, but better than a blank row.
+ * opaque string, but better than a blank row. Raw WhatsApp Web
+ * addresses (LID / JID) are never stored or shown as a name.
  */
 export function identityDisplayName(identity: WaIdentity): string {
   if (identity.name) return identity.name
   if (identity.waUsername) return identity.waUsername
   if (identity.phone) return identity.phone
-  return identity.waUserId ?? identity.lid ?? identity.jid ?? ''
+  return identity.waUserId ?? ''
 }
 
 const PHONE_CHARACTERS_ONLY = /^[+\d\s().-]+$/
@@ -236,10 +237,19 @@ export function isPlaceholderContactName(contact: {
   phone?: string | null
   wa_username?: string | null
   wa_user_id?: string | null
+  wa_jid?: string | null
+  wa_lid?: string | null
 }): boolean {
   const name = contact.name?.trim()
   if (!name) return true
-  if (name === contact.wa_username || name === contact.wa_user_id) return true
+  if (
+    name === contact.wa_username ||
+    name === contact.wa_user_id ||
+    name === contact.wa_jid ||
+    name === contact.wa_lid
+  ) {
+    return true
+  }
   const phone = normalizePhone(contact.phone ?? '')
   return !!phone && PHONE_CHARACTERS_ONLY.test(name) && phonesMatch(name, phone)
 }
@@ -251,7 +261,8 @@ export function isPlaceholderContactName(contact: {
  * left the inbox's phone row and the contact detail's phone field
  * rendering as a blank line. Falls back to `@username`, then to the
  * BSUID itself, so the row always says something true about how to
- * recognise this person.
+ * recognise this person. WhatsApp Web LID/JID routing addresses are
+ * never returned — callers show their own translated fallback instead.
  */
 export function contactHandle(contact: {
   phone?: string | null
@@ -263,8 +274,7 @@ export function contactHandle(contact: {
   if (contact.phone?.trim()) return contact.phone
   if (contact.wa_username?.trim()) return `@${contact.wa_username.trim()}`
   if (contact.wa_user_id?.trim()) return contact.wa_user_id.trim()
-  if (contact.wa_lid?.trim()) return contact.wa_lid.trim()
-  return contact.wa_jid?.trim() ?? ''
+  return ''
 }
 
 export interface WaSendTarget {

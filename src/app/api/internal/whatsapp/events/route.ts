@@ -57,6 +57,47 @@ function isOptionalStringOrNull(value: unknown): boolean {
   return value === undefined || value === null || typeof value === 'string'
 }
 
+const MESSAGE_CONTENT_TYPES = new Set([
+  'text',
+  'image',
+  'document',
+  'audio',
+  'video',
+  'location',
+  'template',
+  'interactive',
+])
+
+function validateIdentity(value: Record<string, unknown>): string | null {
+  if (value.phone !== undefined && typeof value.phone !== 'string') {
+    return 'identity.phone must be a string'
+  }
+  if (value.name !== undefined && typeof value.name !== 'string') {
+    return 'identity.name must be a string'
+  }
+  for (const field of [
+    'waUserId',
+    'waParentUserId',
+    'waUsername',
+    'jid',
+    'lid',
+  ] as const) {
+    if (!isOptionalStringOrNull(value[field])) {
+      return `identity.${field} must be a string or null`
+    }
+  }
+  return null
+}
+
+function isNumericTimestamp(value: unknown): boolean {
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0
+  if (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim())) {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) && parsed > 0
+  }
+  return false
+}
+
 function validateEvent(value: unknown): string | null {
   if (!isRecord(value)) return 'event must be an object'
   const kind = value.kind
@@ -83,6 +124,9 @@ function validateEvent(value: unknown): string | null {
     ) {
       return 'status event failure must be { code, title, details }'
     }
+    if (!isNumericTimestamp(value.timestamp)) {
+      return 'status event needs a numeric timestamp'
+    }
     return null
   }
   if (typeof value.accountId !== 'string' || !value.accountId) {
@@ -102,6 +146,10 @@ function validateEvent(value: unknown): string | null {
   }
   if (!isRecord(value.identity)) {
     return `${kind} event needs identity`
+  }
+  const identityError = validateIdentity(value.identity)
+  if (identityError) {
+    return `${kind} event ${identityError}`
   }
   if (
     value.providerMessageKey !== undefined &&
@@ -123,7 +171,13 @@ function validateEvent(value: unknown): string | null {
     if (typeof value.contentType !== 'string') {
       return 'message event needs contentType'
     }
+    if (!MESSAGE_CONTENT_TYPES.has(value.contentType)) {
+      return 'message event contentType is not supported'
+    }
     if (typeof value.rawType !== 'string') return 'message event needs rawType'
+    if (!isOptionalStringOrNull(value.contentText)) {
+      return 'message event contentText must be a string or null'
+    }
     if (!isOptionalStringOrNull(value.mediaUrl)) {
       return 'message event mediaUrl must be a string or null'
     }
@@ -184,7 +238,7 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json({ error: 'Could not read request body' }, { status: 400 })
   }
-  if (raw.length > MAX_BODY_BYTES) {
+  if (Buffer.byteLength(raw, 'utf8') > MAX_BODY_BYTES) {
     return NextResponse.json({ error: 'Request body too large' }, { status: 413 })
   }
 

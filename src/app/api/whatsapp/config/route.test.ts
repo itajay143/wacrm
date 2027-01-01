@@ -318,6 +318,30 @@ describe('DELETE /api/whatsapp/config', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ success: true })
     expect(configDeletes).toBe(1)
+    expect(workerClient.workerSessionCommand).not.toHaveBeenCalled()
+  })
+
+  it('disconnects the worker session when deleting a baileys configuration', async () => {
+    storedConfig = { ...STORED_CONFIG, provider: 'baileys' }
+
+    const res = await DELETE()
+
+    expect(res.status).toBe(200)
+    expect(configDeletes).toBe(1)
+    expect(workerClient.workerSessionCommand).toHaveBeenCalledWith(
+      'disconnect',
+      'acct-1'
+    )
+  })
+
+  it('marks the session disconnected when the worker is unreachable on delete', async () => {
+    storedConfig = { ...STORED_CONFIG, provider: 'baileys' }
+    workerClient.workerSessionCommand.mockRejectedValueOnce(new Error('down'))
+
+    const res = await DELETE()
+
+    expect(res.status).toBe(200)
+    expect(sessionUpdates).toEqual([{ status: 'disconnected' }])
   })
 })
 
@@ -513,6 +537,32 @@ describe('PATCH /api/whatsapp/config provider switch', () => {
     expect(res.status).toBe(200)
     expect(workerClient.workerSessionCommand).not.toHaveBeenCalled()
     expect(sessionUpdates).toHaveLength(0)
+    expect(configUpdates).toHaveLength(0)
+  })
+
+  it('treats selecting baileys again as a no-op', async () => {
+    storedConfig = { ...STORED_CONFIG, provider: 'baileys' }
+
+    const res = await patchProvider({ provider: 'baileys' })
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ success: true, provider: 'baileys' })
+    expect(configUpdates).toHaveLength(0)
+    expect(configInserts).toHaveLength(0)
+    expect(workerClient.workerSessionCommand).not.toHaveBeenCalled()
+  })
+
+  it('marks the config disconnected when first switching to baileys', async () => {
+    storedConfig = { ...STORED_CONFIG, provider: 'cloud_api', status: 'connected' }
+
+    const res = await patchProvider({ provider: 'baileys' })
+
+    expect(res.status).toBe(200)
+    expect(configUpdates).toHaveLength(1)
+    expect(configUpdates[0]).toMatchObject({
+      provider: 'baileys',
+      status: 'disconnected',
+    })
   })
 
   it('requires stored Meta credentials to switch back to cloud_api', async () => {

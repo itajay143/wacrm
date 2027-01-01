@@ -242,6 +242,29 @@ describe('OutboundQueueConsumer.pollOnce', () => {
     expect(ctx.lines.join('\n')).toContain('outbound queue row failed permanently')
   })
 
+  it('fails permanently on a non-retryable send failure without burning attempts', async () => {
+    const ctx = setup({
+      rows: [queueRow({ id: 'row-1', attempts: 1, max_attempts: 5 })],
+    })
+    ctx.manager.send.mockRejectedValueOnce(
+      new WorkerError('send_failed', 'invalid recipient', 502, {
+        failure: { code: 400, title: 'Invalid request', details: 'bad number' },
+        action: 'none',
+        retryable: false,
+      })
+    )
+    const processed = await ctx.consumer.pollOnce()
+    expect(processed).toBe(0)
+    expect(completionCalls(ctx.db)).toEqual([
+      expect.objectContaining({
+        p_id: 'row-1',
+        p_status: 'failed',
+        p_error: '[400] Invalid request: bad number',
+        p_retry_at: null,
+      }),
+    ])
+  })
+
   it('treats unexpected errors as retryable until attempts are exhausted', async () => {
     const ctx = setup({ rows: [queueRow({ attempts: 1, max_attempts: 3 })] })
     ctx.manager.send.mockRejectedValueOnce(new Error('socket exploded'))

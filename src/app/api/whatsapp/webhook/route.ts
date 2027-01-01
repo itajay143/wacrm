@@ -310,6 +310,7 @@ async function resolveAccountForPhoneNumber(
     return null
   }
   const config = data[0]
+  if (config.provider === 'baileys') return null
   if (!(await isSignedByAccountApp(supabaseAdmin(), config, signer))) return null
   return config.account_id
 }
@@ -545,6 +546,11 @@ async function processWebhook(
       }
 
       const config = configRows[0]
+      // Meta credentials stay stored for rollback, so Meta can keep
+      // delivering webhooks for a number whose account moved to the
+      // Baileys provider. Those deliveries must not be ingested a second
+      // time alongside the worker's events.
+      if (config.provider === 'baileys') continue
       if (!(await isSignedByAccountApp(supabaseAdmin(), config, signer))) continue
 
       if (!config.registered_at) {

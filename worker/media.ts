@@ -96,11 +96,45 @@ export interface BaileysInboundMediaResult extends BaileysMediaResolution {
   placeholder: BaileysMediaPlaceholder | null
 }
 
-function defaultDownload(
+class MediaTooLargeError extends Error {
+  constructor() {
+    super(`media exceeds the ${BAILEYS_MEDIA_MAX_BYTES}-byte limit`)
+    this.name = 'MediaTooLargeError'
+  }
+}
+
+/**
+ * Download through Baileys' stream mode and enforce the 16 MB bucket
+ * cap while reading, so a missing/lying `fileLength` or a huge payload
+ * cannot buffer unbounded memory before the size check.
+ */
+async function defaultDownload(
   message: WAMessage,
   context?: DownloadMediaMessageContext
 ): Promise<Buffer> {
-  return downloadMediaMessage(message, 'buffer', {}, context)
+  const stream = await downloadMediaMessage(message, 'stream', {}, context)
+  if (Buffer.isBuffer(stream)) return stream
+  if (stream instanceof Uint8Array) return Buffer.from(stream)
+  const chunks: Buffer[] = []
+  let total = 0
+  try {
+    for await (const chunk of stream as AsyncIterable<Uint8Array | Buffer | string>) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      total += buffer.byteLength
+      if (total > BAILEYS_MEDIA_MAX_BYTES) {
+        throw new MediaTooLargeError()
+      }
+      chunks.push(buffer)
+    }
+  } catch (err) {
+    try {
+      ;(stream as { destroy?: () => void }).destroy?.()
+    } catch {
+      // stream already closed
+    }
+    throw err
+  }
+  return Buffer.concat(chunks, total)
 }
 
 /**
@@ -160,6 +194,9 @@ export async function persistBaileysInboundMedia(
     downloaded = await download(message)
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err)
+    if (err instanceof MediaTooLargeError) {
+      return fail('too_large', `stream exceeded ${BAILEYS_MEDIA_MAX_BYTES} bytes`)
+    }
     logger?.warn(`[worker/media] download failed for ${message?.key?.id ?? 'message'}:`, detail)
     return fail('download_failed', detail)
   }
@@ -460,7 +497,16 @@ export async function loadOutboundMedia(
       reportedType && reportedType !== 'application/octet-stream'
         ? reportedType
         : (mimeTypeForFileName(ref.path) ?? defaultOutboundMime(kind))
-    return { buffer, mimetype, fileName: null, source: 'storage' }
+    const storedName = (() => {
+      const last = ref.path.split('/').pop() ?? ''
+      try {
+        return decodeURIComponent(last)
+      } catch {
+        return last
+      }
+    })()
+    const fileName = kind === 'document' && storedName ? storedName : null
+    return { buffer, mimetype, fileName, source: 'storage' }
   }
 
   let parsed: URL

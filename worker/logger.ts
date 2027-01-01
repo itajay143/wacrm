@@ -30,6 +30,13 @@ const LEVEL_WEIGHT: Record<LogLevel, number> = {
 const SENSITIVE_KEY_PATTERN =
   /qr|secret|token|cred|auth|password|passwd|cookie|key|session_data|creds/i
 
+/**
+ * Non-secret keys whose name happens to match the sensitive pattern.
+ * `authStore` is the backend label (`postgres` | `supabase-encrypted`)
+ * reported by /health and the "worker started" line, not credentials.
+ */
+const SAFE_KEYS = new Set(['authStore'])
+
 const BEARER_PATTERN = /Bearer\s+[A-Za-z0-9._~+/-]+=*/g
 
 function scrubString(value: string): string {
@@ -54,7 +61,7 @@ export function redactValue(value: unknown, depth = 0): unknown {
   if (typeof value === 'object') {
     const out: Record<string, unknown> = {}
     for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      if (SENSITIVE_KEY_PATTERN.test(key)) {
+      if (!SAFE_KEYS.has(key) && SENSITIVE_KEY_PATTERN.test(key)) {
         out[key] = '[redacted]'
       } else {
         out[key] = redactValue(entry, depth + 1)

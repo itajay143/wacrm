@@ -125,7 +125,7 @@ export async function processStatusUpdate(
   await applyBroadcastRecipientStatus(db, accountId, {
     whatsappMessageId: event.providerMessageId,
     status: event.status,
-    occurredAt: new Date(parseInt(String(event.timestamp), 10) * 1000).toISOString(),
+    occurredAt: timestampToIso(event.timestamp) ?? new Date().toISOString(),
     failure,
   })
 
@@ -349,7 +349,7 @@ export async function processInboundMessage(
   //   conversation_id, sender_type, content_type, content_text,
   //   media_url, media_type, template_name, message_id, status,
   //   created_at
-  const receivedAt = new Date(event.timestamp * 1000).toISOString()
+  const receivedAt = timestampToIso(event.timestamp) ?? new Date().toISOString()
 
   // Idempotent insert. Meta retries webhook deliveries (a slow ack, a
   // transient 5xx), and each retry replays the exact same message.id. The

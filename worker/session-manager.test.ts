@@ -815,4 +815,237 @@ describe('SessionManager heartbeat and shutdown', () => {
     )
     expect(releasesAfter).toHaveLength(2)
   })
+
+  it('releases the lease and stops a session that reached a terminal status', async () => {
+    vi.useFakeTimers()
+    const ctx = setup()
+    await ctx.manager.connect('acc-1')
+    const session = ctx.sessions.get('acc-1')!
+    session.status = 'logged_out'
+    ctx.manager.startHeartbeat()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(
+      ctx.db.rpcCalls.filter((c) => c.name === 'renew_whatsapp_session_lease')
+    ).toHaveLength(0)
+    expect(session.stop).toHaveBeenCalledTimes(1)
+    expect(ctx.manager.sessionCount()).toBe(0)
+    expect(ctx.db.rpcCalls).toContainEqual({
+      name: 'release_whatsapp_session_lock',
+      args: { p_account_id: 'acc-1', p_owner: 'worker-test' },
+    })
+    await ctx.manager.stopAll()
+  })
+
+  it('retries a session skipped at boot once the lease is free', async () => {
+    vi.useFakeTimers()
+    let leaseFree = false
+    const ctx = setup({
+      tables: {
+        whatsapp_config: [
+          { account_id: 'acc-1', provider: 'baileys', user_id: 'owner-1' },
+        ],
+        whatsapp_sessions: [{ account_id: 'acc-1', status: 'connected' }],
+      },
+      rpc: (name) => {
+        if (name === 'claim_whatsapp_session') return { data: leaseFree }
+        if (name === 'renew_whatsapp_session_lease') return { data: true }
+        return { data: null }
+      },
+    })
+
+    expect(await ctx.manager.resumeAll()).toBe(0)
+    expect(ctx.manager.sessionCount()).toBe(0)
+    expect(ctx.lines.join('\n')).toContain('session resume skipped')
+
+    ctx.manager.startHeartbeat()
+    leaseFree = true
+    await vi.advanceTimersByTimeAsync(15_000)
+
+    expect(ctx.manager.sessionCount()).toBe(1)
+    expect(ctx.sessions.get('acc-1')!.start).toHaveBeenCalledTimes(1)
+    await ctx.manager.stopAll()
+  })
+})
+
+describe('SessionManager concurrency and reconciliation', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('serializes concurrent connects for the same account into one socket', async () => {
+    const ctx = setup()
+    const [first, second] = await Promise.all([
+      ctx.manager.connect('acc-1'),
+      ctx.manager.connect('acc-1'),
+    ])
+    expect(first.status).toBe('pairing')
+    expect(second.status).toBe('pairing')
+    expect(ctx.sessionFactory).toHaveBeenCalledTimes(1)
+    expect(ctx.sessions.get('acc-1')!.start).toHaveBeenCalledTimes(1)
+    expect(
+      ctx.db.rpcCalls.filter((c) => c.name === 'claim_whatsapp_session')
+    ).toHaveLength(1)
+  })
+
+  it('resumes a session that was pairing before restart without requiring paired auth', async () => {
+    const ctx = setup({
+      tables: {
+        whatsapp_config: [
+          { account_id: 'acc-1', provider: 'baileys', user_id: 'owner-1' },
+        ],
+        whatsapp_sessions: [{ account_id: 'acc-1', status: 'pairing' }],
+      },
+      authHas: () => false,
+    })
+    expect(await ctx.manager.resumeAll()).toBe(1)
+    expect(ctx.sessions.has('acc-1')).toBe(true)
+    expect(
+      ctx.db.upserts.some(
+        (u) => u.table === 'whatsapp_sessions' && u.payload.status === 'logged_out'
+      )
+    ).toBe(false)
+  })
+
+  it('stops a local session when the account leaves the baileys provider', async () => {
+    const ctx = setup()
+    await ctx.manager.connect('acc-1')
+    const session = ctx.sessions.get('acc-1')!
+    session.status = 'connected'
+    ctx.db.tables.whatsapp_config[0].provider = 'cloud_api'
+
+    await ctx.manager.reconcile()
+
+    expect(session.stop).toHaveBeenCalledTimes(1)
+    expect(ctx.manager.sessionCount()).toBe(0)
+    expect(ctx.db.rpcCalls).toContainEqual({
+      name: 'release_whatsapp_session_lock',
+      args: { p_account_id: 'acc-1', p_owner: 'worker-test' },
+    })
+    expect(ctx.db.updates).toContainEqual({
+      table: 'whatsapp_sessions',
+      patch: expect.objectContaining({ status: 'disconnected' }),
+      filters: [['account_id', 'acc-1']],
+    })
+    expect(
+      ctx.db.updates.filter((u) => u.table === 'whatsapp_config')
+    ).toHaveLength(0)
+  })
+
+  it('resumes a DB session that is not held locally', async () => {
+    const ctx = setup({
+      tables: {
+        whatsapp_config: [
+          { account_id: 'acc-1', provider: 'baileys', user_id: 'owner-1' },
+        ],
+        whatsapp_sessions: [{ account_id: 'acc-1', status: 'reconnecting' }],
+      },
+    })
+    expect(await ctx.manager.reconcile()).toBe(1)
+    expect(ctx.sessions.has('acc-1')).toBe(true)
+  })
+})
+
+describe('SessionManager.applyLidMapping', () => {
+  const LID = '998877665544@lid'
+  const PN = '15551230000@s.whatsapp.net'
+
+  it('backfills the PN JID and phone on a contact keyed by LID', async () => {
+    const ctx = setup({
+      tables: {
+        contacts: [
+          {
+            id: 'c-lid',
+            account_id: 'acc-1',
+            phone: '',
+            phone_normalized: '',
+            wa_lid: LID,
+            wa_jid: null,
+          },
+        ],
+      },
+    })
+    await ctx.manager.applyLidMapping('acc-1', {
+      lid: '998877665544:2@lid',
+      pn: '15551230000:1@s.whatsapp.net',
+    })
+    expect(ctx.db.updates).toContainEqual({
+      table: 'contacts',
+      patch: expect.objectContaining({ wa_jid: PN, phone: '15551230000' }),
+      filters: [
+        ['id', 'c-lid'],
+        ['account_id', 'acc-1'],
+      ],
+    })
+  })
+
+  it('backfills the LID on a contact keyed by PN JID', async () => {
+    const ctx = setup({
+      tables: {
+        contacts: [
+          {
+            id: 'c-jid',
+            account_id: 'acc-1',
+            phone: '15551230000',
+            phone_normalized: '15551230000',
+            wa_jid: PN,
+            wa_lid: null,
+          },
+        ],
+      },
+    })
+    await ctx.manager.applyLidMapping('acc-1', { lid: LID, pn: PN })
+    expect(ctx.db.updates).toContainEqual({
+      table: 'contacts',
+      patch: expect.objectContaining({ wa_lid: LID }),
+      filters: [
+        ['id', 'c-jid'],
+        ['account_id', 'acc-1'],
+      ],
+    })
+  })
+
+  it('backfills both JIDs on a contact matched by phone', async () => {
+    const ctx = setup({
+      tables: {
+        contacts: [
+          {
+            id: 'c-phone',
+            account_id: 'acc-1',
+            phone: '+1 (555) 123-0000',
+            phone_normalized: '15551230000',
+            wa_jid: null,
+            wa_lid: null,
+          },
+        ],
+      },
+    })
+    await ctx.manager.applyLidMapping('acc-1', { lid: LID, pn: PN })
+    expect(ctx.db.updates).toContainEqual({
+      table: 'contacts',
+      patch: expect.objectContaining({ wa_lid: LID, wa_jid: PN }),
+      filters: [
+        ['id', 'c-phone'],
+        ['account_id', 'acc-1'],
+      ],
+    })
+  })
+
+  it('ignores mappings that are not a LID/PN pair', async () => {
+    const ctx = setup({
+      tables: {
+        contacts: [
+          {
+            id: 'c-1',
+            account_id: 'acc-1',
+            phone: '15551230000',
+            phone_normalized: '15551230000',
+            wa_lid: LID,
+            wa_jid: PN,
+          },
+        ],
+      },
+    })
+    await ctx.manager.applyLidMapping('acc-1', { lid: LID, pn: LID })
+    expect(ctx.db.updates).toHaveLength(0)
+  })
 })

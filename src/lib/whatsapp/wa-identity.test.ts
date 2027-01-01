@@ -222,6 +222,23 @@ describe('isPlaceholderContactName', () => {
     ).toBe(true)
   })
 
+  it('treats raw WhatsApp Web JID/LID addresses as placeholder names', () => {
+    expect(
+      isPlaceholderContactName({
+        name: '123456789012345@lid',
+        wa_lid: '123456789012345@lid',
+        phone: '',
+      })
+    ).toBe(true)
+    expect(
+      isPlaceholderContactName({
+        name: '15551230000@s.whatsapp.net',
+        wa_jid: '15551230000@s.whatsapp.net',
+        phone: '',
+      })
+    ).toBe(true)
+  })
+
   it('keeps a real name, even one that contains the phone number', () => {
     for (const name of ['Ada', 'Ada 15551230000', '15559999999', '-', '...']) {
       expect(isPlaceholderContactName({ name, phone: '15551230000' })).toBe(false)
@@ -295,13 +312,17 @@ describe('contactHandle', () => {
     expect(contactHandle({ phone: null, wa_username: null, wa_user_id: null })).toBe('')
   })
 
-  it('falls back to the WhatsApp Web LID / JID for Baileys-only contacts', () => {
-    expect(contactHandle({ phone: '', wa_lid: '123456789012345@lid' })).toBe(
-      '123456789012345@lid'
-    )
-    expect(contactHandle({ phone: '', wa_jid: '15551230000@s.whatsapp.net' })).toBe(
-      '15551230000@s.whatsapp.net'
-    )
+  it('never returns a raw WhatsApp Web LID / JID as the handle', () => {
+    expect(contactHandle({ phone: '', wa_lid: '123456789012345@lid' })).toBe('')
+    expect(contactHandle({ phone: '', wa_jid: '15551230000@s.whatsapp.net' })).toBe('')
+    expect(
+      contactHandle({
+        phone: '',
+        wa_lid: '123456789012345@lid',
+        wa_jid: '15551230000@s.whatsapp.net',
+        wa_username: 'ada',
+      })
+    ).toBe('@ada')
   })
 })
 
@@ -394,15 +415,20 @@ describe('resolveBaileysIdentity', () => {
     ).toBe(true)
   })
 
-  it('identityDisplayName falls back to the LID / JID after phone and BSUID', () => {
+  it('identityDisplayName never falls back to a raw LID / JID', () => {
     expect(
       identityDisplayName(resolveBaileysIdentity({ remoteJid: LID_JID }))
-    ).toBe(LID_JID)
+    ).toBe('')
     expect(
       identityDisplayName(
         resolveBaileysIdentity({ remoteJid: PN_JID, remoteJidAlt: LID_JID })
       )
     ).toBe('15551230000')
+    expect(
+      identityDisplayName(
+        resolveBaileysIdentity({ remoteJid: LID_JID, pushName: 'Lid Person' })
+      )
+    ).toBe('Lid Person')
   })
 })
 

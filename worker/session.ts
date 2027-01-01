@@ -56,7 +56,7 @@ import {
   buildBaileysInteractiveContent,
   buildNumberedInteractiveFallback,
 } from '../src/lib/whatsapp/baileys-interactive'
-import { normalizeJid } from '../src/lib/whatsapp/jid'
+import { isLidJid, isPnJid, normalizeJid, parseJid } from '../src/lib/whatsapp/jid'
 import { normalizeProviderMessageKey } from '../src/lib/whatsapp/message-keys'
 import { renderTemplate, type RenderTemplateInput } from '../src/lib/whatsapp/template-render'
 import type { OpenedAuthState, WorkerAuthStore } from './auth-store'
@@ -126,6 +126,8 @@ export interface BaileysSessionDeps {
     name: string
     language?: string
   }): Promise<MessageTemplate | null>
+  /** Persist a newly learned LID ↔ PN mapping onto the contact row. */
+  onLidMapping?(mapping: { lid: string; pn: string }): void | Promise<void>
   makeSocket?: (config: UserFacingSocketConfig) => WASocket
   now?: () => number
   random?: () => number
@@ -141,6 +143,7 @@ const DEFAULT_MAX_RECONNECT_ATTEMPTS = 8
 const DEFAULT_BASE_DELAY_MS = 2_000
 const DEFAULT_MAX_DELAY_MS = 60_000
 const RESTART_REQUIRED_DELAY_MS = 1_000
+const MESSAGE_CACHE_MAX = 500
 
 const PN_SUFFIX = '@s.whatsapp.net'
 const LID_SUFFIX = '@lid'
@@ -151,16 +154,17 @@ export function resolveRecipientJid(to: string): string {
     throw new WorkerError('bad_request', 'Recipient is required')
   }
   if (trimmed.includes('@')) {
-    const at = trimmed.indexOf('@')
-    const user = trimmed.slice(0, at).split(':')[0]
-    const server = trimmed.slice(at + 1)
-    if (!user || !server) {
+    const parsed = parseJid(trimmed)
+    if (!parsed) {
       throw new WorkerError('bad_request', 'Recipient JID is malformed')
     }
-    if (server === 's.whatsapp.net' || server === 'lid') {
-      return `${user}@${server}`
+    if (parsed.kind === 'pn' || parsed.kind === 'lid') {
+      return normalizeJid(parsed.raw)
     }
     throw new WorkerError('bad_request', 'Unsupported recipient JID server')
+  }
+  if (!/^\+?[\d\s().-]+$/.test(trimmed)) {
+    throw new WorkerError('bad_request', 'Recipient phone number is invalid')
   }
   const digits = trimmed.replace(/[^\d]/g, '')
   if (digits.length < 5 || digits.length > 20) {
@@ -232,6 +236,7 @@ export class BaileysSession {
   private readonly lookupQuotedInteractivePayload?: BaileysSessionDeps['lookupQuotedInteractivePayload']
   private readonly loadOutboundMedia?: BaileysSessionDeps['loadOutboundMedia']
   private readonly loadTemplate?: BaileysSessionDeps['loadTemplate']
+  private readonly onLidMapping?: BaileysSessionDeps['onLidMapping']
   private readonly makeSocket: (config: UserFacingSocketConfig) => WASocket
   private readonly now: () => number
   private readonly random: () => number
@@ -260,6 +265,7 @@ export class BaileysSession {
   private started = false
   private loginFailure: LoginFailure | null = null
   private inboundChain: Promise<void> = Promise.resolve()
+  private readonly messageCache = new Map<string, WAMessage>()
 
   constructor(deps: BaileysSessionDeps) {
     this.accountId = deps.accountId
@@ -275,6 +281,7 @@ export class BaileysSession {
     this.lookupQuotedInteractivePayload = deps.lookupQuotedInteractivePayload
     this.loadOutboundMedia = deps.loadOutboundMedia
     this.loadTemplate = deps.loadTemplate
+    this.onLidMapping = deps.onLidMapping
     this.makeSocket = deps.makeSocket ?? ((config) => makeWASocket(config))
     this.now = deps.now ?? (() => Date.now())
     this.random = deps.random ?? (() => Math.random())
@@ -355,7 +362,11 @@ export class BaileysSession {
         connectTimeoutMs: 30_000,
         defaultQueryTimeoutMs: 60_000,
         keepAliveIntervalMs: 30_000,
-        getMessage: async () => undefined,
+        getMessage: async (key) => {
+          const id = key?.id
+          if (!id) return undefined
+          return (this.messageCache.get(id)?.message ?? undefined) as never
+        },
       }
       const sock = this.makeSocket(socketConfig)
       this.sock = sock
@@ -384,7 +395,11 @@ export class BaileysSession {
 
   private attachListeners(sock: WASocket): void {
     const ev = sock.ev
+    // Events from a socket that was replaced (restart) or is being
+    // closed must not drive the state machine of the current socket.
+    const isCurrent = () => this.sock === sock
     ev.on('connection.update', (update: Partial<ConnectionState>) => {
+      if (!isCurrent()) return
       void this.handleConnectionUpdate(update).catch((err) => {
         this.logger.error('connection.update handler failed', {
           accountId: this.accountId,
@@ -393,23 +408,69 @@ export class BaileysSession {
       })
     })
     ev.on('creds.update', () => {
+      if (!isCurrent()) return
       void this.saveCreds()
     })
     ev.on('messages.upsert', (upsert: BaileysEventMap['messages.upsert']) => {
+      if (!isCurrent()) return
       this.enqueueInbound(() => this.handleMessagesUpsert(upsert))
     })
     ev.on('messages.reaction', (reactions: BaileysEventMap['messages.reaction']) => {
-      this.handleReactions(reactions)
+      if (!isCurrent()) return
+      // Queue behind in-flight upserts so a reaction cannot overtake the
+      // message it targets while that batch is still downloading media.
+      this.enqueueInbound(async () => {
+        this.handleReactions(reactions)
+      })
     })
     ev.on('messages.update', (updates: BaileysEventMap['messages.update']) => {
+      if (!isCurrent()) return
       this.handleStatusUpdates({ updates })
     })
     ev.on(
       'message-receipt.update',
       (receipts: BaileysEventMap['message-receipt.update']) => {
+        if (!isCurrent()) return
         this.handleStatusUpdates({ receipts })
       }
     )
+    ev.on(
+      'lid-mapping.update',
+      (mapping: BaileysEventMap['lid-mapping.update']) => {
+        if (!isCurrent()) return
+        this.handleLidMapping(mapping)
+      }
+    )
+  }
+
+  private cacheMessage(message: WAMessage | null | undefined): void {
+    const id = message?.key?.id
+    if (!id || !message?.message) return
+    if (this.messageCache.has(id)) this.messageCache.delete(id)
+    this.messageCache.set(id, message)
+    while (this.messageCache.size > MESSAGE_CACHE_MAX) {
+      const oldest = this.messageCache.keys().next().value
+      if (oldest === undefined) break
+      this.messageCache.delete(oldest)
+    }
+  }
+
+  private handleLidMapping(
+    mapping: { lid?: string | null; pn?: string | null } | null | undefined
+  ): void {
+    if (!mapping || !this.onLidMapping) return
+    const lid = normalizeJid(mapping.lid ?? '')
+    const pn = normalizeJid(mapping.pn ?? '')
+    if (!isLidJid(lid) || !isPnJid(pn)) return
+    const handler = this.onLidMapping
+    void Promise.resolve()
+      .then(() => handler({ lid, pn }))
+      .catch((err) => {
+        this.logger.warn('lid mapping handling failed', {
+          accountId: this.accountId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
   }
 
   private enqueueInbound(task: () => Promise<void>): void {
@@ -439,7 +500,14 @@ export class BaileysSession {
     upsert: BaileysEventMap['messages.upsert']
   ): Promise<void> {
     try {
-      if (upsert?.type && upsert.type !== 'notify') return
+      // `notify` is the live delivery; `append` covers offline stanzas
+      // replayed after reconnecting (`node.attrs.offline`) — real customer
+      // messages sent while the worker was down. History sync arrives via
+      // `messaging-history.set`, not here; own echoes are filtered by the
+      // normalizer (fromMe) and protocol/history notifications by content.
+      const upsertType = upsert?.type
+      if (upsertType && upsertType !== 'notify' && upsertType !== 'append') return
+      const includeAppend = upsertType === 'append'
       const mediaByMessageId: Record<string, BaileysInboundMediaResult> = {}
       const quotedInteractivePayloadByStanzaId: Record<
         string,
@@ -457,6 +525,7 @@ export class BaileysSession {
       }
 
       for (const message of messages) {
+        this.cacheMessage(message)
         const key = message?.key
         if (!key?.id || key.fromMe) continue
 
@@ -500,6 +569,7 @@ export class BaileysSession {
         nowMs: this.now,
         mediaByMessageId,
         quotedInteractivePayloadByStanzaId,
+        includeAppend,
       })
       if (events.length > 0) {
         this.logger.info('inbound messages normalized', {
@@ -927,6 +997,7 @@ export class BaileysSession {
     this.meLid = null
     this.phoneE164 = null
     this.pushName = null
+    this.messageCache.clear()
   }
 
   /** Ends the socket and closes the auth state without deleting creds. */
@@ -1039,7 +1110,20 @@ export class BaileysSession {
     this.lastError = null
     this.stopping = false
     this.started = true
-    await this.openSocketAndConnect()
+    try {
+      await this.openSocketAndConnect()
+    } catch (err) {
+      this.lastError =
+        err instanceof Error ? err.message : 'Failed to restart session'
+      this.setStatus('error')
+      await this.persistPatch({
+        status: 'error',
+        last_error: this.lastError,
+      })
+      throw err instanceof WorkerError
+        ? err
+        : new WorkerError('internal', this.lastError)
+    }
     return this.snapshot()
   }
 
@@ -1053,6 +1137,7 @@ export class BaileysSession {
       this.reconnectTimer = null
     }
     await this.stopSocketKeepCreds()
+    this.messageCache.clear()
   }
 
   private requireConnected(): WASocket {
@@ -1143,6 +1228,7 @@ export class BaileysSession {
     } catch (err) {
       throw sendFailureError(err, 'Failed to send message', kind)
     }
+    this.cacheMessage(sent)
     return this.resultFromSent(sent, jid)
   }
 
@@ -1225,6 +1311,7 @@ export class BaileysSession {
         timestamp: Math.floor(this.now() / 1000),
       }
     }
+    this.cacheMessage(sent)
     return this.resultFromSent(sent, jid)
   }
 

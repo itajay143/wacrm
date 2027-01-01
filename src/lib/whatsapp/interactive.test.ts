@@ -140,3 +140,29 @@ describe('interactivePayloadPreviewText', () => {
     expect(interactivePayloadPreviewText({ ...validList, body: '' })).toBe('[list]')
   })
 })
+
+describe('validateInteractivePayload — field types', () => {
+  it('rejects non-string header and footer values', () => {
+    expect(
+      validateInteractivePayload({ ...validButtons, header: 42 } as never)
+    ).toEqual({ ok: false, error: 'Header must be a string.' })
+    expect(
+      validateInteractivePayload({ ...validButtons, footer: { text: 'x' } } as never)
+    ).toEqual({ ok: false, error: 'Footer must be a string.' })
+  })
+
+  it('rejects non-string list section titles and row descriptions', () => {
+    expect(
+      validateInteractivePayload({
+        ...validList,
+        sections: [{ title: 5, rows: [{ id: 'r', title: 'Row' }] }],
+      } as never)
+    ).toEqual({ ok: false, error: 'List section title must be a string.' })
+    expect(
+      validateInteractivePayload({
+        ...validList,
+        sections: [{ rows: [{ id: 'r', title: 'Row', description: 9 }] }],
+      } as never)
+    ).toEqual({ ok: false, error: 'List row description must be a string.' })
+  })
+})

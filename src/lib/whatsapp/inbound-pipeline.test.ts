@@ -641,6 +641,19 @@ describe('inbound pipeline: normalized status events', () => {
     }
   })
 
+  it('falls back to now when a status timestamp is unparseable', async () => {
+    const before = Date.now()
+    await processStatusUpdate(makeDb(), {
+      ...FAILED,
+      timestamp: 'not-a-timestamp',
+    })
+    const call = h.applyBroadcastRecipientStatus.mock.calls.at(-1)
+    expect(call).toBeTruthy()
+    const occurredAt = (call![2] as { occurredAt: string }).occurredAt
+    expect(Number.isNaN(Date.parse(occurredAt))).toBe(false)
+    expect(Date.parse(occurredAt)).toBeGreaterThanOrEqual(before - 1000)
+  })
+
   it('leaves failure null on a delivered status and skips the warning', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {

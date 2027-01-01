@@ -18,8 +18,10 @@ import type { WorkerLogger } from './logger'
 export interface EventSink {
   /**
    * Queue events for delivery. Durable sinks return a promise that
-   * resolves once the events are persisted (write-ahead); callers may
-   * await it before continuing so a crash cannot lose the event.
+   * resolves after the persist attempt (write-ahead); callers may await
+   * it before continuing so a crash after a successful persist cannot
+   * lose the event. A failed persist keeps the batch queued in memory
+   * for the sink's retry timer (a crash before that retry loses it).
    */
   enqueue(events: NormalizedInboundEvent[]): void | Promise<void>
   flush(): Promise<void>

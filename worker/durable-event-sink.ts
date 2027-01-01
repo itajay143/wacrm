@@ -4,8 +4,10 @@
  * Write-ahead path for normalized inbound events:
  *
  *   1. `enqueue` persists rows into `whatsapp_inbound_events` (unique
- *      dedupe key, per-account/chat ordering key) and resolves once the
- *      rows are stored — the session awaits this before moving on.
+ *      dedupe key, per-account/chat ordering key) and resolves after the
+ *      persist attempt — the session awaits this before moving on. A
+ *      failed persist keeps the batch queued in memory for the retry
+ *      timer; a crash before that retry loses those in-memory events.
  *   2. A dispatcher claims pending rows with a lease, delivers them in
  *      one batch (HTTP POST to `/api/internal/whatsapp/events` for the
  *      dedicated worker, or direct `processInboundEvent` for the

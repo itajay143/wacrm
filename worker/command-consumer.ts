@@ -121,7 +121,20 @@ export class SessionCommandConsumer {
       return snapshot
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Session command failed'
-      if (commandId) await this.complete(commandId, 'failed', message)
+      // Shutdown raced this command: leave the row processing so its
+      // lease expires and the restarted worker reclaims it instead of
+      // terminally failing a command that never ran.
+      if (err instanceof WorkerError && err.code === 'worker_unavailable') {
+        if (commandId) {
+          this.logger.info('session command left for lease reclaim during shutdown', {
+            commandId,
+            type,
+            accountId,
+          })
+        }
+      } else if (commandId) {
+        await this.complete(commandId, 'failed', message)
+      }
       throw err
     }
   }
@@ -156,6 +169,16 @@ export class SessionCommandConsumer {
           return 1
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Session command failed'
+          if (err instanceof WorkerError && err.code === 'worker_unavailable') {
+            // Shutdown raced this command: leave the row processing so
+            // its lease expires and the next worker reclaims it.
+            this.logger.info('session command left for lease reclaim during shutdown', {
+              commandId: row.id,
+              type: row.type,
+              accountId: row.account_id,
+            })
+            return 0
+          }
           await this.complete(row.id, 'failed', message)
           this.logger.warn('session command failed', {
             commandId: row.id,

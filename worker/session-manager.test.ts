@@ -919,6 +919,37 @@ describe('SessionManager heartbeat and shutdown', () => {
     await ctx.manager.stopAll()
   })
 
+  it('stopAll stops sessions in parallel rather than one after another', async () => {
+    const ctx = setup({
+      tables: {
+        whatsapp_config: [
+          { account_id: 'acc-1', provider: 'baileys', user_id: 'owner-1' },
+          { account_id: 'acc-2', provider: 'baileys', user_id: 'owner-1' },
+        ],
+      },
+    })
+    await ctx.manager.connect('acc-1')
+    await ctx.manager.connect('acc-2')
+    const resolvers: Array<() => void> = []
+    for (const id of ['acc-1', 'acc-2']) {
+      ctx.sessions.get(id)!.stop.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolvers.push(resolve)
+          })
+      )
+    }
+    const stopping = ctx.manager.stopAll()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // Both sessions must be draining before either one finishes: a
+    // sequential loop would only have called the first session's stop.
+    expect(ctx.sessions.get('acc-1')!.stop).toHaveBeenCalledTimes(1)
+    expect(ctx.sessions.get('acc-2')!.stop).toHaveBeenCalledTimes(1)
+    expect(resolvers).toHaveLength(2)
+    for (const resolve of resolvers) resolve()
+    await stopping
+  })
+
   it('stopAll stops every session and releases its lease', async () => {
     const ctx = setup({
       tables: {

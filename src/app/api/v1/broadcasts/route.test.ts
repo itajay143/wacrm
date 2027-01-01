@@ -167,4 +167,13 @@ describe('POST /api/v1/broadcasts', () => {
     expect(res.status).toBe(500);
     expect((await res.json()).error.code).toBe('internal');
   });
+
+  it('maps ContactError 404 to not_found', async () => {
+    mocks.resolveAuditUserId.mockRejectedValue(
+      new ContactError('Contact not found', 404)
+    );
+    const res = await POST(request(validBody));
+    expect(res.status).toBe(404);
+    expect((await res.json()).error.code).toBe('not_found');
+  });
 });

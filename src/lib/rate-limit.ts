@@ -111,20 +111,19 @@ function readClientIpHeader(request: Request, header: string): string | null {
 }
 
 /**
- * Standard 429 response with the headers clients expect (RFC 6585 +
- * draft-ietf-httpapi-ratelimit-headers). Callers just `return` this.
+ * Resolve the caller's IP for per-IP rate limits.
+ *
+ * Only the header named by `TRUSTED_CLIENT_IP_HEADER` is trusted; when
+ * that variable is unset, `X-Real-IP` / `X-Forwarded-For` are caller-
+ * controlled on a directly reachable deployment, so every such request
+ * shares the `unknown` bucket instead of allowing a spoofed IP to
+ * rotate around the limit.
  */
 export function getClientIp(request: Request): string {
   const trustedHeader = process.env.TRUSTED_CLIENT_IP_HEADER?.trim().toLowerCase();
-  if (trustedHeader) {
-    if (!HEADER_NAME_PATTERN.test(trustedHeader)) return UNKNOWN_CLIENT_IP;
-    return readClientIpHeader(request, trustedHeader) ?? UNKNOWN_CLIENT_IP;
-  }
-  return (
-    readClientIpHeader(request, 'x-real-ip') ??
-    readClientIpHeader(request, 'x-forwarded-for') ??
-    UNKNOWN_CLIENT_IP
-  );
+  if (!trustedHeader) return UNKNOWN_CLIENT_IP;
+  if (!HEADER_NAME_PATTERN.test(trustedHeader)) return UNKNOWN_CLIENT_IP;
+  return readClientIpHeader(request, trustedHeader) ?? UNKNOWN_CLIENT_IP;
 }
 
 export function rateLimitResponse(result: RateLimitResult): NextResponse {
@@ -188,6 +187,12 @@ export const RATE_LIMITS = {
    *  instance deploy needs the Redis swap described at the top of
    *  this file (the per-key call sites don't change). */
   publicApi: { limit: 120, windowMs: 60_000 },
+  /** Pre-auth IP budget for `/api/v1/*`: caps unauthenticated key
+   *  probes before the service-role key lookup, in addition to the
+   *  per-key budget above. Keyed by `getClientIp` — configure
+   *  `TRUSTED_CLIENT_IP_HEADER` behind a proxy so callers don't share
+   *  the `unknown` bucket. */
+  publicApiPreAuth: { limit: 300, windowMs: 60_000 },
   /** AI draft-reply generation, per user. 20/min is generous for an
    *  agent clicking "Draft with AI" while working a thread, and bounds
    *  spend on the account's own LLM key against an accidental

@@ -9,6 +9,12 @@ import {
 } from '@/lib/automations/engine'
 import type { AutomationContext } from '@/lib/automations/engine'
 
+export const maxDuration = 60
+
+/** Stop claiming new rows once this much of the function budget is
+ *  spent; remaining due rows stay pending for the next cron run. */
+const BATCH_BUDGET_MS = 45_000
+
 /**
  * Drain due `automation_pending_executions` rows. Meant to be hit
  * on a schedule (Vercel Cron / external pinger) — requires a shared
@@ -21,7 +27,7 @@ import type { AutomationContext } from '@/lib/automations/engine'
  * two-step UPDATE-by-id.
  */
 export async function GET(request: Request) {
-  const expected = process.env.AUTOMATION_CRON_SECRET
+  const expected = process.env.AUTOMATION_CRON_SECRET?.trim()
   if (!expected) {
     return NextResponse.json({ error: 'cron not configured' }, { status: 503 })
   }
@@ -47,7 +53,14 @@ export async function GET(request: Request) {
   if (!due || due.length === 0) return NextResponse.json({ processed: 0, expired, requeued })
 
   let processed = 0
+  const deadline = Date.now() + BATCH_BUDGET_MS
   for (const row of due) {
+    if (Date.now() >= deadline) {
+      console.warn(
+        '[automations-cron] time budget reached; leaving remaining due executions for the next run'
+      )
+      break
+    }
     if (!(await claimPendingExecution(row.id as string))) continue
 
     // One execution failing (e.g. a send error or a transient DB error

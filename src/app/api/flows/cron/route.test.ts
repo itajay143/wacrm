@@ -86,6 +86,12 @@ describe('GET /api/flows/cron auth', () => {
     expect(h.rpcCalls).toHaveLength(0)
   })
 
+  it('trims whitespace around the configured secret', async () => {
+    process.env.AUTOMATION_CRON_SECRET = '  cron-secret  '
+    const res = await call()
+    expect(res.status).toBe(200)
+  })
+
   it('returns 401 for a missing or wrong secret', async () => {
     const cases: Array<Record<string, string>> = [
       {},

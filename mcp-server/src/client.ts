@@ -30,12 +30,37 @@ export interface Paginated<T> {
 /** Upper bound on one API call so a hung instance can't stall a tool. */
 export const REQUEST_TIMEOUT_MS = 30_000;
 
+function isLoopbackHost(hostname: string): boolean {
+  return (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '::1' ||
+    hostname === '[::1]'
+  );
+}
+
+export function assertSecureBaseUrl(raw: string): string {
+  const baseUrl = raw.replace(/\/+$/, '');
+  let parsed: URL;
+  try {
+    parsed = new URL(baseUrl);
+  } catch {
+    throw new Error(`WACRM_BASE_URL must be a valid URL (got "${raw}").`);
+  }
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname))) {
+    throw new Error(
+      `WACRM_BASE_URL must use https:// (http:// is only allowed for localhost); got "${raw}".`,
+    );
+  }
+  return baseUrl;
+}
+
 export class WacrmClient {
   private readonly baseUrl: string;
   private readonly apiKey: string;
 
   constructor(config: Pick<Config, 'baseUrl' | 'apiKey'>) {
-    this.baseUrl = config.baseUrl;
+    this.baseUrl = assertSecureBaseUrl(config.baseUrl);
     this.apiKey = config.apiKey;
   }
 

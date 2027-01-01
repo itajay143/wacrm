@@ -197,11 +197,11 @@ app reads it from a header your proxy sets. Choose that header with
   the app can't be reached except through that proxy. With Cloudflare,
   that means the origin accepts traffic from Cloudflare's IP ranges
   only; otherwise anyone can send their own `CF-Connecting-IP`.
-- When it is unset, the app keeps the older behaviour: `X-Real-IP`,
-  then the right-most `X-Forwarded-For` entry. That works behind a
-  proxy that sets either header, but a client that reaches the app
-  directly can set them itself and dodge the limit. Set the variable
-  on any public deployment.
+- When it is unset, `X-Real-IP` and `X-Forwarded-For` are ignored
+  because a client that reaches the app directly can set them itself
+  and dodge per-IP limits; every request shares one `unknown` bucket
+  instead. Set the variable on any public deployment so per-IP limits
+  (invitation links and the `/api/v1` pre-auth bucket) apply per caller.
 
 ## Notes
 

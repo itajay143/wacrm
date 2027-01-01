@@ -111,4 +111,11 @@ describe('PATCH /api/v1/contacts/{id}', () => {
     expect(res.status).toBe(500);
     expect((await res.json()).error.code).toBe('internal');
   });
+
+  it('maps a 404 ContactError to not_found rather than internal', async () => {
+    mocks.setContactTags.mockRejectedValue(new ContactError('Contact not found', 404));
+    const res = await PATCH(req('PATCH', { tags: ['vip'] }), params);
+    expect(res.status).toBe(404);
+    expect((await res.json()).error.code).toBe('not_found');
+  });
 });

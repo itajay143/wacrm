@@ -23,6 +23,7 @@ vi.mock('@/lib/api/v1/contacts', async (importOriginal) => ({
   getContactById: mocks.getContactById,
 }));
 
+import { ContactError } from '@/lib/api/v1/contacts';
 import { POST } from './route';
 
 function createRequest(body: unknown) {
@@ -77,5 +78,17 @@ describe('POST /api/v1/contacts tags', () => {
 
     expect(mocks.addContactTags).not.toHaveBeenCalled();
     expect(mocks.setContactTags).not.toHaveBeenCalled();
+  });
+
+  it('maps ContactError 400 to bad_request and 404 to not_found', async () => {
+    mocks.findOrCreateContact.mockRejectedValue(new ContactError('bad phone', 400));
+    let res = await POST(createRequest({ phone: '+14155550123' }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe('bad_request');
+
+    mocks.findOrCreateContact.mockRejectedValue(new ContactError('Contact not found', 404));
+    res = await POST(createRequest({ phone: '+14155550123' }));
+    expect(res.status).toBe(404);
+    expect((await res.json()).error.code).toBe('not_found');
   });
 });

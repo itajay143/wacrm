@@ -15,6 +15,7 @@
 import { NextResponse } from 'next/server';
 
 import { requireRole, toErrorResponse } from '@/lib/auth/account';
+import { isUuid } from '@/lib/api/v1/pagination';
 import {
   checkRateLimit,
   rateLimitResponse,
@@ -38,6 +39,12 @@ export async function DELETE(
     if (!limit.success) return rateLimitResponse(limit);
 
     const { id } = await params;
+    if (!isUuid(id)) {
+      return NextResponse.json(
+        { error: t('account.apiKeys.notFoundOrRevoked') },
+        { status: 404 }
+      );
+    }
 
     // Scope the update by account_id as well as id so an admin can
     // never revoke another account's key by guessing a UUID. (RLS

@@ -48,6 +48,68 @@ const structuredTemplateParamsSchema = z.object({
     .describe('Per-button values keyed by button index.'),
 });
 
+const interactiveButtonSchema = z.object({
+  id: z.string().min(1).describe('Stable id echoed back when tapped.'),
+  title: z.string().min(1).max(20).describe('Button label (up to 20 characters).'),
+});
+
+const interactiveButtonsPayloadSchema = z.object({
+  kind: z.literal('buttons'),
+  body: z.string().min(1).max(1024).describe('Body text shown above the buttons.'),
+  header: z.string().max(60).optional().describe('Optional plain-text header.'),
+  footer: z.string().max(60).optional().describe('Optional grey footer line.'),
+  buttons: z
+    .array(interactiveButtonSchema)
+    .min(1)
+    .max(3)
+    .describe('1–3 reply buttons.'),
+});
+
+const interactiveListRowSchema = z.object({
+  id: z.string().min(1).describe('Stable id echoed back when selected.'),
+  title: z.string().min(1).max(24).describe('Row title (up to 24 characters).'),
+  description: z
+    .string()
+    .max(72)
+    .optional()
+    .describe('Optional secondary line (up to 72 characters).'),
+});
+
+const interactiveListSectionSchema = z.object({
+  title: z.string().optional().describe('Optional section header.'),
+  rows: z.array(interactiveListRowSchema).min(1).describe('Rows in this section.'),
+});
+
+const interactiveListPayloadSchema = z
+  .object({
+    kind: z.literal('list'),
+    body: z.string().min(1).max(1024).describe('Body text shown above the list button.'),
+    header: z.string().max(60).optional().describe('Optional plain-text header.'),
+    footer: z.string().max(60).optional().describe('Optional grey footer line.'),
+    button_label: z
+      .string()
+      .min(1)
+      .max(20)
+      .describe('Label of the tap-to-expand list button (up to 20 characters).'),
+    sections: z
+      .array(interactiveListSectionSchema)
+      .min(1)
+      .max(10)
+      .describe('1–10 sections; at most 10 rows in total.'),
+  })
+  .refine(
+    (payload) =>
+      payload.sections.reduce((total, section) => total + section.rows.length, 0) <= 10,
+    {
+      message: 'A list allows at most 10 rows in total across all sections.',
+      path: ['sections'],
+    },
+  );
+
+const interactivePayloadSchema = z
+  .union([interactiveButtonsPayloadSchema, interactiveListPayloadSchema])
+  .describe('Interactive payload: reply buttons or a list.');
+
 const templateSchema = z
   .object({
     name: z
@@ -76,11 +138,11 @@ export function registerWriteTools(server: McpServer, client: WacrmClient): void
     {
       title: 'Send WhatsApp message',
       description:
-        'Send a WhatsApp message to a phone number (E.164, e.g. +14155550123). The contact and conversation are found-or-created automatically. Use type "text" for a free-form message (only valid inside the 24-hour customer-service window guardrail; Cloud API accounts are rejected outside it), or "template" to send a template from the account\'s library (required to open a new conversation; Meta-approved templates on Cloud API accounts, locally stored templates on WhatsApp Web accounts — rendered locally by the worker). Media types (image/video/document/audio) require a media_url (a public https:// URL, or an /api/media/... URL from one of your own messages). This sends a real message to a real person — confirm the recipient and content with the user before calling.',
+        'Send a WhatsApp message to a phone number (E.164, e.g. +14155550123). The contact and conversation are found-or-created automatically. Use type "text" for a free-form message (only valid inside the 24-hour customer-service window guardrail; Cloud API accounts are rejected outside it), "template" to send a template from the account\'s library (required to open a new conversation; Meta-approved templates on Cloud API accounts, locally stored templates on WhatsApp Web accounts — rendered locally by the worker), or "interactive" with an interactive_payload of reply buttons or a list. Media types (image/video/document/audio) require a media_url (a public https:// URL, or an /api/media/... URL from one of your own messages). This sends a real message to a real person — confirm the recipient and content with the user before calling.',
       inputSchema: {
         to: z.string().describe('Recipient phone number in E.164 format, e.g. +14155550123.'),
         type: z
-          .enum(['text', 'template', 'image', 'video', 'document', 'audio'])
+          .enum(['text', 'template', 'image', 'video', 'document', 'audio', 'interactive'])
           .default('text')
           .describe('Message type. Defaults to "text".'),
         text: z
@@ -94,6 +156,11 @@ export function registerWriteTools(server: McpServer, client: WacrmClient): void
           ),
         filename: z.string().optional().describe('File name for a "document" send.'),
         template: templateSchema.optional(),
+        interactive_payload: interactivePayloadSchema
+          .optional()
+          .describe(
+            'Interactive payload (required when type is "interactive"): { kind: "buttons", body, buttons } or { kind: "list", body, button_label, sections }.',
+          ),
         reply_to_message_id: z
           .string()
           .optional()

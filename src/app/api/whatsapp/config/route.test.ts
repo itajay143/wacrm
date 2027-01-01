@@ -149,7 +149,11 @@ const meta = vi.hoisted(() => ({
 vi.mock('@/lib/whatsapp/meta-api', () => meta)
 
 import { DELETE, GET, PATCH, POST } from './route'
-import { __resetRateLimitForTests } from '@/lib/rate-limit'
+import {
+  __resetRateLimitForTests,
+  checkRateLimit,
+  RATE_LIMITS,
+} from '@/lib/rate-limit'
 
 function saveConfig(overrides: Record<string, unknown> = {}) {
   return POST(
@@ -342,6 +346,18 @@ describe('DELETE /api/whatsapp/config', () => {
 
     expect(res.status).toBe(200)
     expect(sessionUpdates).toEqual([{ status: 'disconnected' }])
+  })
+
+  it('rate-limits repeated admin deletes', async () => {
+    storedConfig = STORED_CONFIG
+    for (let i = 0; i < RATE_LIMITS.whatsappAdmin.limit; i++) {
+      checkRateLimit('whatsapp-admin:user-1', RATE_LIMITS.whatsappAdmin)
+    }
+
+    const res = await DELETE()
+
+    expect(res.status).toBe(429)
+    expect(configDeletes).toBe(0)
   })
 })
 

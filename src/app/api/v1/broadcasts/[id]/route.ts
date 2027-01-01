@@ -1,6 +1,6 @@
 // ============================================================
 // GET /api/v1/broadcasts/{id} — broadcast status + counts
-// (scope: broadcasts:send).
+// (scopes: broadcasts:read or broadcasts:send).
 //
 // Poll this after POST /api/v1/broadcasts to watch the fan-out
 // progress. `status` moves 'sending' → 'sent'; the delivered/read
@@ -17,7 +17,10 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const ctx = await requireApiKey(request, 'broadcasts:send');
+    const ctx = await requireApiKey(request, [
+      'broadcasts:read',
+      'broadcasts:send',
+    ]);
     const { id } = await params;
     if (!isUuid(id)) return fail('not_found', 'Broadcast not found', 404);
 

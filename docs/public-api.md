@@ -54,6 +54,7 @@ it. Grant the minimum.
 | `contacts:read`      | List and read contacts                   |
 | `contacts:write`     | Create and update contacts               |
 | `conversations:read` | List and read conversations              |
+| `broadcasts:read`    | Read broadcast status and delivery counts |
 | `broadcasts:send`    | Launch broadcast campaigns               |
 | `webhooks:manage`    | Register and manage outbound webhooks    |
 
@@ -79,7 +80,7 @@ may be reworded.
 | ------ | -------------- | ------------------------------------------------ |
 | 401    | `unauthorized` | Missing / malformed / unknown / revoked / expired key |
 | 403    | `forbidden`    | Valid key, but missing the required scope        |
-| 429    | `rate_limited` | Per-key rate limit exceeded                      |
+| 429    | `rate_limited` | Per-key or per-IP rate limit exceeded            |
 | 400    | `bad_request`  | Malformed input                                  |
 | 404    | `not_found`    | No such resource                                 |
 | 500    | `internal`     | Server error                                     |
@@ -87,8 +88,15 @@ may be reworded.
 
 ## Rate limits
 
-Requests are limited **per key**: **120 requests per minute**. On a
-`429`, these headers tell you when to retry:
+Requests are limited **per key**: **120 requests per minute**. Before
+a key is looked up, requests are also limited **per caller IP** at
+**300 requests per minute** — including malformed or unknown keys — so
+key probing can't hammer the key store. The caller IP is read from the
+header named by `TRUSTED_CLIENT_IP_HEADER` (see
+[docker.md](./docker.md#client-ip-behind-a-reverse-proxy)); when that
+variable is unset, all callers share one `unknown` bucket.
+
+On a `429`, these headers tell you when to retry:
 
 - `Retry-After` — seconds until the window resets
 - `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`
@@ -171,6 +179,45 @@ locally stored for WhatsApp Web accounts; see [Providers](#providers)):
   "reply_to_message_id": "<uuid>"   // optional; must be in the same conversation
 }
 ```
+
+`params` may instead be a structured object for templates with header
+or button values (all fields optional):
+
+```jsonc
+"params": {
+  "body": ["A123", "Friday"],          // body variables, in order
+  "headerText": "Order update",        // text-header variable
+  "headerMediaUrl": "https://…",       // header media override
+  "headerMediaId": "…",                // or a provider media id
+  "buttonParams": { "0": "Confirm" }   // per-button values keyed by index
+}
+```
+
+For `type: "interactive"`, pass an `interactive_payload` of reply
+buttons (1–3 buttons, title ≤ 20 chars) or a list (1–10 sections, at
+most 10 rows total, row title ≤ 24 chars, description ≤ 72 chars):
+
+```jsonc
+{
+  "to": "+14155550123",
+  "type": "interactive",
+  "interactive_payload": {
+    "kind": "buttons",
+    "body": "Confirm your order?",
+    "header": "Order update",              // optional
+    "footer": "Acme",                      // optional
+    "buttons": [
+      { "id": "yes", "title": "Yes" },
+      { "id": "no", "title": "No" }
+    ]
+  }
+}
+```
+
+A list payload uses `kind: "list"`, `button_label`, and `sections` (each
+with optional `title` and `rows` of `{ id, title, description? }`). A
+malformed `reply_to_message_id` is rejected with `400 bad_request`
+before the contact or conversation is created.
 
 Response (201):
 
@@ -332,7 +379,8 @@ exist in the account's local library (`template_not_found` 400;
 
 ### `GET /api/v1/broadcasts/{id}`
 
-Broadcast status + counts. Scope: `broadcasts:send`. `status` moves
+Broadcast status + counts. Scope: `broadcasts:read` (or
+`broadcasts:send`, so a launch key can poll its own campaigns). `status` moves
 `sending` → `sent`; `delivered_count` / `read_count` keep climbing as
 delivery receipts arrive (Meta webhooks for Cloud API accounts, the
 worker's receipt events for WhatsApp Web accounts). `404` for another

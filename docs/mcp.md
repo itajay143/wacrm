@@ -58,8 +58,10 @@ data or send messages, add `"WACRM_ENABLE_WRITES": "true"` (and
 ## What it exposes
 
 - **Reads (always on):** `whoami`, contacts (list/get), conversations
-  (list/get), messages (list), broadcast status.
-- **Writes (opt-in):** send a message, create/update a contact.
+  (list/get), messages (list), broadcast status (`broadcasts:read` or
+  `broadcasts:send`).
+- **Writes (opt-in):** send a message (text, template, media, or
+  interactive buttons/list), create/update a contact.
 - **Broadcasts (opt-in):** launch a template broadcast — requires an
   explicit `confirm` and is marked destructive.
 

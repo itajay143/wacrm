@@ -42,6 +42,15 @@ export class ContactError extends Error {
   }
 }
 
+/** Map a ContactError's HTTP status to the public API wire code. */
+export function contactErrorCode(
+  err: ContactError
+): 'bad_request' | 'not_found' | 'internal' {
+  if (err.status === 400) return 'bad_request';
+  if (err.status === 404) return 'not_found';
+  return 'internal';
+}
+
 type RawTagJoin = { tags: { id: string; name: string; color: string } | null };
 
 /** Flatten a `CONTACT_SELECT` row into the public contact shape. */

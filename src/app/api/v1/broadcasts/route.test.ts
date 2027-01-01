@@ -129,7 +129,11 @@ describe('POST /api/v1/broadcasts', () => {
       const res = await POST(request(validBody));
       expect(res.status).toBe(202);
       await expect(mocks.afterCallbacks[0]()).resolves.toBeUndefined();
-      expect(mocks.finalizeBroadcastStatus).toHaveBeenCalledWith(mocks.supabase, 'b1');
+      expect(mocks.finalizeBroadcastStatus).toHaveBeenCalledWith(
+        mocks.supabase,
+        'account-1',
+        'b1'
+      );
     } finally {
       errorSpy.mockRestore();
     }

@@ -60,7 +60,7 @@ export async function POST(request: Request, { params }: RouteContext) {
     // leaving it in `sending` forever waiting for a worker row that
     // will never exist.
     if (result.enqueued + result.requeued === 0 && result.skipped === 0) {
-      await finalizeBroadcastStatus(db, id).catch((err) => {
+      await finalizeBroadcastStatus(db, accountId, id).catch((err) => {
         console.error(
           'Error finalizing broadcast after empty enqueue:',
           err instanceof Error ? err.message : err,

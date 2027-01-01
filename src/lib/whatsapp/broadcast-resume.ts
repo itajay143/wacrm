@@ -304,7 +304,7 @@ export async function planBroadcastResume(
   if (slice.length === 0 && remaining === 0) {
     // Every in-scope row was unsendable and just stamped failed; settle
     // the broadcast instead of leaving it in `sending` forever.
-    await finalizeBroadcastStatus(db, broadcastId);
+    await finalizeBroadcastStatus(db, accountId, broadcastId);
     throw new BroadcastError(
       'nothing_to_resume',
       scope === 'failed'

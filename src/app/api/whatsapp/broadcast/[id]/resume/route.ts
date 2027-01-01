@@ -53,12 +53,14 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   let claimedId: string | null = null;
+  let accountIdForCleanup: string | null = null;
 
   try {
     // Same gate as the batch send endpoint: running a broadcast is a
     // write, and viewers are read-only. Resuming is no different — it
     // puts real messages on real phones.
     const { supabase, accountId, userId } = await requireRole('agent');
+    accountIdForCleanup = accountId;
 
     const limit = checkRateLimit(
       `broadcast-resume:${userId}`,
@@ -118,7 +120,7 @@ export async function POST(
       await markBroadcastSending(supabase, id);
       const queued = enqueued.enqueued + enqueued.requeued;
       if (queued === 0 && enqueued.skipped === 0) {
-        await finalizeBroadcastStatus(admin, id).catch(() => {});
+        await finalizeBroadcastStatus(admin, accountId, id).catch(() => {});
       }
       claimedId = null;
       await releaseBroadcastDelivery(admin, id).catch(() => {});
@@ -153,7 +155,7 @@ export async function POST(
           err instanceof Error ? err.message : err
         );
         // Don't leave it mid-flight — settle whatever did land.
-        await finalizeBroadcastStatus(admin, id).catch(() => {});
+        await finalizeBroadcastStatus(admin, accountId, id).catch(() => {});
       } finally {
         await releaseBroadcastDelivery(admin, id);
       }
@@ -183,8 +185,16 @@ export async function POST(
       // Planning stamped every in-scope recipient failed (no phone /
       // WhatsApp address) and refused — settle the broadcast so it does
       // not stay stuck in `sending` with no worker queue rows.
-      if (error.code === 'nothing_to_resume' && claimedId) {
-        await finalizeBroadcastStatus(supabaseAdmin(), claimedId).catch(() => {});
+      if (
+        error.code === 'nothing_to_resume' &&
+        claimedId &&
+        accountIdForCleanup
+      ) {
+        await finalizeBroadcastStatus(
+          supabaseAdmin(),
+          accountIdForCleanup,
+          claimedId
+        ).catch(() => {});
       }
       return NextResponse.json(
         { error: error.message, code: error.code },

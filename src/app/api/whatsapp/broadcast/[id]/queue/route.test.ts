@@ -144,6 +144,7 @@ describe('POST /api/whatsapp/broadcast/[id]/queue', () => {
     expect(res.status).toBe(202);
     expect(h.finalizeBroadcastStatus).toHaveBeenCalledWith(
       expect.anything(),
+      'acct-1',
       'bc-1',
     );
   });

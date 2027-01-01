@@ -599,7 +599,7 @@ export async function enqueuePendingBroadcastRecipients(
   // just drained the last pending recipients, and with no queue rows the
   // worker will never finalize this broadcast.
   if (slice.length === 0 && remaining === 0) {
-    await finalizeBroadcastStatus(db, params.broadcastId);
+    await finalizeBroadcastStatus(db, params.accountId, params.broadcastId);
     return {
       broadcastId: params.broadcastId,
       enqueued: 0,
@@ -625,7 +625,7 @@ export async function enqueuePendingBroadcastRecipients(
     result.skipped === 0 &&
     remaining === 0
   ) {
-    await finalizeBroadcastStatus(db, params.broadcastId);
+    await finalizeBroadcastStatus(db, params.accountId, params.broadcastId);
   }
 
   return {

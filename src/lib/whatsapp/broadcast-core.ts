@@ -484,7 +484,7 @@ export async function deliverBroadcast(
       result.enqueued + result.requeued === 0 &&
       result.skipped === 0
     ) {
-      await finalizeBroadcastStatus(db, plan.broadcastId);
+      await finalizeBroadcastStatus(db, plan.accountId, plan.broadcastId);
     }
     return;
   }
@@ -553,7 +553,7 @@ export async function deliverBroadcast(
     }
   }
 
-  await finalizeBroadcastStatus(db, plan.broadcastId);
+  await finalizeBroadcastStatus(db, plan.accountId, plan.broadcastId);
 }
 
 export { finalizeBroadcastStatus };

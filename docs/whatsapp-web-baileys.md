@@ -113,11 +113,16 @@ replica only** (with a startup warning and a DB lease).
   - `075_whatsapp_provider.sql` — `whatsapp_config.provider` (`cloud_api`
     default until `094_whatsapp_provider_default.sql` flips it to
     `baileys`; CHECK still allows both), Meta-only columns nullable,
-    partial unique index on `phone_number_id`, member `SELECT (provider)`
-    grant.
+    partial unique index on `phone_number_id` (the Meta-only columns and
+    index are dropped by `095_whatsapp_cloud_api_schema_drop.sql` on the
+    Step 5 schema-drop branch), member `SELECT (provider)` grant.
   - `094_whatsapp_provider_default.sql` — flips the defaults of
     `whatsapp_config.provider` and `messages.provider` to `baileys`
     (existing rows are converted by `npm run migrate:cloud-api-data`).
+  - `091_whatsapp_cloud_api_schema_drop.sql` (schema-drop branch only) —
+    drops the Meta-only columns/indexes/status CHECK and sets
+    `message_templates.status` DEFAULT `APPROVED` and `source` DEFAULT
+    `local`.
   - `076_whatsapp_sessions.sql` — `whatsapp_sessions` (safe connection
     state, no QR/credentials) plus lease RPCs
     `claim_whatsapp_session`, `renew_whatsapp_session_lease`,
@@ -501,11 +506,13 @@ lease lost to another worker stops the local session.
 - **Local templates.** For `baileys` accounts the template library is
   local: `POST /api/whatsapp/templates/submit` validates against the
   product limits (no Meta review-only fields), inserts
-  `source = 'local'`, `status = 'APPROVED'`, `meta_template_id = null`
-  and never calls Meta; `PATCH`/`DELETE` edit the local row. The table,
-  picker, broadcast/automation/flow/API/MCP contracts and
+  `source = 'local'`, `status = 'APPROVED'` and never calls Meta;
+  `PATCH`/`DELETE` edit the local row. The table, picker,
+  broadcast/automation/flow/API/MCP contracts and
   `UNIQUE(account_id, name, language)` are unchanged. The Meta
-  submit/sync/approval lifecycle is removed.
+  submit/sync/approval lifecycle is removed (and `091` on the schema-drop
+  branch drops the Meta lifecycle columns and defaults `source` to
+  `local`).
 - **Renderer.** `template-render.ts` turns a template row + params into
   media/text/buttons parts: header text/media, substituted body,
   footer, quick-reply buttons native when they fit the interactive

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
+  assertPreSchemaDropSchema,
   buildRollbackSql,
   classifyTemplateRow,
   extractLegacyMediaId,
@@ -27,6 +28,20 @@ const BASE_ROW = {
   header_handle: 'h-handle',
   sample_values: { body: ['Ann'] },
 }
+
+describe('assertPreSchemaDropSchema', () => {
+  it('allows the pre-091 schema with the Meta-only columns present', async () => {
+    const client = { query: vi.fn(async () => ({ rows: [{ n: 2 }] })) }
+    await expect(assertPreSchemaDropSchema(client)).resolves.toBeUndefined()
+  })
+
+  it('refuses a post-091 database with a clear message', async () => {
+    const client = { query: vi.fn(async () => ({ rows: [{ n: 0 }] })) }
+    await expect(assertPreSchemaDropSchema(client)).rejects.toThrow(
+      /already been applied/,
+    )
+  })
+})
 
 describe('parseArgs', () => {
   it('defaults to dry-run', () => {

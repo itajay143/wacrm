@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  assertPreSchemaDropSchema,
   backfillLegacyMedia,
   buildLegacyMediaPath,
   buildMediaRollbackSql,
@@ -9,6 +10,20 @@ import {
   parseArgs,
   summarizeBackfill,
 } from './backfill-legacy-media.mts'
+
+describe('assertPreSchemaDropSchema', () => {
+  it('allows the pre-091 schema with the access token column present', async () => {
+    const db = { query: vi.fn(async () => ({ rows: [{ n: 1 }] })) }
+    await expect(assertPreSchemaDropSchema(db)).resolves.toBeUndefined()
+  })
+
+  it('refuses a post-091 database with a clear message', async () => {
+    const db = { query: vi.fn(async () => ({ rows: [{ n: 0 }] })) }
+    await expect(assertPreSchemaDropSchema(db)).rejects.toThrow(
+      /already been applied/,
+    )
+  })
+})
 
 describe('parseArgs', () => {
   it('defaults to dry-run and parses flags', () => {

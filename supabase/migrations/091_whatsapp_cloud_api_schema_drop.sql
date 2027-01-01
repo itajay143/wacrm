@@ -25,10 +25,10 @@
 --     sample_values, last_submitted_at (+ meta index and the Meta
 --     status CHECK constraint)
 --
--- Also sets message_templates.status DEFAULT 'APPROVED' (local
--- templates are active immediately; the Meta review states are gone).
--- `source` keeps its 'meta' | 'local' CHECK so archived legacy rows
--- stay readable.
+-- Also sets message_templates.status DEFAULT 'APPROVED' and
+-- message_templates.source DEFAULT 'local' (local templates are active
+-- immediately; the Meta review states are gone). `source` keeps its
+-- 'meta' | 'local' CHECK so archived legacy rows stay readable.
 --
 -- The guard below fails loudly instead of stranding accounts if the
 -- data migration was skipped.
@@ -87,6 +87,13 @@ ALTER TABLE public.message_templates
 ALTER TABLE public.message_templates
   ALTER COLUMN status SET DEFAULT 'APPROVED';
 
+ALTER TABLE public.message_templates
+  ALTER COLUMN source SET DEFAULT 'local';
+
 COMMENT ON COLUMN public.message_templates.status IS
   'Template status. Local templates are APPROVED immediately; archived '
   'legacy Meta rows are kept as DISABLED.';
+
+COMMENT ON COLUMN public.message_templates.source IS
+  'Template origin. New rows default to local; archived legacy Meta '
+  'rows keep source = meta and status = DISABLED.';

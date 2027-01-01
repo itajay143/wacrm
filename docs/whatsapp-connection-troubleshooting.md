@@ -104,10 +104,14 @@ Files over the 16 MB bucket cap are not stored. See the
 [wiring status](./whatsapp-web-baileys.md#wiring-status-phases-16-complete).
 
 Historical Cloud API messages may still point at
-`/api/whatsapp/media/<mediaId>`. Those load through the read-only compat
-proxy only while the account still has a Meta access token; run
-`npm run migrate:legacy-media -- --apply` to copy still-reachable files
-into `chat-media`.
+`/api/whatsapp/media/<mediaId>`. On the removal branch those load
+through the read-only compat proxy only while the account still has a
+Meta access token; run `npm run migrate:legacy-media -- --apply` before
+applying the Step 5 schema drop (`091`) to copy still-reachable files
+into `chat-media`. On the schema-drop branch `091` deletes the compat
+route/module and drops the Meta token column, so any remaining legacy
+pointers show as unavailable (404) and the backfill script refuses to
+run once `091` has been applied.
 
 ## Where the Baileys mapping lives
 

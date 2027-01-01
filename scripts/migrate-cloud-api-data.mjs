@@ -25,6 +25,11 @@
  * before/after row-count verification; nothing is deleted or dropped.
  * Re-running is a no-op (idempotent).
  *
+ * Pre-Step-5 only: the script needs the Meta-only columns dropped by
+ * `091_whatsapp_cloud_api_schema_drop.sql`. If that schema drop has
+ * already been applied it exits with a clear "already past Step 5"
+ * error instead of failing on missing columns.
+ *
  * Usage:
  *   node scripts/migrate-cloud-api-data.mjs [--apply] [--json]
  *        [--db-url=<postgres url>] [--rollback-file=<path>]
@@ -38,6 +43,26 @@ import pg from 'pg'
 
 const LEGACY_MEDIA_PREFIX = '/api/whatsapp/media/'
 const MEDIA_RETENTION_DAYS = 30
+
+/**
+ * Refuse to run once the Step 5 schema drop (091) has removed the
+ * Meta-only columns this pre-091 migration reads. Keeps post-Step-5
+ * operator runs from failing with raw "column does not exist" SQL.
+ */
+export async function assertPreSchemaDropSchema(client) {
+  const { rows } = await client.query(`
+    SELECT COUNT(*)::int AS n
+      FROM information_schema.columns
+     WHERE table_schema = 'public'
+       AND table_name = 'whatsapp_config'
+       AND column_name IN ('access_token', 'mirror_inbound_media')
+  `)
+  if (!rows?.[0] || Number(rows[0].n) < 2) {
+    throw new Error(
+      'Step 5 schema drop (091_whatsapp_cloud_api_schema_drop.sql) has already been applied — migrate:cloud-api-data is a pre-Step-5 script; nothing to migrate.',
+    )
+  }
+}
 
 export function parseArgs(argv) {
   const options = {
@@ -489,6 +514,7 @@ function redactDbUrl(url) {
 }
 
 export async function runMigration({ client, apply, nowMs = Date.now() }) {
+  await assertPreSchemaDropSchema(client)
   await client.query('BEGIN')
   try {
     const beforeCounts = await tableCounts(client)

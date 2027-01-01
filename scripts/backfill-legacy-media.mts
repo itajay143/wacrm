@@ -17,7 +17,12 @@
  *
  * Safe by default: without `--apply` it only reports what would be
  * backfilled (counts per account, fresh vs likely expired, token
- * decryptability) and makes no network or storage calls.
+ * presence) and makes no network or storage calls.
+ *
+ * Pre-Step-5 only: the script needs `whatsapp_config.access_token`,
+ * which `091_whatsapp_cloud_api_schema_drop.sql` drops. If that schema
+ * drop has already been applied it exits with a clear "already past
+ * Step 5" error instead of failing on missing columns.
  *
  * Idempotent: rewritten rows no longer match the legacy prefix, and
  * uploads use a stable path with upsert so a retried run overwrites
@@ -38,6 +43,31 @@ import pg from 'pg'
 import { createClient } from '@supabase/supabase-js'
 import { decrypt } from '../src/lib/whatsapp/encryption.ts'
 import { mediaProxyUrl } from '../src/lib/storage/media-ref.ts'
+
+/**
+ * Refuse to run once the Step 5 schema drop (091) has removed the Meta
+ * access token column this pre-091 backfill needs. Keeps post-Step-5
+ * operator runs from failing with raw "column does not exist" SQL.
+ */
+export async function assertPreSchemaDropSchema(db: {
+  query: (
+    text: string,
+    values?: unknown[],
+  ) => Promise<{ rows: Record<string, unknown>[] }>
+}): Promise<void> {
+  const { rows } = await db.query(`
+    SELECT COUNT(*)::int AS n
+      FROM information_schema.columns
+     WHERE table_schema = 'public'
+       AND table_name = 'whatsapp_config'
+       AND column_name = 'access_token'
+  `)
+  if (!rows?.[0] || Number(rows[0].n) === 0) {
+    throw new Error(
+      'Step 5 schema drop (091_whatsapp_cloud_api_schema_drop.sql) has already been applied — migrate:legacy-media is a pre-Step-5 script; nothing to backfill.',
+    )
+  }
+}
 
 // Legacy Meta Graph API media helpers. They lived in
 // src/lib/whatsapp/legacy-meta-media.ts (deleted with the compat proxy
@@ -804,6 +834,9 @@ async function main(): Promise<number> {
   const client = new pg.Client({ connectionString: dbUrl })
   await client.connect()
   try {
+    await assertPreSchemaDropSchema({
+      query: (text, values) => client.query(text, values),
+    })
     const storage = options.apply
       ? createClient(
           requiredEnv('NEXT_PUBLIC_SUPABASE_URL'),

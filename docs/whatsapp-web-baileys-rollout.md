@@ -200,6 +200,7 @@ additive and idempotent:
 | `092_dashboard_overview_cancelled_and_setup.sql` | `dashboard_overview`: broadcast delivered/read KPIs include `cancelled` campaigns; `setup.whatsappConnected` is provider-aware (Baileys session vs Cloud API config status) | 20 |
 | `093_message_template_header_text.sql` | `messages.template_header_text` — resolved text-header content of an outbound template send for the Inbox bubble | 20 |
 | `094_whatsapp_provider_default.sql` | Cloud API removal branch: flips `whatsapp_config.provider` and `messages.provider` defaults to `baileys` (no existing row is rewritten) | 16 |
+| `095_whatsapp_cloud_api_schema_drop.sql` | Step 5 schema-drop branch only: drops Meta-only columns/indexes/status CHECK, sets `message_templates.status` DEFAULT `APPROVED` and `source` DEFAULT `local` (guarded against unmigrated rows) | 16 (Step 5) |
 
 Apply with the Supabase CLI (`supabase db push`) or your normal
 migration pipeline. Verify with the harness (`db.provider_columns`,

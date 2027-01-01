@@ -483,16 +483,17 @@ BEGIN
       'idx_contacts_account_wa_lid (partial UNIQUE) is missing — migration 081 did not apply';
   END IF;
 
-  -- 079: local templates + provider-aware 24h guardrail.
+  -- 079/091: local templates + provider-aware 24h guardrail (091 flips
+  -- the source default to local while keeping the CHECK for archived rows).
   IF NOT EXISTS (
     SELECT 1 FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'message_templates'
       AND column_name = 'source'
       AND is_nullable = 'NO'
-      AND column_default = '''meta''::text'
+      AND column_default = '''local''::text'
   ) THEN
     RAISE EXCEPTION
-      'message_templates.source is missing or not NOT NULL DEFAULT meta — migration 079 did not apply';
+      'message_templates.source is missing or not NOT NULL DEFAULT local — migration 091 did not apply';
   END IF;
   IF coalesce(pg_get_constraintdef(
        (SELECT oid FROM pg_constraint
@@ -799,6 +800,15 @@ BEGIN
   ) THEN
     RAISE EXCEPTION
       'message_templates.status is not DEFAULT APPROVED — migration 091 did not apply';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'message_templates'
+      AND column_name = 'source'
+      AND column_default = '''local''::text'
+  ) THEN
+    RAISE EXCEPTION
+      'message_templates.source is not DEFAULT local — migration 091 did not apply';
   END IF;
 
   -- 086: contact identity map (aliases, LID↔PN mappings, merge RPC).

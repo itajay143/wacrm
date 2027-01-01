@@ -2,10 +2,11 @@
 
 The repo ships a multi-stage `Dockerfile` (Next.js standalone output,
 runs as a non-root user) and a `docker-compose.yml` with an `app`
-service plus an optional internal `worker` service for the WhatsApp Web
-(Baileys) provider. Supabase is external — point the app at your hosted
-(or self-hosted) Supabase project via env vars; no database container
-is included.
+service plus an internal `worker` service for the WhatsApp Web (Baileys)
+provider. Cloud API accounts need only `app`; the `worker` service is
+internal-only and can be left running unused. Supabase is external —
+point the app at your hosted (or self-hosted) Supabase project via env
+vars; no database container is included.
 
 ## Quick start
 
@@ -52,6 +53,12 @@ is included.
   not restart an unhealthy container on its own.
 - Point a reverse proxy health check (for example Caddy's
   `health_uri /api/health`) or an uptime monitor at the same path.
+- The WhatsApp Web worker has its own internal `GET /health` endpoint
+  (on `WHATSAPP_WORKER_PORT`, default 3100, never published). It
+  requires the shared `WHATSAPP_WORKER_SECRET` and returns the worker
+  id, auth-store backend, session count and uptime. The Compose
+  healthcheck calls it with the secret; `docker compose ps` shows the
+  `worker` container as `healthy` only when the worker can answer.
 
 ## Build-time vs runtime variables
 
@@ -75,7 +82,9 @@ is included.
 repository (`Dockerfile` target `worker`, entrypoint
 `node dist/worker/index.mjs`). It owns one long-lived Baileys socket per
 account on the `baileys` provider, holds sessions across app deploys and
-talks to the app over the internal Compose network only.
+talks to the app over the internal Compose network only. See
+[WhatsApp Web (Baileys) provider](./whatsapp-web-baileys.md) for the
+full operator guide.
 
 - **Internal only** — the service publishes no ports. It listens on
   `0.0.0.0:3100` inside the Compose network; the app reaches it at
@@ -83,32 +92,58 @@ talks to the app over the internal Compose network only.
   default). Never add a `ports:` mapping for it.
 - **Shared secret** — every call in both directions carries
   `WHATSAPP_WORKER_SECRET` (min 16 characters) as a Bearer token. Set it
-  in `.env.local`; both services read the same file.
+  in `.env.local`; both services read the same file. The worker refuses
+  to start without it and the app's internal endpoints reject calls
+  that do not carry it.
 - **Event callbacks** — the worker posts normalized inbound events to
   `WHATSAPP_APP_URL` (Compose defaults it to `http://app:3000`) at
   `/api/internal/whatsapp/events`. The `worker` service waits for the
   app healthcheck before starting.
 - **Auth state** — set `SUPABASE_DB_URL` in `.env.local` to use
   Baileys' official Postgres auth store in the `whatsapp_auth` schema
-  (migration 077 creates the schema and `wacrm_worker` role). Without a
-  direct database URL the worker falls back to the encrypted Supabase
-  tables using `ENCRYPTION_KEY` / `ENCRYPTION_KEYS`. The worker refuses
-  to boot when neither is configured.
+  (migration 077 creates the schema and `wacrm_worker` role; override
+  the schema name with `WHATSAPP_AUTH_SCHEMA`). Without a direct
+  database URL the worker falls back to the encrypted Supabase tables
+  `whatsapp_auth_creds` / `whatsapp_auth_keys` using `ENCRYPTION_KEY` /
+  `ENCRYPTION_KEYS`. The worker refuses to boot when neither is
+  configured.
+- **Pacing** — `WHATSAPP_SEND_RATE_PER_SEC` (default `1`) and
+  `WHATSAPP_SEND_BURST` (default `3`) bound the per-account outbound
+  queue. Broadcasts for Baileys accounts are queued and paced by the
+  worker.
 - **Healthcheck** — Compose calls `GET /health` on `127.0.0.1:3100`
   with the shared secret; `docker compose ps` shows the worker
-  unhealthy if it cannot answer.
+  unhealthy if it cannot answer. The endpoint returns the worker id,
+  auth-store backend, session count and uptime — never credentials or
+  the pairing QR.
 - **Single instance** — run one worker replica. A database lease in
-  `whatsapp_sessions` stops two workers from owning the same account
-  (the loser logs a conflict warning), but replicas only add contention.
+  `whatsapp_sessions` (`WHATSAPP_SESSION_LEASE_SECONDS`, default `90`)
+  stops two workers from owning the same account (the loser logs a
+  conflict warning), but replicas only add contention. On SIGTERM the
+  worker closes sockets without logging out and releases its leases, so
+  the next start reconnects without a new QR.
 - **Logs** — `docker compose logs -f worker`. Logs are structured JSON;
   the logger redacts credential-like keys and never prints the pairing
   QR or message bodies. Use `WHATSAPP_WORKER_LOG_LEVEL=debug` only
   while troubleshooting.
-- **Embedded alternative** — hosts that cannot run a second container
-  can set `ENABLE_EMBEDDED_WHATSAPP_WORKER=true` on the app instead. It
-  starts the same runtime inside the Next.js server on
-  `127.0.0.1:WHATSAPP_WORKER_PORT`, requires **one app replica only**,
-  and is not needed when the `worker` service runs.
+
+### Embedded mode (single-process hosts)
+
+Hosts that cannot run a second container can set
+`ENABLE_EMBEDDED_WHATSAPP_WORKER=true` on the app instead. It starts the
+same runtime inside the Next.js server process via `instrumentation.ts`:
+
+- **Single replica only.** The embedded worker logs a loud warning on
+  startup; a second app instance would race for the same account lease
+  (and keep retrying), so scale-out deployments must use the dedicated
+  `worker` service instead.
+- **No `WHATSAPP_APP_URL` needed.** Inbound events go straight to the
+  shared inbound pipeline in-process; the app calls the embedded
+  internal server at `http://127.0.0.1:${WHATSAPP_WORKER_PORT:-3100}`
+  unless `WHATSAPP_WORKER_URL` is set.
+- **Same requirements:** `WHATSAPP_WORKER_SECRET` and an auth store
+  (`SUPABASE_DB_URL` or `ENCRYPTION_KEY`) are still required.
+- **Do not combine** with the `worker` service for the same account.
 
 Apply migrations `075`–`078` and `080` before starting this version; see
 `docs/whatsapp-web-baileys.md` for the full deployment and manual
@@ -139,7 +174,6 @@ docker run -d --name wacrm-worker --network wacrm-net \
 
 Set `WHATSAPP_WORKER_URL=http://wacrm-worker:3100` on the app and the
 same `WHATSAPP_WORKER_SECRET` on both.
-
 ## Client IP behind a reverse proxy
 
 Per-IP rate limits (for example on invitation links) need the caller's

@@ -234,9 +234,6 @@ export interface WorkerInboundEventsResponse {
   processed: number
 }
 
-/** Header carrying the shared secret on every internal call. */
-export const WORKER_SECRET_HEADER = 'authorization'
-
 export function isSessionStatus(value: unknown): value is SessionStatus {
   return (
     typeof value === 'string' &&
@@ -257,14 +254,5 @@ export function isTerminalSessionStatus(status: SessionStatus): boolean {
     status === 'banned' ||
     status === 'conflict' ||
     status === 'error'
-  )
-}
-
-export function isActiveSessionStatus(status: SessionStatus): boolean {
-  return (
-    status === 'pairing' ||
-    status === 'connecting' ||
-    status === 'connected' ||
-    status === 'reconnecting'
   )
 }

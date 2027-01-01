@@ -1,5 +1,5 @@
 -- ============================================================
--- 085_whatsapp_outbound_queue_links_kinds
+-- 087_whatsapp_outbound_queue_links_kinds
 --
 -- Hardens the Phase 2 outbound queue schema:
 --

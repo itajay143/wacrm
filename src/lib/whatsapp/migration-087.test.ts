@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 
 const read = (rel: string) => readFileSync(join(process.cwd(), rel), 'utf8');
 
-describe('migration 085 — queue links and kinds', () => {
-  const sql = read('supabase/migrations/085_whatsapp_outbound_queue_links_kinds.sql');
+describe('migration 087 — queue links and kinds', () => {
+  const sql = read('supabase/migrations/087_whatsapp_outbound_queue_links_kinds.sql');
 
   it('fails non-terminal rows with unsupported kinds before narrowing the check', () => {
     const failIndex = sql.indexOf("SET status = 'failed'");
@@ -56,7 +56,7 @@ describe('migration 085 — queue links and kinds', () => {
     expect(verify).toContain('idx_broadcasts_id_account');
     expect(verify).toContain('whatsapp_outbound_queue_links_same_account');
     expect(verify).toContain('enforce_whatsapp_outbound_queue_links()');
-    expect(verify).toContain('migration 085 did not apply');
+    expect(verify).toContain('migration 087 did not apply');
 
     const links = read('supabase/ci/cross-account-links-checks.sql');
     expect(links).toContain('unsupported media kind');

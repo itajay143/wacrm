@@ -118,7 +118,7 @@ BEGIN
 END
 $$;
 
--- WhatsApp outbound queue links and kinds (migration 085).
+-- WhatsApp outbound queue links and kinds (migration 087).
 
 INSERT INTO public.contacts (id, user_id, account_id, phone) VALUES
   ('c2000000-0000-4000-8000-0000000000a1', 'a0000000-0000-4000-8000-000000000051', current_setting('ci.account_a')::UUID, '+100000000011'),

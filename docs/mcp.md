@@ -20,14 +20,14 @@ on the official **Meta Cloud API** or on **WhatsApp Web (Baileys)**
 [WhatsApp Web (Baileys)](./whatsapp-web-baileys.md)). In short:
 `whatsapp_message_id` values are opaque provider ids; templates resolve
 from the account's library (Meta-approved for Cloud API accounts,
-locally stored for WhatsApp Web accounts); the 24-hour window is a
-product guardrail for both; and `send_broadcast` on WhatsApp Web
-accounts is queued and paced by the worker, so poll `get_broadcast` for
-progress. Text sends work over WhatsApp Web today; single template,
-media and interactive sends over WhatsApp Web return
-`baileys_unsupported` (501) until the post-merge wiring pass lands, and
-template broadcasts queued for the worker are recorded failed as
-unsupported until that pass renders and dispatches them.
+locally stored for WhatsApp Web accounts — rendered locally by the
+worker); the 24-hour window is a product guardrail for both; and
+`send_broadcast` on WhatsApp Web accounts is queued and paced by the
+worker, so poll `get_broadcast` for progress. Text, template and media
+sends all work over WhatsApp Web; `media_url` accepts a public
+`https://` URL or an `/api/media/...` URL from one of your own
+messages. WhatsApp Web message receipts/status updates reach the same
+API fields and webhooks as Cloud API accounts.
 
 ## Quick start
 

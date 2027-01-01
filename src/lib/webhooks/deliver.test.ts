@@ -7,7 +7,10 @@ vi.mock('@/lib/webhooks/pinned-fetch', () => ({
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 vi.mock('@/lib/whatsapp/encryption', () => ({
-  decrypt: (s: string) => s,
+  decrypt: (s: string) => {
+    if (s === 'undecryptable') throw new Error('bad ciphertext');
+    return s;
+  },
   encrypt: (s: string) => s,
 }));
 
@@ -17,6 +20,7 @@ vi.mock('@/lib/webhooks/ssrf', () => ({
 }));
 
 import { dispatchWebhookEvent, MAX_CONSECUTIVE_FAILURES } from './deliver';
+import { verifySignatureHeader } from './sign';
 import { isDeliverableUrl } from './ssrf';
 
 interface Row {
@@ -136,5 +140,158 @@ describe('dispatchWebhookEvent', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(calls.rpcs).toHaveLength(0);
     expect(calls.updates).toHaveLength(0);
+  });
+
+  it('sends a verifiable signature over the exact payload with the documented envelope and headers', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: { cancel: vi.fn(async () => {}) },
+    } as unknown as Response);
+    vi.stubGlobal('fetch', fetchMock);
+    const calls = emptyCalls();
+    const data = {
+      whatsapp_message_id: '3EB0BAILEYS1',
+      conversation_id: 'conv-1',
+      status: 'read',
+    };
+
+    await dispatchWebhookEvent(
+      makeDb([{ id: 'ep-1', url: 'https://hooks.example.test/wacrm', secret: 'whsec_s1' }], calls),
+      'acct-1',
+      'message.status_updated',
+      data
+    );
+
+    const [, opts] = fetchMock.mock.calls[0];
+    expect(opts.headers['X-Wacrm-Event']).toBe('message.status_updated');
+    expect(opts.headers['X-Wacrm-Webhook-Id']).toBe('ep-1');
+    const payload = JSON.parse(opts.body);
+    expect(payload).toMatchObject({
+      event: 'message.status_updated',
+      account_id: 'acct-1',
+      data,
+    });
+    expect(payload.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(new Date(payload.occurred_at).toISOString()).toBe(payload.occurred_at);
+    const timestamp = Number(/t=(\d+)/.exec(opts.headers['X-Wacrm-Signature'])![1]);
+    expect(
+      verifySignatureHeader(
+        opts.headers['X-Wacrm-Signature'],
+        opts.body,
+        'whsec_s1',
+        timestamp
+      )
+    ).toBe(true);
+    // The response body is released so the socket returns to the pool.
+    expect(fetchMock.mock.calls[0][1]).toBeTruthy();
+    expect(calls.updates[0]).toMatchObject({
+      id: 'ep-1',
+      payload: { failure_count: 0, last_delivery_at: expect.any(String) },
+    });
+  });
+
+  it.each([
+    [
+      'message.received',
+      {
+        conversation_id: 'cv-1',
+        contact_id: 'ct-1',
+        whatsapp_message_id: '3EB0IN1',
+        content_type: 'text',
+        text: 'hello',
+      },
+    ],
+    ['conversation.created', { conversation_id: 'cv-1', contact_id: 'ct-1' }],
+    [
+      'message.status_updated',
+      { whatsapp_message_id: '3EB0OUT1', conversation_id: 'cv-1', status: 'read' },
+    ],
+  ])('delivers %s with the Baileys opaque id payload unchanged', async (event, data) => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 } as Response);
+    vi.stubGlobal('fetch', fetchMock);
+    const calls = emptyCalls();
+
+    await dispatchWebhookEvent(
+      makeDb([{ id: 'ep', url: 'https://hooks.example.test/wacrm', secret: 'whsec_s' }], calls),
+      'acct-1',
+      event as never,
+      data
+    );
+
+    const [, opts] = fetchMock.mock.calls[0];
+    expect(opts.headers['X-Wacrm-Event']).toBe(event);
+    expect(JSON.parse(opts.body)).toMatchObject({ event, account_id: 'acct-1', data });
+  });
+
+  it('isolates endpoints: one failing delivery does not stop another', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 500 } as Response)
+      .mockResolvedValueOnce({ ok: true, status: 204 } as Response);
+    vi.stubGlobal('fetch', fetchMock);
+    const calls = emptyCalls();
+
+    await dispatchWebhookEvent(
+      makeDb(
+        [
+          { id: 'bad', url: 'https://bad.example.test/hook', secret: 's-bad' },
+          { id: 'good', url: 'https://good.example.test/hook', secret: 's-good' },
+        ],
+        calls
+      ),
+      'acct-1',
+      'message.received',
+      { x: 1 }
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(calls.rpcs).toEqual([
+      {
+        name: 'record_webhook_failure',
+        args: { endpoint_id: 'bad', max_failures: MAX_CONSECUTIVE_FAILURES },
+      },
+    ]);
+    expect(calls.updates).toEqual([
+      { id: 'good', payload: { failure_count: 0, last_delivery_at: expect.any(String) } },
+    ]);
+  });
+
+  it('records a failure without fetching when the signing secret cannot be decrypted', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const calls = emptyCalls();
+    try {
+      await dispatchWebhookEvent(
+        makeDb([{ id: 'd', url: 'https://d.example.test/hook', secret: 'undecryptable' }], calls),
+        'acct-1',
+        'message.received',
+        {}
+      );
+    } finally {
+      errorSpy.mockRestore();
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(calls.rpcs[0].name).toBe('record_webhook_failure');
+  });
+
+  it('treats a redirect response as a failure and does not follow it', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 302 } as Response);
+    vi.stubGlobal('fetch', fetchMock);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const calls = emptyCalls();
+    try {
+      await dispatchWebhookEvent(
+        makeDb([{ id: 'r', url: 'https://r.example.test/hook', secret: 's-r' }], calls),
+        'acct-1',
+        'message.received',
+        {}
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
+    expect(fetchMock.mock.calls[0][1].redirect).toBe('manual');
+    expect(calls.rpcs[0].name).toBe('record_webhook_failure');
   });
 });

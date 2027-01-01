@@ -27,6 +27,9 @@ export interface Paginated<T> {
   next_cursor: string | null;
 }
 
+/** Upper bound on one API call so a hung instance can't stall a tool. */
+export const REQUEST_TIMEOUT_MS = 30_000;
+
 export class WacrmClient {
   private readonly baseUrl: string;
   private readonly apiKey: string;
@@ -64,6 +67,7 @@ export class WacrmClient {
         method,
         headers,
         body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (err) {
       throw new WacrmApiError(
@@ -98,8 +102,17 @@ export class WacrmClient {
       throw new WacrmApiError(res.status, code, message);
     }
 
-    const envelope = payload as { data: T; meta?: { next_cursor: string | null } };
-    return { data: envelope.data, meta: envelope.meta };
+    const envelope = payload as
+      | { data?: T; meta?: { next_cursor: string | null } }
+      | undefined;
+    if (!envelope || typeof envelope !== 'object' || !('data' in envelope)) {
+      throw new WacrmApiError(
+        res.status,
+        'internal',
+        'wacrm API returned an unexpected response body',
+      );
+    }
+    return { data: envelope.data as T, meta: envelope.meta };
   }
 
   private async list<T>(

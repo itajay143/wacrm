@@ -12,6 +12,42 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { WacrmClient } from '../client.js';
 import { handle, jsonResult } from './shared.js';
 
+function isValidMediaUrl(value: string): boolean {
+  if (value.startsWith('/api/media/')) {
+    return /^\/api\/media\/[^\s]+$/.test(value);
+  }
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+const mediaUrlSchema = z
+  .string()
+  .refine(isValidMediaUrl, {
+    message:
+      'media_url must be a public https:// URL or an /api/media/... path from one of your own messages',
+  });
+
+const structuredTemplateParamsSchema = z.object({
+  body: z.array(z.string()).optional().describe('Body variable values, in order.'),
+  headerText: z.string().optional().describe('Value for a text-header variable.'),
+  headerMediaUrl: z
+    .string()
+    .optional()
+    .describe('Override the header media URL for this send.'),
+  headerMediaId: z
+    .string()
+    .optional()
+    .describe('Send header media by provider media id.'),
+  buttonParams: z
+    .record(z.string(), z.string())
+    .optional()
+    .describe('Per-button values keyed by button index.'),
+});
+
 const templateSchema = z
   .object({
     name: z
@@ -21,9 +57,16 @@ const templateSchema = z
       ),
     language: z.string().describe('Template language code, e.g. "en_US".'),
     params: z
-      .array(z.string())
+      .union([
+        z.array(z.string()).describe('Positional body variables, in order.'),
+        structuredTemplateParamsSchema.describe(
+          'Structured per-send values: body variables, header text/media and button values.',
+        ),
+      ])
       .optional()
-      .describe('Positional body variables, in order.'),
+      .describe(
+        'Template variables: a positional array of body values, or a structured object with body/headerText/headerMediaUrl/buttonParams.',
+      ),
   })
   .describe('Template payload — required when type is "template".');
 
@@ -33,7 +76,7 @@ export function registerWriteTools(server: McpServer, client: WacrmClient): void
     {
       title: 'Send WhatsApp message',
       description:
-        'Send a WhatsApp message to a phone number (E.164, e.g. +14155550123). The contact and conversation are found-or-created automatically. Use type "text" for a free-form message (only valid inside the 24-hour customer-service window guardrail; Cloud API accounts are rejected outside it), or "template" to send a template from the account\'s library (required to open a new conversation; Meta-approved templates on Cloud API accounts, locally stored templates on WhatsApp Web accounts). Media types (image/video/document/audio) require a media_url. This sends a real message to a real person — confirm the recipient and content with the user before calling.',
+        'Send a WhatsApp message to a phone number (E.164, e.g. +14155550123). The contact and conversation are found-or-created automatically. Use type "text" for a free-form message (only valid inside the 24-hour customer-service window guardrail; Cloud API accounts are rejected outside it), or "template" to send a template from the account\'s library (required to open a new conversation; Meta-approved templates on Cloud API accounts, locally stored templates on WhatsApp Web accounts — rendered locally by the worker). Media types (image/video/document/audio) require a media_url (a public https:// URL, or an /api/media/... URL from one of your own messages). This sends a real message to a real person — confirm the recipient and content with the user before calling.',
       inputSchema: {
         to: z.string().describe('Recipient phone number in E.164 format, e.g. +14155550123.'),
         type: z
@@ -44,11 +87,11 @@ export function registerWriteTools(server: McpServer, client: WacrmClient): void
           .string()
           .optional()
           .describe('Message body for "text", or the caption for a media type.'),
-        media_url: z
-          .string()
-          .url()
+        media_url: mediaUrlSchema
           .optional()
-          .describe('Publicly reachable URL of the media file (required for media types).'),
+          .describe(
+            'Publicly reachable https:// URL of the media file, or an /api/media/... URL from one of your own messages (required for media types).',
+          ),
         filename: z.string().optional().describe('File name for a "document" send.'),
         template: templateSchema.optional(),
         reply_to_message_id: z
@@ -84,12 +127,17 @@ export function registerWriteTools(server: McpServer, client: WacrmClient): void
     {
       title: 'Update contact',
       description:
-        'Update an existing contact. Only the fields you pass are changed. Pass tags (an array of tag names) to replace the contact’s tags entirely.',
+        'Update an existing contact. Only the fields you pass are changed; pass null to clear a field. Pass tags (an array of tag names) to replace the contact’s tags entirely.',
       inputSchema: {
         id: z.string().describe('Contact id.'),
-        name: z.string().optional(),
-        email: z.string().email().optional(),
-        company: z.string().optional(),
+        name: z.string().nullable().optional().describe('New name, or null to clear it.'),
+        email: z
+          .string()
+          .email()
+          .nullable()
+          .optional()
+          .describe('New email, or null to clear it.'),
+        company: z.string().nullable().optional().describe('New company, or null to clear it.'),
         tags: z.array(z.string()).optional().describe('Replaces the contact’s tags.'),
       },
       annotations: { title: 'Update contact', readOnlyHint: false, openWorldHint: true },

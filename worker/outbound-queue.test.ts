@@ -413,6 +413,58 @@ describe('OutboundQueueConsumer lease and tenant safety', () => {
     vi.useRealTimers()
   })
 
+  it('renews leases for every claimed row while an earlier row is still in flight', async () => {
+    vi.useFakeTimers()
+    const rows = [
+      queueRow(),
+      queueRow({
+        id: 'row-2',
+        payload: { to: '+15551230001', text: 'second' },
+      }),
+    ]
+    const ctx = setup({ rows, leaseSeconds: 60 })
+    let resolveFirst!: (value: WorkerSendResult) => void
+    ctx.manager.send.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve
+        })
+    )
+    const poll = ctx.consumer.pollOnce()
+    await vi.advanceTimersByTimeAsync(20_000)
+
+    const renewals = () =>
+      ctx.db.rpcCalls
+        .filter((c) => c.name === 'renew_whatsapp_outbound_queue_lease')
+        .map((c) => c.args.p_id)
+    expect(renewals()).toEqual(
+      expect.arrayContaining(['row-1', 'row-2'])
+    )
+
+    resolveFirst({
+      providerMessageId: 'OUT-1',
+      key: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-1', fromMe: true },
+      timestamp: 1_700_000_200,
+    })
+    await poll
+    expect(completionCalls(ctx.db).map((c) => c.p_id)).toEqual([
+      'row-1',
+      'row-2',
+    ])
+
+    // Completed rows are no longer renewed.
+    const afterCompletion = ctx.db.rpcCalls.filter(
+      (c) => c.name === 'renew_whatsapp_outbound_queue_lease'
+    ).length
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(
+      ctx.db.rpcCalls.filter(
+        (c) => c.name === 'renew_whatsapp_outbound_queue_lease'
+      ).length
+    ).toBe(afterCompletion)
+    vi.useRealTimers()
+  })
+
   it('skips recipient finalization when the completion RPC reports a lost lease', async () => {
     const tables = broadcastTables()
     tables.broadcast_recipients = [tables.broadcast_recipients[0]]

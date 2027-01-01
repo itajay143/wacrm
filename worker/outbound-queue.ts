@@ -487,48 +487,33 @@ export class OutboundQueueConsumer {
       return 0
     }
     const rows = (data ?? []) as OutboundQueueRow[]
-    let processed = 0
-    for (const row of rows) {
-      // Cancelled after claim but before dispatch: never send; finish
-      // the queue row as cancelled (the recipient is already cancelled).
-      if (await this.isBroadcastCancelled(row)) {
-        const completed = await this.complete(row, 'cancelled', {
-          error: 'Broadcast cancelled',
-        })
-        this.logger.info('outbound queue row cancelled with its broadcast', {
-          rowId: row.id,
-          accountId: row.account_id,
-          kind: row.kind,
-          completed,
-        })
-        continue
+    // Renew every claimed row's lease from the moment the batch is
+    // claimed: rows later in the batch wait behind pacing and earlier
+    // sends, and an unrenewed lease can expire and be reclaimed by
+    // another worker (duplicate send). Each timer is cleared before its
+    // row completes so a finished row is never renewed.
+    const renewTimers = new Map<string, ReturnType<typeof setInterval>>()
+    const clearRenewal = (rowId: string) => {
+      const timer = renewTimers.get(rowId)
+      if (timer) {
+        clearInterval(timer)
+        renewTimers.delete(rowId)
       }
-      await this.pacer.acquire(row.account_id)
-      const renewTimer = this.startLeaseRenewal(row)
-      try {
-        const request = await this.buildRequest(row)
-        const result = await this.manager.send(row.account_id, request)
-        clearInterval(renewTimer)
-        const completed = await this.complete(row, 'sent', {
-          result,
-          recipientStatus: 'sent',
-        })
-        processed += 1
-        if (completed) {
-          await this.finalizeBroadcastIfDrained(row)
-        }
-      } catch (err) {
-        clearInterval(renewTimer)
-        const code = err instanceof WorkerError ? err.code : 'internal'
-        const message = formatQueueError(err)
+    }
+    for (const row of rows) {
+      renewTimers.set(row.id, this.startLeaseRenewal(row))
+    }
+    let processed = 0
+    try {
+      for (const row of rows) {
+        // Cancelled after claim but before dispatch: never send; finish
+        // the queue row as cancelled (the recipient is already cancelled).
         if (await this.isBroadcastCancelled(row)) {
-          // The broadcast was cancelled while this row was in flight and
-          // the send failed: keep the row + recipient cancelled instead
-          // of failing/requeueing it.
+          clearRenewal(row.id)
           const completed = await this.complete(row, 'cancelled', {
-            error: message,
+            error: 'Broadcast cancelled',
           })
-          this.logger.info('outbound queue row cancelled after broadcast cancellation', {
+          this.logger.info('outbound queue row cancelled with its broadcast', {
             rowId: row.id,
             accountId: row.account_id,
             kind: row.kind,
@@ -536,56 +521,90 @@ export class OutboundQueueConsumer {
           })
           continue
         }
-        const terminal =
-          TERMINAL_ERROR_CODES.has(code) ||
-          (err instanceof WorkerError && err.retryable === false) ||
-          row.attempts >= row.max_attempts
-        if (code === 'not_connected') {
-          // Session is temporarily disconnected: defer without consuming an
-          // attempt or failing the recipient row; retry with backoff. This
-          // takes precedence over attempt exhaustion — a disconnected
-          // session is not a failure of the message itself.
-          const delay = this.retryDelayMs(row.attempts)
-          const retryAt = new Date(this.now() + delay).toISOString()
-          await this.defer(row, message, retryAt)
-          this.logger.info('outbound queue row deferred until session connects', {
-            rowId: row.id,
-            accountId: row.account_id,
-            kind: row.kind,
-            retryAt,
+        await this.pacer.acquire(row.account_id)
+        try {
+          const request = await this.buildRequest(row)
+          const result = await this.manager.send(row.account_id, request)
+          clearRenewal(row.id)
+          const completed = await this.complete(row, 'sent', {
+            result,
+            recipientStatus: 'sent',
           })
-        } else if (terminal) {
-          const completed = await this.complete(row, 'failed', {
-            error: message,
-            recipientStatus: 'failed',
-          })
+          processed += 1
           if (completed) {
             await this.finalizeBroadcastIfDrained(row)
           }
-          this.logger.warn('outbound queue row failed permanently', {
-            rowId: row.id,
-            accountId: row.account_id,
-            kind: row.kind,
-            code,
-          })
-        } else {
-          const delay = this.retryDelayMs(row.attempts)
-          const retryAt = new Date(this.now() + delay).toISOString()
-          await this.complete(row, 'queued', { error: message, retryAt })
-          if (isRateLimitFailure(err)) {
-            this.pacer.penalize(row.account_id, delay)
+        } catch (err) {
+          clearRenewal(row.id)
+          const code = err instanceof WorkerError ? err.code : 'internal'
+          const message = formatQueueError(err)
+          if (await this.isBroadcastCancelled(row)) {
+            // The broadcast was cancelled while this row was in flight and
+            // the send failed: keep the row + recipient cancelled instead
+            // of failing/requeueing it.
+            const completed = await this.complete(row, 'cancelled', {
+              error: message,
+            })
+            this.logger.info('outbound queue row cancelled after broadcast cancellation', {
+              rowId: row.id,
+              accountId: row.account_id,
+              kind: row.kind,
+              completed,
+            })
+            continue
           }
-          this.logger.info('outbound queue row requeued', {
-            rowId: row.id,
-            accountId: row.account_id,
-            kind: row.kind,
-            attempts: row.attempts,
-            retryAt,
-          })
+          const terminal =
+            TERMINAL_ERROR_CODES.has(code) ||
+            (err instanceof WorkerError && err.retryable === false) ||
+            row.attempts >= row.max_attempts
+          if (code === 'not_connected') {
+            // Session is temporarily disconnected: defer without consuming an
+            // attempt or failing the recipient row; retry with backoff. This
+            // takes precedence over attempt exhaustion — a disconnected
+            // session is not a failure of the message itself.
+            const delay = this.retryDelayMs(row.attempts)
+            const retryAt = new Date(this.now() + delay).toISOString()
+            await this.defer(row, message, retryAt)
+            this.logger.info('outbound queue row deferred until session connects', {
+              rowId: row.id,
+              accountId: row.account_id,
+              kind: row.kind,
+              retryAt,
+            })
+          } else if (terminal) {
+            const completed = await this.complete(row, 'failed', {
+              error: message,
+              recipientStatus: 'failed',
+            })
+            if (completed) {
+              await this.finalizeBroadcastIfDrained(row)
+            }
+            this.logger.warn('outbound queue row failed permanently', {
+              rowId: row.id,
+              accountId: row.account_id,
+              kind: row.kind,
+              code,
+            })
+          } else {
+            const delay = this.retryDelayMs(row.attempts)
+            const retryAt = new Date(this.now() + delay).toISOString()
+            await this.complete(row, 'queued', { error: message, retryAt })
+            if (isRateLimitFailure(err)) {
+              this.pacer.penalize(row.account_id, delay)
+            }
+            this.logger.info('outbound queue row requeued', {
+              rowId: row.id,
+              accountId: row.account_id,
+              kind: row.kind,
+              attempts: row.attempts,
+              retryAt,
+            })
+          }
         }
-      } finally {
-        clearInterval(renewTimer)
       }
+    } finally {
+      for (const timer of renewTimers.values()) clearInterval(timer)
+      renewTimers.clear()
     }
     return processed
   }

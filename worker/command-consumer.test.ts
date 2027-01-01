@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { WorkerError } from './errors'
 import { SessionCommandConsumer, type SessionCommandRow } from './command-consumer'
 import type { SessionManager } from './session-manager'
 import {
@@ -98,6 +99,25 @@ describe('SessionCommandConsumer.runCommand', () => {
     })
   })
 
+  it('leaves a command processing when execution fails with worker_unavailable during shutdown', async () => {
+    const ctx = setup({
+      rpc: (name) => {
+        if (name === 'claim_whatsapp_session_command') return { data: true }
+        return { data: null }
+      },
+    })
+    ctx.manager.connect.mockRejectedValueOnce(
+      new WorkerError('worker_unavailable', 'Worker is shutting down')
+    )
+    await expect(
+      ctx.consumer.runCommand('connect', 'acc-1', 'cmd-1')
+    ).rejects.toMatchObject({ code: 'worker_unavailable' })
+    expect(ctx.db.rpcCalls.map((c) => c.name)).toEqual([
+      'claim_whatsapp_session_command',
+    ])
+    expect(ctx.lines.join('\n')).toContain('left for lease reclaim')
+  })
+
   it('executes without claiming when no command id is supplied', async () => {
     const ctx = setup()
     const snapshot = await ctx.consumer.runCommand('restart', 'acc-1', null)
@@ -118,6 +138,29 @@ describe('SessionCommandConsumer.runCommand', () => {
 })
 
 describe('SessionCommandConsumer.pollOnce', () => {
+  it('leaves commands claimed right before shutdown for lease reclaim', async () => {
+    const rows: SessionCommandRow[] = [
+      { id: 'cmd-1', account_id: 'acc-1', type: 'connect', status: 'claimed' },
+      { id: 'cmd-2', account_id: 'acc-2', type: 'disconnect', status: 'claimed' },
+    ]
+    const ctx = setup({
+      rpc: (name) => {
+        if (name === 'claim_whatsapp_session_commands') return { data: rows }
+        return { data: null }
+      },
+    })
+    ctx.manager.connect.mockRejectedValueOnce(
+      new WorkerError('worker_unavailable', 'Worker is shutting down')
+    )
+    const processed = await ctx.consumer.pollOnce()
+    expect(processed).toBe(1)
+    expect(
+      ctx.db.rpcCalls
+        .filter((c) => c.name === 'complete_whatsapp_session_command')
+        .map((c) => c.args)
+    ).toEqual([{ p_id: 'cmd-2', p_status: 'done', p_error: null }])
+  })
+
   it('executes claimed commands, marks failures and unknown types', async () => {
     const rows: SessionCommandRow[] = [
       { id: 'cmd-1', account_id: 'acc-1', type: 'connect', status: 'claimed' },

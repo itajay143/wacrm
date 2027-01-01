@@ -1350,17 +1350,21 @@ export class SessionManager {
     await Promise.allSettled([...this.locks.values()])
     const entries = [...this.sessions.entries()]
     this.sessions.clear()
-    for (const [accountId, session] of entries) {
-      await session.stop().catch((err) =>
-        this.logger.warn('stopping session failed', { accountId, error: err })
+    // Stop every session in parallel: each stop drains its inbound
+    // chain and event sink for up to ~10 s, so sequential stops would
+    // exceed Compose's 30 s grace period with more than a couple of
+    // accounts.
+    await Promise.allSettled(
+      entries.map(([accountId, session]) =>
+        session.stop().catch((err) =>
+          this.logger.warn('stopping session failed', { accountId, error: err })
+        )
       )
-    }
+    )
     const leased = new Set<string>([
       ...this.ownedLeases,
       ...entries.map(([accountId]) => accountId),
     ])
-    for (const accountId of leased) {
-      await this.releaseLease(accountId)
-    }
+    await Promise.all([...leased].map((accountId) => this.releaseLease(accountId)))
   }
 }

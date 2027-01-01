@@ -1666,7 +1666,6 @@
       "pendingInvites": "{count} {count, plural, =1 {convite pendente} other {convites pendentes}}",
       "manageTemplates": "Gerenciar modelos de mensagem",
       "templatesCount": "{count} {count, plural, =1 {modelo} other {modelos}}",
-      "pendingReview": "{count} em análise",
       "tagsAndFields": "Tags e campos personalizados",
       "tagsCount": "{count} {count, plural, =1 {tag} other {tags}}",
       "fieldsCount": "{count} {count, plural, =1 {campo personalizado} other {campos personalizados}}",
@@ -1799,7 +1798,7 @@
       "newTemplate": "Novo modelo",
       "noTemplates": "Nenhum modelo ainda.",
       "createFirst": "Crie seu primeiro modelo de mensagem para começar.",
-      "editTitle": "Editar aciona uma nova análise da Meta — o status volta para PENDENTE.",
+      "editTitle": "Editar modelo",
       "editLabel": "Editar modelo",
       "edit": "Editar",
       "deleteLocallyAria": "Excluir modelo localmente",
@@ -1946,14 +1945,13 @@
         "updatedAt": "Última atualização",
         "workerUnreachableTitle": "Worker do WhatsApp inacessível",
         "workerUnreachable": "O serviço worker não está acessível. Verifique se o contêiner worker está em execução e se WHATSAPP_WORKER_URL / WHATSAPP_WORKER_SECRET estão configurados.",
-        "workerNotConfiguredTitle": "Worker do WhatsApp não configurado"
+        "workerNotConfiguredTitle": "Worker do WhatsApp não configurado",
+        "cloudApiRemovedTitle": "A API do WhatsApp Cloud foi removida"
       },
       "guardrailTitle": "Aplicar a janela de resposta de 24 horas",
       "guardrailDesc": "Permite apenas respostas livres dentro de 24 horas após a última mensagem do cliente. Depois disso, as respostas exigem um modelo. Desative para permitir que os agentes respondam a qualquer momento.",
       "guardrailUpdated": "Configuração da janela de resposta atualizada",
-      "guardrailUpdateFailed": "Não foi possível atualizar a configuração da janela de resposta",
-      "webMediaTitle": "Mídias recebidas são sempre salvas",
-      "webMediaDesc": "O WhatsApp Web baixa automaticamente imagens, vídeos, áudios e documentos recebidos para o seu armazenamento. A opção de anexos da Cloud API não se aplica."
+      "guardrailUpdateFailed": "Não foi possível atualizar a configuração da janela de resposta"
     },
     "sections": {
       "overview": "Visão geral",
@@ -3005,7 +3003,6 @@
       "noConfig": "Nenhuma configuração do WhatsApp salva ainda. Conecte seu número de WhatsApp para começar.",
       "saveFailed": "Falha ao salvar a configuração",
       "deleteFailed": "Falha ao excluir a configuração",
-      "notMetaProvider": "O diagnóstico de registro da Meta se aplica apenas a contas Cloud API. Esta conta usa WhatsApp Web (Baileys) — gerencie a sessão em Configurações → WhatsApp.",
       "cloudApiRemoved": "A API do WhatsApp Cloud não é mais suportada. Conecte seu número de WhatsApp via WhatsApp Web em Configurações → WhatsApp."
     },
     "media": {
@@ -3036,21 +3033,20 @@
       "notFound": "Modelo não encontrado.",
       "validationFailed": "Falha na validação.",
       "editFailed": "Falha ao editar o modelo.",
-      "deletedLocalFailed": "Excluído na Meta, mas falhou ao excluir localmente: {message}.",
+      "deletedLocalFailed": "Falha ao excluir o modelo: {message}.",
       "deleteFailed": "Falha ao excluir o modelo.",
       "alreadyExists": "Já existe um modelo chamado {name} ({language}) nesta conta. Edite ou reenvie esse modelo em vez de criar um novo.",
       "submitFailed": "Falha ao enviar o modelo."
     },
     "whatsappSession": {
-      "notBaileys": "Esta conta não está no provedor WhatsApp Web (Baileys). Altere o provedor em Configurações → WhatsApp primeiro.",
+      "notBaileys": "Esta conta ainda usa o provedor removido da API do WhatsApp Cloud. Execute npm run migrate:cloud-api-data -- --apply e reconecte esta conta via QR em Configurações → WhatsApp.",
       "notConnected": "A sessão do WhatsApp Web ainda não está conectada.",
       "invalidBody": "O corpo da requisição deve ser JSON válido.",
-      "invalidProvider": "provider deve ser cloud_api ou baileys."
+      "invalidProvider": "provider deve ser baileys."
     },
     "provider": {
       "invalidBody": "Corpo da solicitação inválido — esperava-se que enforce_24h_window fosse true ou false.",
-      "updateFailed": "Falha ao atualizar as configurações do provedor de WhatsApp.",
-      "guardrailLocked": "A janela de 24 horas é sempre aplicada a contas Cloud API."
+      "updateFailed": "Falha ao atualizar as configurações do provedor de WhatsApp."
     }
   }
 }

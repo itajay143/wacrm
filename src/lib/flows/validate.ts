@@ -12,11 +12,11 @@
  *   2. Graph integrity — entry node exists, all next_node_key
  *      references resolve, no unreachable nodes, non-terminal nodes
  *      have an outgoing edge.
- *   3. Meta API limits — button title ≤20 chars, ≤3 buttons per
- *      send_buttons, ≤10 list rows total, ≤24 chars per list row
- *      title. Mirrors the runtime checks inside
- *      `src/lib/whatsapp/meta-api.ts` so save-time and send-time
- *      can never disagree.
+ *   3. WhatsApp interactive limits — button title ≤20 chars, ≤3 buttons
+ *      per send_buttons, ≤10 list rows total, ≤24 chars per list row
+ *      title. Mirrors the runtime checks in shared interactive
+ *      validation / template rendering so save-time and send-time can
+ *      never disagree.
  *
  * Issues carry enough field info that the builder can highlight the
  * exact input that triggered them. Node-scoped issues include
@@ -114,7 +114,7 @@ export function validateFlowForActivation(
     seen.add(n.node_key);
   }
 
-  // Per-node rules (Meta limits + dead-end + edge resolution).
+  // Per-node rules (interactive limits + dead-end + edge resolution).
   for (const n of nodes) {
     issues.push(...validateNode(n, keys));
   }
@@ -381,8 +381,7 @@ function validateNode(
           message: t("sendMediaNeedsFile"),
         });
       }
-      // Caption cap mirrors Meta's interactive body cap; documented as a
-      // hard limit in the WhatsApp Cloud API media-message reference.
+      // Caption cap mirrors the shared WhatsApp interactive body cap.
       if (cfg.caption && cfg.caption.length > INTERACTIVE_LIMITS.bodyMaxLength) {
         issues.push({
           severity: "error",

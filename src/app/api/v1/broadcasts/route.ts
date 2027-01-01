@@ -14,11 +14,9 @@
 //   }
 //
 // The broadcast + its recipient rows are persisted synchronously, then
-// delivery runs in `after()` so the request returns fast. Cloud API
-// accounts fan out inline in that window; WhatsApp Web (Baileys)
-// accounts are enqueued for the worker's paced outbound queue
-// (`deliverBroadcast` picks the branch from the account provider). Poll
-// `GET /api/v1/broadcasts/{id}` for progress.
+// delivery is enqueued for the worker's paced outbound queue (legacy
+// `cloud_api` accounts fail closed). Poll `GET /api/v1/broadcasts/{id}`
+// for progress.
 //
 // Response (202):
 //   { "data": { "broadcast_id", "status": "sending",

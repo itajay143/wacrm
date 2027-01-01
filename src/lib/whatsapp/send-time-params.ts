@@ -1,8 +1,7 @@
 /**
- * Structured per-send template parameter values, shared by every
- * provider. The WhatsApp Web (Baileys) renderer and the Cloud API send
- * components builder both consume the same shape, so the type lives in
- * this provider-neutral module.
+ * Structured per-send template parameter values, shared by the send
+ * paths. The WhatsApp Web (Baileys) renderer consumes this shape, so the
+ * type lives in this provider-neutral module.
  */
 export interface SendTimeParams {
   /**

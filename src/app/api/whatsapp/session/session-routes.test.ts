@@ -6,7 +6,11 @@ import type { WorkerSessionSnapshot } from '@/lib/whatsapp/worker-protocol'
 const requireRoleMock = vi.hoisted(() => vi.fn())
 const loadAccountProviderMock = vi.hoisted(() => vi.fn())
 const enqueueMock = vi.hoisted(() => vi.fn())
-const adminDb = vi.hoisted(() => ({ marker: 'admin-db' }))
+const upsertMock = vi.hoisted(() => vi.fn())
+const adminDb = vi.hoisted(() => ({
+  marker: 'admin-db',
+  from: vi.fn(() => ({ upsert: upsertMock })),
+}))
 
 vi.mock('@/lib/auth/account', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth/account')>()
@@ -63,6 +67,8 @@ beforeEach(() => {
     provider: 'baileys',
     ownerUserId: 'user-1',
   })
+  upsertMock.mockReset()
+  upsertMock.mockResolvedValue({ error: null })
   enqueueMock.mockReset()
   enqueueMock.mockResolvedValue({
     kind: 'executed',
@@ -120,11 +126,49 @@ describe('WhatsApp session action routes', () => {
     expect(enqueueMock).not.toHaveBeenCalled()
   })
 
-  it('rejects accounts without any WhatsApp config', async () => {
+  it('returns 500 when the config lookup fails', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     loadAccountProviderMock.mockResolvedValue(null)
     const res = await disconnect()
-    expect(res.status).toBe(400)
+    expect(res.status).toBe(500)
     expect(enqueueMock).not.toHaveBeenCalled()
+    spy.mockRestore()
+  })
+
+  it('provisions a config row for a fresh account before enqueueing the command', async () => {
+    loadAccountProviderMock.mockResolvedValue({
+      provider: 'baileys',
+      ownerUserId: '',
+    })
+    const res = await connect()
+    expect(res.status).toBe(200)
+    expect(upsertMock).toHaveBeenCalledWith(
+      {
+        account_id: 'acct-1',
+        user_id: 'user-1',
+        provider: 'baileys',
+        status: 'disconnected',
+      },
+      { onConflict: 'account_id', ignoreDuplicates: true },
+    )
+    expect(enqueueMock).toHaveBeenCalledWith(adminDb, {
+      accountId: 'acct-1',
+      type: 'connect',
+      requestedBy: 'user-1',
+    })
+  })
+
+  it('returns 500 when provisioning the config row fails', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    loadAccountProviderMock.mockResolvedValue({
+      provider: 'baileys',
+      ownerUserId: '',
+    })
+    upsertMock.mockResolvedValue({ error: { message: 'db down' } })
+    const res = await connect()
+    expect(res.status).toBe(500)
+    expect(enqueueMock).not.toHaveBeenCalled()
+    spy.mockRestore()
   })
 
   it('returns 202 queued when the worker is unreachable', async () => {

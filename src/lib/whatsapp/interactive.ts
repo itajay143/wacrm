@@ -10,15 +10,12 @@
 //   - quick replies (store an interactive snippet).
 //
 // The field names (`id`/`title`/`description` on buttons/rows) match
-// `meta-api.ts`'s `InteractiveButton` / `InteractiveListRow` /
-// `InteractiveListSection` on purpose, so a payload maps straight onto
-// the Meta send args with no translation.
+// the WhatsApp Web renderer's interactive payload shape on purpose, so a
+// stored payload maps straight onto the Baileys send args.
 //
-// `validateInteractivePayload` mirrors the throws already inside the
-// meta-api senders, but returns a result object so callers (API routes,
-// activation checks) can surface a clean error to the user *before* the
-// network call rather than turning a bad payload into a 400 from Meta
-// mid-conversation.
+// `validateInteractivePayload` returns a result object so callers (API
+// routes, activation checks) can surface a clean error to the user
+// *before* the network call rather than failing mid-conversation.
 // ============================================================
 
 import { INTERACTIVE_LIMITS } from './interactive-limits'
@@ -26,7 +23,7 @@ import { INTERACTIVE_LIMITS } from './interactive-limits'
 export interface InteractiveButton {
   /** Stable id echoed back in the webhook when tapped. */
   id: string
-  /** Visible label (≤ 20 chars per Meta). */
+  /** Visible label (≤ 20 chars). */
   title: string
 }
 
@@ -45,7 +42,7 @@ export interface InteractiveButtonsPayload {
 export interface InteractiveListRow {
   /** Stable id echoed back in the webhook when selected. */
   id: string
-  /** Row title (≤ 24 chars per Meta). */
+  /** Row title (≤ 24 chars). */
   title: string
   /** Optional secondary line (≤ 72 chars). */
   description?: string
@@ -107,7 +104,7 @@ function validateHeaderFooter(
 }
 
 /**
- * Validate an interactive payload against Meta's hard limits + our
+ * Validate an interactive payload against WhatsApp's hard limits + our
  * structural rules (non-empty ids/titles, unique ids). Returns a result
  * object rather than throwing so API routes can map it to a 400 with a
  * user-facing message.

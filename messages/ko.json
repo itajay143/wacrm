@@ -1666,7 +1666,6 @@
       "pendingInvites": "대기 중인 초대 {count}건",
       "manageTemplates": "메시지 템플릿 관리",
       "templatesCount": "템플릿 {count}개",
-      "pendingReview": "검토 대기 {count}건",
       "tagsAndFields": "태그 및 커스텀 필드",
       "tagsCount": "태그 {count}개",
       "fieldsCount": "커스텀 필드 {count}개",
@@ -1799,7 +1798,7 @@
       "newTemplate": "새 템플릿",
       "noTemplates": "아직 템플릿이 없습니다.",
       "createFirst": "시작할 첫 메시지 템플릿을 만드세요.",
-      "editTitle": "수정하면 Meta 재검토가 트리거되어 상태가 대기 중으로 바뀝니다.",
+      "editTitle": "템플릿 수정",
       "editLabel": "템플릿 수정",
       "edit": "수정",
       "deleteLocallyAria": "로컬에서 템플릿 삭제",
@@ -1946,14 +1945,13 @@
         "updatedAt": "마지막 업데이트",
         "workerUnreachableTitle": "WhatsApp 워커에 연결할 수 없음",
         "workerUnreachable": "워커 서비스에 연결할 수 없습니다. 워커 컨테이너가 실행 중인지, WHATSAPP_WORKER_URL / WHATSAPP_WORKER_SECRET이 설정되어 있는지 확인하세요.",
-        "workerNotConfiguredTitle": "WhatsApp 워커가 구성되지 않음"
+        "workerNotConfiguredTitle": "WhatsApp 워커가 구성되지 않음",
+        "cloudApiRemovedTitle": "WhatsApp Cloud API가 제거되었습니다"
       },
       "guardrailTitle": "24시간 응답 창 적용",
       "guardrailDesc": "고객의 마지막 메시지로부터 24시간 이내에만 자유 형식 답장을 허용합니다. 그 이후에는 템플릿이 필요합니다. 끄면 상담원이 언제든지 답장할 수 있습니다.",
       "guardrailUpdated": "응답 창 설정이 업데이트되었습니다",
-      "guardrailUpdateFailed": "응답 창 설정을 업데이트하지 못했습니다",
-      "webMediaTitle": "수신 미디어는 항상 저장됩니다",
-      "webMediaDesc": "WhatsApp Web은 수신된 이미지, 동영상, 오디오 및 문서를 자동으로 저장소에 다운로드합니다. Cloud API 첨부 파일 스위치는 적용되지 않습니다."
+      "guardrailUpdateFailed": "응답 창 설정을 업데이트하지 못했습니다"
     },
     "sections": {
       "overview": "개요",
@@ -3005,7 +3003,6 @@
       "noConfig": "저장된 WhatsApp 구성이 없습니다. WhatsApp 번호를 연결하여 시작하세요.",
       "saveFailed": "설정을 저장하지 못했습니다",
       "deleteFailed": "설정을 삭제하지 못했습니다",
-      "notMetaProvider": "Meta 등록 진단은 Cloud API 계정에만 적용됩니다. 이 계정은 WhatsApp Web (Baileys)을 사용합니다 — 설정 → WhatsApp에서 세션을 관리하세요.",
       "cloudApiRemoved": "WhatsApp Cloud API는 더 이상 지원되지 않습니다. 설정 → WhatsApp에서 WhatsApp Web으로 WhatsApp 번호를 연결하세요."
     },
     "media": {
@@ -3036,21 +3033,20 @@
       "notFound": "템플릿을 찾을 수 없습니다.",
       "validationFailed": "유효성 검사에 실패했습니다.",
       "editFailed": "템플릿을 수정하지 못했습니다.",
-      "deletedLocalFailed": "Meta에서 삭제되었지만 로컬에서 삭제하지 못했습니다: {message}.",
+      "deletedLocalFailed": "템플릿을 삭제하지 못했습니다: {message}.",
       "deleteFailed": "템플릿을 삭제하지 못했습니다.",
       "alreadyExists": "이 계정에 {name} ({language}) 템플릿이 이미 있습니다. 새로 만들지 말고 기존 템플릿을 수정하거나 다시 제출하세요.",
       "submitFailed": "템플릿을 제출하지 못했습니다."
     },
     "whatsappSession": {
-      "notBaileys": "이 계정은 WhatsApp Web(Baileys) 제공자를 사용하지 않습니다. 먼저 설정 → WhatsApp에서 제공자를 변경하세요.",
+      "notBaileys": "이 계정은 제거된 WhatsApp Cloud API 제공자를 아직 사용합니다. npm run migrate:cloud-api-data -- --apply를 실행한 뒤 설정 → WhatsApp에서 QR로 이 계정을 다시 연결하세요.",
       "notConnected": "WhatsApp Web 세션이 아직 연결되지 않았습니다.",
       "invalidBody": "요청 본문은 유효한 JSON이어야 합니다.",
-      "invalidProvider": "provider는 cloud_api 또는 baileys여야 합니다."
+      "invalidProvider": "provider는 baileys여야 합니다."
     },
     "provider": {
       "invalidBody": "잘못된 요청 본문입니다. enforce_24h_window는 true 또는 false여야 합니다.",
-      "updateFailed": "WhatsApp 공급자 설정을 업데이트하지 못했습니다.",
-      "guardrailLocked": "Cloud API 계정에는 24시간 창이 항상 적용됩니다."
+      "updateFailed": "WhatsApp 공급자 설정을 업데이트하지 못했습니다."
     }
   }
 }

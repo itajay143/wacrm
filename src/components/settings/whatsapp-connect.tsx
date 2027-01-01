@@ -44,9 +44,12 @@ const STATUS_GUIDANCE: Record<SessionStatus, string> = {
 
 export function WhatsAppConnect({ isAdmin }: { isAdmin: boolean }) {
   const t = useTranslations('Settings.whatsapp.web')
+  const tApi = useTranslations('Api')
   const {
+    provider,
     session,
     worker,
+    message,
     loading,
     error,
     busy,
@@ -130,6 +133,30 @@ export function WhatsAppConnect({ isAdmin }: { isAdmin: boolean }) {
             <AlertTitle className="text-amber-200">{t('adminOnlyTitle')}</AlertTitle>
             <AlertDescription className="text-amber-100/80">
               {t('adminOnly')}
+            </AlertDescription>
+          </Alert>
+        </CardContent>
+      </Card>
+    )
+  }
+
+  if (provider !== 'baileys') {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-foreground">{t('title')}</CardTitle>
+          <CardDescription className="text-muted-foreground">
+            {t('description')}
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Alert className="bg-amber-950/30 border-amber-700/50">
+            <AlertTriangle className="size-4 text-amber-400" />
+            <AlertTitle className="text-amber-200">
+              {t('cloudApiRemovedTitle')}
+            </AlertTitle>
+            <AlertDescription className="text-amber-100/80">
+              {message ?? tApi('whatsappConfig.cloudApiRemoved')}
             </AlertDescription>
           </Alert>
         </CardContent>

@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   rateLimitOk: true,
   contentLength: 3 as number | null,
   openError: null as Error | null,
+  decryptError: false,
 }))
 
 vi.mock('next/server', () => ({
@@ -56,7 +57,10 @@ vi.mock('@/lib/flows/admin-client', () => ({
 }))
 
 vi.mock('@/lib/whatsapp/encryption', () => ({
-  decrypt: (value: string) => `plain-${value}`,
+  decrypt: (value: string) => {
+    if (h.decryptError) throw new Error('bad key')
+    return `plain-${value}`
+  },
 }))
 
 vi.mock('@/lib/rate-limit', () => ({
@@ -101,6 +105,7 @@ beforeEach(() => {
   h.rateLimitOk = true
   h.contentLength = 3
   h.openError = null
+  h.decryptError = false
 })
 
 describe('GET /api/whatsapp/media/[mediaId]', () => {
@@ -173,6 +178,13 @@ describe('GET /api/whatsapp/media/[mediaId]', () => {
     const res = await call()
     expect(res.headers.get('content-length')).toBeNull()
     expect(await res.text()).toBe('abc')
+  })
+
+  it('maps a stored-token decrypt failure to 410 legacy_media_unsupported', async () => {
+    h.decryptError = true
+    const res = await call()
+    expect(res.status).toBe(410)
+    expect(await res.json()).toMatchObject({ code: 'legacy_media_unsupported' })
   })
 
   it('returns a generic 500 without the upstream error text', async () => {

@@ -60,7 +60,7 @@ export function isValidReactionEmoji(value: string): boolean {
 export async function POST(request: Request) {
   try {
     // Reacting is a write operation (`canSendMessages`), and it pushes the
-    // reaction to Meta before mirroring it locally — so, as on /send, a
+    // reaction through WhatsApp before mirroring it locally — so, as on /send, a
     // missing role check let a read-only viewer put a visible reaction on
     // the customer's message even though RLS blocked the local mirror.
     const { supabase, accountId, userId } = await requireRole('agent');
@@ -102,8 +102,8 @@ export async function POST(request: Request) {
     }
 
     if (!targetMessage.message_id) {
-      // No Meta ID yet — usually a sending/failed agent message. We can't
-      // tell Meta to react to a message it never received.
+      // No WhatsApp message id yet — usually a sending/failed agent
+      // message. We can't react to a message that was never sent.
       return NextResponse.json(
         { error: t('react.notSent') },
         { status: 400 },

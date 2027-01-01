@@ -73,7 +73,15 @@ export async function GET(
       return NextResponse.json({ error: t('media.notFound') }, { status: 404 })
     }
 
-    const accessToken = decrypt(config.access_token)
+    let accessToken: string
+    try {
+      accessToken = decrypt(config.access_token)
+    } catch {
+      return NextResponse.json(
+        { error: t('media.legacyUnavailable'), code: 'legacy_media_unsupported' },
+        { status: 410 }
+      )
+    }
 
     const mediaInfo = await getLegacyMetaMediaUrl({ mediaId, accessToken })
 

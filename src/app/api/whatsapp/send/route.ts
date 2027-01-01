@@ -19,8 +19,8 @@ const t = getT('Api')
 // The dashboard's outbound-send endpoint. It owns auth, per-user rate
 // limiting, and the two ways the UI targets a thread — an existing
 // `conversation_id` (inbox) or a `contact_id` (Contact detail →
-// find-or-create the conversation). The actual Meta plumbing (validate
-// → send → persist → pause flows) lives in the shared
+// find-or-create the conversation). The actual send plumbing (validate
+// → send via WhatsApp → persist → pause flows) lives in the shared
 // `sendMessageToConversation` core, which the public `/api/v1/messages`
 // endpoint reuses. This route is a thin adapter: resolve the
 // conversation, delegate, then map `SendMessageError` back onto the
@@ -32,9 +32,9 @@ export async function POST(request: Request) {
     //
     // Resolving `account_id` off the profile — which any 'viewer' has —
     // was previously the only gate. RLS did block the message INSERT, but
-    // the send core calls Meta BEFORE it persists, so a viewer's request
-    // still delivered a real WhatsApp message to the customer and merely
-    // failed to record it (surfacing as "sent to Meta but failed to save
+    // the send core sends via WhatsApp BEFORE it persists, so a viewer's
+    // request still delivered a real WhatsApp message to the customer and
+    // merely failed to record it (surfacing as "sent but failed to save
     // to DB"). RLS can't un-send that, so the role check belongs here.
     const { supabase, accountId, userId } = await requireRole('agent')
 
@@ -152,7 +152,7 @@ export async function POST(request: Request) {
       )
     }
 
-    // Delegate to the shared send core (validates, sends to Meta with
+    // Delegate to the shared send core (validates, sends via WhatsApp with
     // phone-variant retry, persists, pauses active flow runs). Its
     // `SendMessageError` carries a machine code + HTTP status; the
     // dashboard maps it to the internal `{ error }` shape.

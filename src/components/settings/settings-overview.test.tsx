@@ -33,8 +33,7 @@ function setup(fixture: OverviewFixture = {}) {
         return { data: fixture.whatsappRow ?? null, error: null }
       }
       if (call.table === 'message_templates') {
-        const pending = call.ops.some((op) => op.method === 'eq' && op.args[0] === 'status')
-        return { data: null, error: null, count: pending ? 1 : 4 }
+        return { data: null, error: null, count: 4 }
       }
       if (call.table === 'tags') return { data: null, error: null, count: 3 }
       if (call.table === 'custom_fields') return { data: null, error: null, count: 2 }
@@ -136,6 +135,22 @@ describe('SettingsOverview', () => {
     await waitFor(() => expect(screen.getByText('Needs reconnecting')).toBeTruthy())
   })
 
+  it('surfaces the Cloud API removal message for a legacy config row', async () => {
+    setup({
+      whatsappRow: { provider: 'cloud_api', phone_number_id: null },
+      configResponse: {
+        connected: false,
+        provider: 'cloud_api',
+        message: 'WhatsApp Cloud API is no longer supported. Connect your WhatsApp number via WhatsApp Web in Settings → WhatsApp.',
+      },
+    })
+    renderWithIntl(<SettingsOverview onSelect={vi.fn()} />)
+
+    await waitFor(() =>
+      expect(screen.getByText(/WhatsApp Cloud API is no longer supported/)).toBeTruthy(),
+    )
+  })
+
   it('shows Not set up yet when no config row exists', async () => {
     setup({
       whatsappRow: null,
@@ -154,7 +169,7 @@ describe('SettingsOverview', () => {
     await waitFor(() => expect(screen.getByText('2 members · 1 pending invite')).toBeTruthy())
     expect(screen.getByText('Sweta Patel')).toBeTruthy()
     expect(screen.getByText('sweta@example.com')).toBeTruthy()
-    expect(screen.getByText('4 templates · 1 pending review')).toBeTruthy()
+    expect(screen.getByText('4 templates')).toBeTruthy()
     expect(screen.getByText('3 tags · 2 custom fields')).toBeTruthy()
     expect(screen.getByText(/Don't want to run your own server/)).toBeTruthy()
 

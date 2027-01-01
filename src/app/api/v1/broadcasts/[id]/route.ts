@@ -4,7 +4,7 @@
 //
 // Poll this after POST /api/v1/broadcasts to watch the fan-out
 // progress. `status` moves 'sending' → 'sent'; the delivered/read
-// counts continue to climb as Meta delivery webhooks arrive.
+// counts continue to climb as Baileys status events arrive.
 // Account-scoped: a foreign id → 404.
 // ============================================================
 

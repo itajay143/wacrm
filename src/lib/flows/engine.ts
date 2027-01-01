@@ -435,9 +435,9 @@ async function sendButtonsAndSuspend(
   // same treatment send_message / collect_input already get (#553).
   // `reply_id` is deliberately NOT interpolated: it is the routing key
   // matchReplyId compares the tapped button against, so it must reach
-  // Meta byte-for-byte as authored. Interpolation can push a title past
-  // Meta's 20-char cap; meta-api's validator throws a descriptive error
-  // and the caller logs it — we never truncate silently.
+  // WhatsApp byte-for-byte as authored. Interpolation can push a title
+  // past the 20-char cap; the renderer throws a descriptive error and the
+  // caller logs it — we never truncate silently.
   const { whatsapp_message_id } = await engineSendInteractiveButtons({
     accountId: run.account_id,
     userId: run.user_id,
@@ -624,7 +624,7 @@ function interpolateVars(template: string, vars: Record<string, unknown>): strin
 /**
  * `interpolateVars` for optional config fields (header_text, footer_text,
  * list section titles, row descriptions). An absent field stays absent
- * — `interpolateVars(undefined)` would return "" and meta-api treats
+ * — `interpolateVars(undefined)` would return "" and the renderer treats
  * header/footer/description by truthiness, so "" is harmless there, but
  * keeping `undefined` means the payload we log and send matches what
  * the author configured rather than sprouting empty strings.
@@ -855,7 +855,7 @@ async function advanceFromNodeKey(
     if (node.node_type === "send_buttons") {
       // Same failure contract as send_message / send_media /
       // collect_input above: log + fail the run. Previously an
-      // exception here (Meta error, or meta-api's length validation —
+      // exception here (send error, or interactive length validation —
       // now reachable via interpolation, see sendButtonsAndSuspend)
       // escaped to dispatchInboundToFlows' catch, which only
       // console.error'd and left the run active + stuck on the prior

@@ -88,11 +88,14 @@ describe('GET /api/whatsapp/session/status', () => {
     configRow.current = { provider: 'cloud_api', user_id: 'user-1' }
     const res = await GET()
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({
+    const body = await res.json()
+    expect(body).toMatchObject({
       provider: 'cloud_api',
       session: null,
       worker: { configured: true, reachable: false, error: null },
+      reason: 'cloud_api_removed',
     })
+    expect(body.message).toMatch(/Cloud API/i)
     expect(workerClient.workerSessionStatus).not.toHaveBeenCalled()
   })
 

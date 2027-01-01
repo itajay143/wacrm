@@ -180,14 +180,14 @@ replica only** (with a startup warning and a DB lease).
   insert, unread bump, broadcast-reply flagging, flows, automations, AI
   auto-reply and public webhooks. `src/lib/whatsapp/events.ts` defines
   the provider-neutral `NormalizedInboundEvent` shapes. The Meta webhook
-  route keeps signature verification, app binding and media
-  verification/mirroring and calls the same pipeline; the worker's
+  route is removed on the Cloud API removal branch; the worker's
   `POST /api/internal/whatsapp/events` route authenticates with the
-  shared secret and calls it for Baileys events.
+  shared secret and calls the same pipeline for Baileys events.
 - **Transport abstraction** — `src/lib/whatsapp/transport.ts` defines
   `WhatsAppTransport` and `getTransport(accountId, options)` reading
-  `whatsapp_config.provider`. `transport-meta.ts` wraps the Meta calls
-  unchanged; `transport-baileys.ts` sends text, media, templates,
+  `whatsapp_config.provider` (legacy `cloud_api` rows fail closed with
+  the removal error). `transport-meta.ts` is deleted on the removal
+  branch; `transport-baileys.ts` sends text, media, templates,
   interactive buttons/lists, reactions and typing through the worker's
   internal RPC (with quoted-message keys for replies). A worker
   `unsupported` error still maps to `baileys_unsupported` (501) — never
@@ -295,11 +295,13 @@ replica only** (with a startup warning and a DB lease).
 - **App-side session API/UI** — admin-only routes
   `POST /api/whatsapp/session/{connect,disconnect,logout,restart}`,
   `GET /api/whatsapp/session/status`, and
-  `PATCH /api/whatsapp/config` provider switch; `src/hooks/use-whatsapp-session.ts`
-  polls status (2 s while active, 5 s idle); `whatsapp-connect.tsx`
-  renders the QR with a countdown, status, actions and diagnostics;
-  `whatsapp-config.tsx` adds the provider selector. Translations exist
-  in `en`, `es`, `ko`, `pt`.
+  `PATCH /api/whatsapp/config` (accepts only `{ provider: 'baileys' }`);
+  `src/hooks/use-whatsapp-session.ts` polls status (2 s while active,
+  5 s idle); `whatsapp-connect.tsx` renders the QR with a countdown,
+  status, actions, diagnostics and the legacy `cloud_api` removal alert;
+  `whatsapp-config.tsx` shows the session panel plus the 24-hour
+  guardrail toggle (provider selector removed). Translations exist in
+  `en`, `es`, `ko`, `pt`.
 - **Docs** — this page and `docs/docker.md`.
 
 ### Migrations for existing deployments
@@ -587,11 +589,14 @@ For `baileys` accounts the browser no longer drives batches:
 
 ## Durability, reactions, media and identity (Phase 15)
 
-- **Durable inbound events (15.1).** The worker persists every
+- **Durable inbound events (15.1).** The worker writes every
   normalized inbound event to `whatsapp_inbound_events` before
   delivery (`worker/inbound-outbox.ts`, `worker/durable-event-sink.ts`),
   deduped by a deterministic `dedupe_key` shared with the app route and
-  ordered per account/chat by `seq`/`chat_key`. The app events route
+  ordered per account/chat by `seq`/`chat_key`. A failed persist is
+  kept in memory and retried, but `enqueue()` resolves after the attempt
+  (not only after rows are stored), so a crash before the retry can lose
+  that in-memory batch. The app events route
   records processed/dead-letter receipts so retries and crash replays
   are idempotent; claim/complete/release RPCs lease batches with retry
   backoff, dead-letter poison events without blocking the chat, and

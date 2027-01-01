@@ -42,7 +42,7 @@ import { mediaProxyUrl } from '../src/lib/storage/media-ref.ts'
 // Legacy Meta Graph API media helpers. They lived in
 // src/lib/whatsapp/legacy-meta-media.ts (deleted with the compat proxy
 // route in the Step 5 schema drop) and are kept here because this
-// pre-086 backfill script is the only remaining caller.
+// pre-087 backfill script is the only remaining caller.
 const GRAPH_BASE = 'https://graph.facebook.com/v21.0'
 const META_MEDIA_ID = /^\d{1,32}$/
 const META_MEDIA_HOST_SUFFIXES = ['.fbsbx.com', '.fbcdn.net', '.whatsapp.net']

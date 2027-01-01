@@ -145,9 +145,9 @@ same runtime inside the Next.js server process via `instrumentation.ts`:
   (`SUPABASE_DB_URL` or `ENCRYPTION_KEY`) are still required.
 - **Do not combine** with the `worker` service for the same account.
 
-Apply migrations `075`–`078` and `080` before starting this version; see
-`docs/whatsapp-web-baileys.md` for the full deployment and manual
-verification checklist.
+Apply migrations `075`–`081` before starting this version; see
+`docs/whatsapp-web-baileys.md` for the full deployment, wiring status
+and manual verification checklist.
 
 ## Plain Docker (no Compose)
 

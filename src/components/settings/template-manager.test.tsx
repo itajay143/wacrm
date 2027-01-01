@@ -38,17 +38,11 @@ function localTemplate(overrides: Partial<MessageTemplate> = {}): MessageTemplat
     header_type: null,
     header_content: null,
     header_media_url: null,
-    header_handle: null,
     body_text: 'Hello {{1}}',
     footer_text: null,
     buttons: null,
-    sample_values: null,
     status: 'APPROVED',
     source: 'local',
-    meta_template_id: null,
-    rejection_reason: null,
-    submission_error: null,
-    quality_score: null,
     created_at: '2027-01-01T10:00:00.000Z',
     updated_at: '2027-01-01T10:00:00.000Z',
     user_id: 'user-1',
@@ -56,21 +50,8 @@ function localTemplate(overrides: Partial<MessageTemplate> = {}): MessageTemplat
   } as MessageTemplate
 }
 
-function metaTemplate(overrides: Partial<MessageTemplate> = {}): MessageTemplate {
-  return localTemplate({
-    id: 'tpl-meta-1',
-    name: 'order_update',
-    status: 'PENDING',
-    source: 'meta',
-    meta_template_id: 'meta-123',
-    ...overrides,
-  })
-}
-
 interface HarnessOptions {
   templates?: MessageTemplate[]
-  localMode?: boolean
-  providerFails?: boolean
   templatesError?: QueryResult['error']
   submitResponse?: (url: string, init?: RequestInit) => Response
 }
@@ -99,10 +80,9 @@ function setup(options: HarnessOptions = {}) {
     const url = String(input)
     const method = (init?.method ?? 'GET').toUpperCase()
     if (url === '/api/whatsapp/provider') {
-      if (options.providerFails) return jsonResponse({ error: 'down' }, 500)
       return jsonResponse({
-        provider: options.localMode === false ? 'cloud_api' : 'baileys',
-        local_templates: options.localMode !== false,
+        provider: 'baileys',
+        local_templates: true,
         enforce_24h_window: true,
       })
     }
@@ -142,15 +122,19 @@ describe('TemplateManager', () => {
     await waitFor(() => expect(screen.getByText('promo_local')).toBeTruthy())
     expect(screen.getByText('Active')).toBeTruthy()
     expect(
-      screen.getByText(/WhatsApp Web \(Baileys\) account: templates are stored locally/),
+      screen.getByText(
+        'Templates are stored locally and active as soon as you save them — no approval step.',
+      ),
     ).toBeTruthy()
     expect(
       screen.getByText(
-        'Create templates that are sent as regular WhatsApp messages — saved locally and active immediately, no Meta review.',
+        'Create templates that are sent as regular WhatsApp messages — saved locally and active immediately.',
       ),
     ).toBeTruthy()
     expect(screen.queryByText('Sync from Meta')).toBeNull()
-    expect(fetchMock).toHaveBeenCalledWith('/api/whatsapp/provider', { cache: 'no-store' })
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url) === '/api/whatsapp/provider'),
+    ).toBe(false)
     const listCall = supabase.calls.find((c) => c.table === 'message_templates')
     expect(listCall).toBeTruthy()
   })
@@ -202,8 +186,8 @@ describe('TemplateManager', () => {
     )
     // Local edit dialog allows category changes and uses local copy.
     expect(screen.queryByText(/Save your changes to re-submit to Meta/)).toBeNull()
-    expect(screen.getByText('Name is fixed once a template exists — create a new template to change it.')).toBeTruthy()
-    expect(screen.getByText('Language is fixed once a template exists.')).toBeTruthy()
+    expect(screen.getByText("Name can't be changed while editing — create a new template to change it.")).toBeTruthy()
+    expect(screen.getByText("Language can't be changed while editing — create a new template to change it.")).toBeTruthy()
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
@@ -235,7 +219,7 @@ describe('TemplateManager', () => {
     await waitFor(() => expect(screen.getByText('Delete template?')).toBeTruthy())
     expect(
       screen.getByText(
-        '"promo_local" will be deleted from wacrm. It was never submitted to Meta, so no remote cleanup is needed.',
+        '"promo_local" will be deleted from wacrm. Active broadcasts using this template will start failing on their next send. This can\'t be undone.',
       ),
     ).toBeTruthy()
 
@@ -250,44 +234,6 @@ describe('TemplateManager', () => {
       ),
     ).toBe(true)
     await waitFor(() => expect(screen.queryByText('promo_local')).toBeNull())
-  })
-
-  it('renders Cloud API template mode with Meta copy, status badge and sync action', async () => {
-    const { fetchMock } = setup({ localMode: false, templates: [metaTemplate()] })
-    renderWithIntl(<TemplateManager />)
-
-    await waitFor(() => expect(screen.getByText('order_update')).toBeTruthy())
-    expect(screen.getByText('Pending')).toBeTruthy()
-    expect(screen.getByText('Sync from Meta')).toBeTruthy()
-    expect(
-      screen.getByText(
-        'Create templates and submit them to Meta for approval. Use "Sync from Meta" to pull templates approved elsewhere.',
-      ),
-    ).toBeTruthy()
-    expect(screen.queryByText(/templates are stored locally/)).toBeNull()
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /Sync from Meta/ }))
-    })
-    await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith(
-        'Synced 2 templates from Meta (1 new, 1 updated)',
-      ),
-    )
-    expect(
-      fetchMock.mock.calls.some(
-        ([url, init]) => String(url) === '/api/whatsapp/templates/sync' && init?.method === 'POST',
-      ),
-    ).toBe(true)
-  })
-
-  it('falls back to Meta template mode when the provider lookup fails', async () => {
-    setup({ providerFails: true, templates: [] })
-    renderWithIntl(<TemplateManager />)
-
-    await waitFor(() => expect(screen.getByText('No templates yet.')).toBeTruthy())
-    expect(screen.getByText('Sync from Meta')).toBeTruthy()
-    expect(screen.getByText('New Template')).toBeTruthy()
   })
 
   it('toasts when loading templates fails', async () => {

@@ -135,23 +135,6 @@ describe('TemplatePicker', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
-  it('filters Meta templates for Cloud API accounts and shows the Meta empty state', async () => {
-    const { supabase } = setup({
-      templates: [],
-      localTemplates: false,
-    })
-    renderPicker()
-
-    await waitFor(() => expect(screen.getByText('No approved templates')).toBeTruthy())
-    expect(
-      screen.getByText(
-        'Approve a template in Meta WhatsApp Manager, then sync it from Settings → Templates.',
-      ),
-    ).toBeTruthy()
-    const listCall = supabase.calls.find((call) => call.table === 'message_templates')
-    expect(hasOp(listCall!, 'eq', 'source', 'meta')).toBe(true)
-  })
-
   it('shows the local empty state for Baileys accounts', async () => {
     setup({ templates: [], localTemplates: true })
     renderPicker()
@@ -231,7 +214,9 @@ describe('TemplatePicker', () => {
     await waitFor(() => expect(screen.getByText('local_vars')).toBeTruthy())
     fireEvent.click(screen.getByText('local_vars'))
     expect(
-      screen.getByText('Fill in the placeholders to render this template.'),
+      screen.getByText(
+        'Fill in the placeholders to render this template. Every variable must be set.',
+      ),
     ).toBeTruthy()
   })
 
@@ -262,7 +247,7 @@ describe('TemplatePicker', () => {
     const { supabase } = setup({ user: null })
     renderPicker()
 
-    await waitFor(() => expect(screen.getByText('No approved templates')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('No active templates yet')).toBeTruthy())
     expect(supabase.calls.some((call) => call.table === 'message_templates')).toBe(false)
   })
 

@@ -29,7 +29,7 @@
 import type { MessageTemplate } from '@/types';
 import { renderTemplateBody, templateBodyParams } from './template-body';
 import { extractTemplateVariables } from './template-variables';
-import type { SendTimeParams } from './template-send-builder';
+import type { SendTimeParams } from './send-time-params';
 import { INTERACTIVE_LIMITS } from './interactive-limits';
 import type { InteractiveMessagePayload } from './interactive';
 

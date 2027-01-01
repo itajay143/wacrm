@@ -20,7 +20,7 @@ import {
   templateSendRequirements,
 } from '@/lib/whatsapp/template-param-requirements'
 import { extractTemplateVariables } from '@/lib/whatsapp/template-validators'
-import type { SendTimeParams } from '@/lib/whatsapp/template-send-builder'
+import type { SendTimeParams } from '@/lib/whatsapp/send-time-params'
 import { storedMessageParts } from '@/lib/whatsapp/message-keys';
 import { supabaseAdmin } from './admin-client'
 import { getT } from '@/lib/i18n/translate'

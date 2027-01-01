@@ -141,10 +141,28 @@ describe('WhatsAppConnect', () => {
     expect(screen.queryByRole('button', { name: /Disconnect/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Log out/ })).toBeNull()
     expect(screen.getByText('Last error')).toBeTruthy()
-    expect(screen.getByText('connection lost')).toBeTruthy()
+    expect(
+      screen.getByText(
+        'WhatsApp connection closed — The WhatsApp Web socket closed. Reconnecting with the same credentials.',
+      ),
+    ).toBeTruthy()
     expect(screen.getByText('Diagnostics')).toBeTruthy()
     expect(screen.getByText('428')).toBeTruthy()
     expect(screen.getByText('3')).toBeTruthy()
+  })
+
+  it('falls back to the stored error text for unknown disconnect codes', async () => {
+    stubFetch(
+      snapshot({
+        lastDisconnectCode: 9999,
+        lastError: 'connection lost',
+      }),
+    )
+    renderWithIntl(<WhatsAppConnect isAdmin />)
+
+    await waitFor(() => expect(screen.getByText('Disconnected')).toBeTruthy())
+    expect(screen.getByText('Last error')).toBeTruthy()
+    expect(screen.getByText('connection lost')).toBeTruthy()
   })
 
   it('renders the pairing QR code, countdown and QR actions', async () => {

@@ -144,7 +144,8 @@ export class OutboundQueueConsumer {
         this.supabase,
         row.account_id,
         templateName,
-        templateLanguage
+        templateLanguage,
+        'baileys'
       )
       if (resolved.malformed) {
         throw new WorkerError(

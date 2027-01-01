@@ -24,9 +24,11 @@ import {
   isWorkerConfigured,
   workerSessionStatus,
 } from '@/lib/whatsapp/worker-client'
+import { localizeWorkerError } from '@/lib/whatsapp/worker-error-messages'
 import type { WorkerSessionSnapshot } from '@/lib/whatsapp/worker-protocol'
 
 const t = getT('Api')
+const tw = getT('LibErrors.worker')
 
 /**
  * GET /api/whatsapp/session/status
@@ -67,11 +69,20 @@ export async function GET() {
         session = await workerSessionStatus(accountId)
         reachable = true
       } catch (err) {
-        workerError = err instanceof Error ? err.message : 'Worker unreachable'
+        const code =
+          err && typeof err === 'object' && 'code' in err
+            ? (err as { code?: unknown }).code
+            : null
+        workerError =
+          err instanceof Error && typeof code === 'string'
+            ? localizeWorkerError({ code, message: err.message })
+            : err instanceof Error
+              ? err.message
+              : 'Worker unreachable'
         reachable = false
       }
     } else {
-      workerError = 'WhatsApp worker is not configured'
+      workerError = tw('notConfigured')
     }
 
     if (!session) {

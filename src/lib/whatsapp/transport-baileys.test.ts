@@ -4,7 +4,6 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 import {
   BaileysTransportError,
-  BaileysUnsupportedError,
   createBaileysTransport,
   resolveBaileysRecipient,
 } from './transport-baileys'
@@ -439,13 +438,6 @@ describe('createBaileysTransport', () => {
       kind: 'typing',
       messageId: 'IN-1',
     })
-  })
-
-  it('keeps BaileysUnsupportedError exported for truly unsupported features', () => {
-    const err = new BaileysUnsupportedError('Something')
-    expect(err).toBeInstanceOf(BaileysTransportError)
-    expect(err.code).toBe('baileys_unsupported')
-    expect(err.httpStatus).toBe(501)
   })
 
   it.each([

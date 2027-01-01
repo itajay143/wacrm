@@ -45,6 +45,8 @@ export interface BaileysTransportErrorOptions {
   failure?: WorkerFailure | null
   action?: string | null
   retryable?: boolean | null
+  reason?: string | null
+  reasonValues?: Record<string, string | number> | null
 }
 
 export class BaileysTransportError extends Error {
@@ -53,6 +55,8 @@ export class BaileysTransportError extends Error {
   readonly failure: WorkerFailure | null
   readonly action: string | null
   readonly retryable: boolean | null
+  readonly reason: string | null
+  readonly reasonValues: Record<string, string | number> | null
 
   constructor(
     code: string,
@@ -67,6 +71,8 @@ export class BaileysTransportError extends Error {
     this.failure = options.failure ?? null
     this.action = options.action ?? null
     this.retryable = options.retryable ?? null
+    this.reason = options.reason ?? null
+    this.reasonValues = options.reasonValues ?? null
   }
 
   /** Provider failure code (`messages.error_code` / broadcast error shape). */
@@ -83,17 +89,6 @@ export class BaileysTransportError extends Error {
   }
 }
 
-export class BaileysUnsupportedError extends BaileysTransportError {
-  constructor(feature: string) {
-    super(
-      'baileys_unsupported',
-      `${feature} over WhatsApp Web is not available yet in this build — use the Cloud API provider or wait for the next phase`,
-      501
-    )
-    this.name = 'BaileysUnsupportedError'
-  }
-}
-
 function mapWorkerError(err: unknown): never {
   if (err instanceof BaileysTransportError) throw err
   if (err instanceof WorkerClientError) {
@@ -107,6 +102,8 @@ function mapWorkerError(err: unknown): never {
       failure: err.failure,
       action: err.action,
       retryable: err.retryable,
+      reason: err.reason,
+      reasonValues: err.reasonValues,
     })
   }
   throw new BaileysTransportError(

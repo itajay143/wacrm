@@ -27,6 +27,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { useWhatsAppSession } from '@/hooks/use-whatsapp-session'
 import { sessionStatusLabelKey } from '@/lib/whatsapp/session'
+import { localizeSessionLastError } from '@/lib/whatsapp/worker-error-messages'
 import type { SessionStatus } from '@/lib/whatsapp/worker-protocol'
 
 const STATUS_GUIDANCE: Record<SessionStatus, string> = {
@@ -224,7 +225,10 @@ export function WhatsAppConnect({ isAdmin }: { isAdmin: boolean }) {
                   <AlertTriangle className="size-4 text-red-400" />
                   <AlertTitle className="text-red-200">{t('lastError')}</AlertTitle>
                   <AlertDescription className="text-red-100/80 text-sm break-words">
-                    {session.lastError}
+                    {localizeSessionLastError(
+                      session.lastDisconnectCode,
+                      session.lastError,
+                    )}
                   </AlertDescription>
                 </Alert>
               )}

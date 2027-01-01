@@ -15,6 +15,7 @@ import type {
   SessionCommandType,
   WorkerSessionSnapshot,
 } from './worker-protocol'
+import { normalizeProvider } from './provider'
 import {
   WorkerClientError,
   WorkerUnavailableError,
@@ -39,9 +40,8 @@ export type EnqueueResult =
       httpStatus: number
     }
 
-export function normalizeConfigProvider(value: unknown): 'cloud_api' | 'baileys' {
-  return value === 'baileys' ? 'baileys' : 'cloud_api'
-}
+/** @deprecated Use `normalizeProvider` from `./provider`; kept as an alias for existing callers. */
+export const normalizeConfigProvider = normalizeProvider
 
 export async function loadAccountProvider(
   db: SupabaseClient,

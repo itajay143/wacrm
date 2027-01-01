@@ -50,7 +50,7 @@ describe('createHttpEventSink', () => {
     })
 
     sink.enqueue([event('M1'), event('M2')])
-    await sink.flush()
+    await sink.stop()
 
     expect(calls).toHaveLength(1)
     expect(calls[0].url).toBe('http://app:3000/api/internal/whatsapp/events')
@@ -84,7 +84,7 @@ describe('createHttpEventSink', () => {
       },
     })
     sink.enqueue([event('M1')])
-    await sink.flush()
+    await sink.stop()
     expect(fetchImpl).toHaveBeenCalledTimes(3)
     expect(sleeps).toEqual([100, 200])
     expect(lines.join('\n')).not.toContain('M1')
@@ -102,7 +102,7 @@ describe('createHttpEventSink', () => {
       sleep: async () => {},
     })
     sink.enqueue([event('M1')])
-    await sink.flush()
+    await sink.stop()
     expect(fetchImpl).toHaveBeenCalledTimes(2)
     expect(lines.join('\n')).toContain('dropping undelivered events')
   })
@@ -124,7 +124,7 @@ describe('createHttpEventSink', () => {
       sleep: async () => {},
     })
     sink.enqueue([event('M1')])
-    await sink.flush()
+    await sink.stop()
     expect(fetchImpl).toHaveBeenCalledTimes(2)
   })
 })
@@ -155,7 +155,7 @@ describe('createHttpEventSink reliability', () => {
       sleep: async () => {},
     })
     sink.enqueue([event('M1'), event('M2'), event('M3')])
-    await sink.flush()
+    await sink.stop()
     expect(bodies.map((batch) => batch.map((e) => e.providerMessageId))).toEqual([
       ['M1', 'M2', 'M3'],
       ['M2'],
@@ -186,7 +186,7 @@ describe('createHttpEventSink reliability', () => {
       sleep: async () => {},
     })
     sink.enqueue([event('M1'), event('BAD'), event('M3')])
-    await sink.flush()
+    await sink.stop()
     expect(delivered).toEqual(['M1', 'M3'])
     expect(lines.join('\n')).toContain('dead-lettered')
     expect(lines.join('\n')).not.toContain('M1')
@@ -256,7 +256,7 @@ describe('createHttpEventSink reliability', () => {
     sink.enqueue([event('M1'), event('M2'), event('M3')])
     expect(lines.join('\n')).toContain('above soft limit')
     release()
-    await sink.flush()
+    await sink.stop()
     expect(bodies[0].map((e) => e.providerMessageId)).toEqual(['M1', 'M2', 'M3'])
   })
 })
@@ -301,7 +301,7 @@ describe('createDirectEventSink', () => {
       },
     })
     sink.enqueue([event('M1'), event('BAD'), event('M2')])
-    await sink.flush()
+    await sink.stop()
     expect(processed).toEqual(['M1', 'BAD', 'M2'])
     expect(lines.join('\n')).toContain('inbound event processing failed')
   })

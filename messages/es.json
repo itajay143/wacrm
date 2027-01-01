@@ -2847,6 +2847,91 @@
       "noContactForConversation": "no se pudo resolver la conversación: sin contacto",
       "noConversation": "no se puede enviar: el contacto no tiene una conversación existente",
       "tagAddedNoConversation": "la automatización tag_added no puede enviar: el contacto no tiene una conversación existente"
+    },
+    "worker": {
+      "notConfigured": "El worker de WhatsApp no está configurado",
+      "errors": {
+        "unauthorized": "El worker de WhatsApp rechazó la solicitud.",
+        "bad_request": "La solicitud al worker de WhatsApp no es válida.",
+        "not_found": "No se encontró el elemento de WhatsApp solicitado.",
+        "not_connected": "La sesión de WhatsApp está desconectada; conecta el número primero",
+        "locked": "La sesión de WhatsApp está ocupada. Inténtalo de nuevo en un momento.",
+        "unsupported": "Esta acción aún no es compatible con WhatsApp Web.",
+        "send_failed": "WhatsApp no pudo enviar el mensaje.",
+        "internal": "El worker de WhatsApp no pudo procesar la solicitud.",
+        "worker_unavailable": "El worker de WhatsApp no está disponible. Comprueba que el servicio del worker esté en ejecución.",
+        "not_configured": "WhatsApp no está configurado para esta cuenta."
+      },
+      "failures": {
+        "400": {
+          "title": "Solicitud no válida",
+          "details": "WhatsApp rechazó los parámetros del mensaje."
+        },
+        "401": {
+          "title": "Sesión de WhatsApp cerrada",
+          "details": "Este dispositivo se desvinculó de WhatsApp. Vuelve a escanear el código QR para reconectar."
+        },
+        "403": {
+          "title": "Cuenta de WhatsApp restringida",
+          "details": "WhatsApp rechazó esta cuenta (bloqueada o prohibida). Reconectar no ayudará; revisa el número en la aplicación de WhatsApp."
+        },
+        "404": {
+          "title": "Destinatario no encontrado",
+          "details": "El contacto no está en WhatsApp o el número no es válido."
+        },
+        "408": {
+          "title": "Tiempo de conexión con WhatsApp agotado",
+          "details": "La conexión con WhatsApp agotó el tiempo de espera. Se reconectará con las mismas credenciales."
+        },
+        "409": {
+          "title": "Envío duplicado",
+          "details": "Ya hay un mensaje con este ID esperando confirmación. Reintenta con un ID de mensaje nuevo."
+        },
+        "411": {
+          "title": "Incompatibilidad multidispositivo",
+          "details": "WhatsApp rechazó la sesión por una incompatibilidad del protocolo multidispositivo. Actualiza el cliente de WhatsApp Web (Baileys) y vuelve a vincular."
+        },
+        "413": {
+          "title": "Mensaje demasiado grande",
+          "details": "El archivo adjunto supera el tamaño que acepta WhatsApp."
+        },
+        "415": {
+          "title": "Tipo de medio no compatible",
+          "details": "WhatsApp no admite este tipo de archivo adjunto."
+        },
+        "428": {
+          "title": "Conexión con WhatsApp cerrada",
+          "details": "El socket de WhatsApp Web se cerró. Se reconectará con las mismas credenciales."
+        },
+        "429": {
+          "title": "Límite de velocidad de WhatsApp",
+          "details": "WhatsApp está limitando este número. Reduce la frecuencia de envío e inténtalo más tarde."
+        },
+        "440": {
+          "title": "Sesión reemplazada por otro dispositivo",
+          "details": "Otra sesión de WhatsApp Web se conectó con la misma cuenta. Solo un worker puede mantener una sesión; detén la otra instancia y vuelve a conectar."
+        },
+        "463": {
+          "title": "Chats nuevos restringidos",
+          "details": "WhatsApp restringió a esta cuenta el inicio de chats nuevos (bloqueo de contacto). Las conversaciones existentes siguen funcionando; evita escribir a contactos nuevos por ahora."
+        },
+        "479": {
+          "title": "Mensaje rechazado por el servidor",
+          "details": "WhatsApp rechazó el mensaje (sesión del dispositivo desactualizada o direccionamiento incorrecto). Reinicia la sesión e inténtalo de nuevo."
+        },
+        "500": {
+          "title": "Error del servidor de WhatsApp",
+          "details": "WhatsApp informó de un error interno. La sesión se reconectará con espera exponencial."
+        },
+        "503": {
+          "title": "Servicio de WhatsApp no disponible",
+          "details": "WhatsApp no está disponible temporalmente. Inténtalo de nuevo en breve."
+        },
+        "515": {
+          "title": "Se requiere reconexión tras la vinculación",
+          "details": "WhatsApp solicitó una nueva conexión. Reconecta con las mismas credenciales."
+        }
+      }
     }
   },
   "Validation": {

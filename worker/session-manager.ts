@@ -27,6 +27,7 @@ import {
   isTerminalSessionStatus,
 } from '../src/lib/whatsapp/worker-protocol'
 import { isLidJid, isPnJid, normalizeJid, parseJid } from '../src/lib/whatsapp/jid'
+import { normalizeProvider } from '../src/lib/whatsapp/provider'
 import { storedInteractivePayload } from '../src/lib/whatsapp/message-keys'
 import { normalizePhone, phoneFromJid } from '../src/lib/whatsapp/phone-utils'
 import { resolveTemplateRow } from '../src/lib/whatsapp/template-body'
@@ -87,10 +88,6 @@ export interface SessionManagerDeps {
   lookupQuotedInteractivePayload?: BaileysSessionDeps['lookupQuotedInteractivePayload']
   lookupLastInteractivePrompt?: BaileysSessionDeps['lookupLastInteractivePrompt']
   lookupMessageKey?: BaileysSessionDeps['lookupMessageKey']
-}
-
-function normalizeProvider(value: unknown): 'cloud_api' | 'baileys' {
-  return value === 'baileys' ? 'baileys' : 'cloud_api'
 }
 
 export function snapshotFromRow(row: SessionRow | null, nowMs: number): WorkerSessionSnapshot {

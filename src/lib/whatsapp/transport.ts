@@ -17,12 +17,14 @@ import { decrypt } from './encryption'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { createMetaTransport } from './transport-meta'
 import { createBaileysTransport, resolveBaileysRecipient } from './transport-baileys'
+import { normalizeProvider } from './provider'
 import type { MetaTransportCredentials } from './transport-meta'
 import type { ProviderMessageKey, WhatsAppProvider } from './events'
 import type { InteractiveButton, InteractiveListSection } from './interactive'
 import type { SendTimeParams } from './template-send-builder'
 
 export type { ProviderMessageKey, WhatsAppProvider } from './events'
+export { normalizeProvider } from './provider'
 export type { MetaTransportCredentials } from './transport-meta'
 
 export type TransportMediaKind = 'image' | 'video' | 'document' | 'audio'
@@ -125,19 +127,6 @@ export class WhatsAppNotConfiguredError extends Error {
   }
 }
 
-/**
- * Thrown when an account is configured for a provider whose transport is
- * not implemented in this build yet (Baileys before its adapter lands).
- */
-export class TransportUnavailableError extends Error {
-  readonly provider: WhatsAppProvider
-  constructor(provider: WhatsAppProvider) {
-    super(`WhatsApp transport "${provider}" is not available in this build yet`)
-    this.name = 'TransportUnavailableError'
-    this.provider = provider
-  }
-}
-
 /** The subset of a `whatsapp_config` row the transport needs. */
 export interface WhatsAppConfigLike {
   provider?: string | null
@@ -155,11 +144,6 @@ export interface GetTransportOptions {
   /** Service-role client used to load the config when neither `config`
    *  nor `credentials` is supplied. */
   db?: SupabaseClient
-}
-
-/** Unknown or missing provider values keep the legacy Cloud API default. */
-export function normalizeProvider(value: unknown): WhatsAppProvider {
-  return value === 'baileys' ? 'baileys' : 'cloud_api'
 }
 
 async function loadWhatsAppConfig(

@@ -38,6 +38,7 @@ import {
   templateMessageView,
   type TemplateMessageHeader,
 } from "@/lib/whatsapp/template-message-view";
+import { localizeWorkerFailure } from "@/lib/whatsapp/worker-error-messages";
 import { useTranslations } from "next-intl";
 
 interface MessageBubbleProps {
@@ -129,9 +130,17 @@ function TemplateHeader({
 
 function failureReason(message: Message): string | null {
   if (message.status !== "failed" || !message.error_title) return null;
-  return message.error_details
-    ? `${message.error_title} — ${message.error_details}`
-    : message.error_title;
+  const failure =
+    message.error_code != null
+      ? localizeWorkerFailure({
+          code: message.error_code,
+          title: message.error_title,
+          details: message.error_details ?? null,
+        })
+      : null;
+  const title = failure?.title ?? message.error_title;
+  const details = failure ? failure.details : (message.error_details ?? null);
+  return details ? `${title} — ${details}` : title;
 }
 
 function StatusIcon({

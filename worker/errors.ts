@@ -26,6 +26,9 @@ export interface WorkerErrorOptions {
   failure?: WorkerFailure | null
   action?: BaileysErrorAction | null
   retryable?: boolean | null
+  /** Structured `Validation.templates` message key the app localizes. */
+  reason?: string | null
+  reasonValues?: Record<string, string | number> | null
 }
 
 export class WorkerError extends Error {
@@ -34,6 +37,8 @@ export class WorkerError extends Error {
   readonly failure: WorkerFailure | null
   readonly action: BaileysErrorAction | null
   readonly retryable: boolean | null
+  readonly reason: string | null
+  readonly reasonValues: Record<string, string | number> | null
 
   constructor(
     code: WorkerErrorCode,
@@ -48,6 +53,8 @@ export class WorkerError extends Error {
     this.failure = options.failure ?? null
     this.action = options.action ?? null
     this.retryable = options.retryable ?? null
+    this.reason = options.reason ?? null
+    this.reasonValues = options.reasonValues ?? null
   }
 }
 
@@ -88,6 +95,8 @@ export function workerErrorBody(err: unknown): {
   failure: WorkerFailure | null
   action: BaileysErrorAction | null
   retryable: boolean | null
+  reason: string | null
+  reasonValues: Record<string, string | number> | null
 } {
   const workerError = toWorkerError(err)
   return {
@@ -97,6 +106,8 @@ export function workerErrorBody(err: unknown): {
     failure: workerError.failure,
     action: workerError.action,
     retryable: workerError.retryable,
+    reason: workerError.reason,
+    reasonValues: workerError.reasonValues,
   }
 }
 

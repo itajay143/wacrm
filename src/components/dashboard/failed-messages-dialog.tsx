@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog'
 import type { FailedMessage } from '@/lib/dashboard/overview'
 import { contactDisplayName } from '@/lib/contacts/display'
+import { localizeWorkerFailure } from '@/lib/whatsapp/worker-error-messages'
 
 export function FailedMessagesDialog({
   open,
@@ -57,11 +58,22 @@ export function FailedMessagesDialog({
                     </time>
                   </div>
                   <p className="mt-0.5 text-xs text-status-critical">
-                    {m.errorTitle
-                      ? m.errorCode
-                        ? t('reasonWithCode', { reason: m.errorTitle, code: m.errorCode })
-                        : m.errorTitle
-                      : t('unknownReason')}
+                    {(() => {
+                      const localized =
+                        m.errorTitle && m.errorCode != null
+                          ? localizeWorkerFailure({
+                              code: m.errorCode,
+                              title: m.errorTitle,
+                              details: null,
+                            })
+                          : null
+                      const reason = localized?.title ?? m.errorTitle
+                      return reason
+                        ? m.errorCode
+                          ? t('reasonWithCode', { reason, code: m.errorCode })
+                          : reason
+                        : t('unknownReason')
+                    })()}
                   </p>
                   {m.preview ? (
                     <p className="mt-0.5 truncate text-xs text-muted-foreground">{m.preview}</p>

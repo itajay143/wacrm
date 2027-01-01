@@ -9,7 +9,6 @@ vi.mock('baileys', () => ({
 
 import {
   OUTBOUND_MEDIA_MAX_BYTES,
-  inspectBaileysMedia,
   loadOutboundMedia,
   persistBaileysInboundMedia,
   type BaileysMediaStorage,
@@ -446,17 +445,6 @@ describe('persistBaileysInboundMedia — placeholders on failure', () => {
       expect.stringContaining('[worker/media] upload failed'),
       'bucket rejected mime'
     )
-  })
-})
-
-describe('inspectBaileysMedia', () => {
-  it('reads metadata without downloading', () => {
-    expect(inspectBaileysMedia(message(IMAGE))).toMatchObject({
-      kind: 'image',
-      mimeType: 'image/jpeg',
-      caption: 'Look at this',
-    })
-    expect(inspectBaileysMedia(message({ conversation: 'hi' }))).toBeNull()
   })
 })
 

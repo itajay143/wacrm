@@ -5,7 +5,6 @@ import {
   WorkerUnavailableError,
   getWorkerBaseUrl,
   isWorkerConfigured,
-  workerHealth,
   workerRequest,
   workerSend,
   workerSessionCommand,
@@ -233,21 +232,5 @@ describe('worker client helpers', () => {
     ;[url, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
     expect(url).toBe('http://worker:3100/internal/session/logout')
     expect(JSON.parse(String(init.body))).toEqual({ accountId: 'acc-1' })
-  })
-
-  it('workerHealth reads /health', async () => {
-    fetchMock.mockResolvedValueOnce(
-      jsonResponse({
-        ok: true,
-        workerId: 'w1',
-        authStore: 'postgres',
-        embedded: false,
-        sessions: 0,
-        uptimeSeconds: 12,
-      })
-    )
-    const health = await workerHealth()
-    expect(health).toMatchObject({ ok: true, workerId: 'w1' })
-    expect(fetchMock.mock.calls[0][0]).toBe('http://worker:3100/health')
   })
 })

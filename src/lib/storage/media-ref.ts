@@ -96,3 +96,25 @@ export function isSendableMediaUrl(value: string): boolean {
     return false;
   }
 }
+
+
+/**
+ * Resolve the account that owns a stored media object. Account folders
+ * carry the account id directly; legacy per-user folders resolve through
+ * the caller-supplied profile lookup.
+ */
+export async function resolveMediaOwnerAccount(
+  owner: MediaOwner,
+  lookupAccountForUser: (userId: string) => Promise<string | null>,
+): Promise<string | null> {
+  if (owner.kind === "account") return owner.id;
+  return lookupAccountForUser(owner.id);
+}
+
+/** Case-insensitive account comparison for stored media ownership. */
+export function mediaOwnerMatchesAccount(
+  ownerAccount: string | null | undefined,
+  accountId: string,
+): boolean {
+  return Boolean(ownerAccount) && ownerAccount!.toLowerCase() === accountId.toLowerCase();
+}

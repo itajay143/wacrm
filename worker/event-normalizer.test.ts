@@ -1,18 +1,30 @@
 import { describe, expect, it } from 'vitest'
 import type { BaileysEventMap, WAMessage } from 'baileys'
+import type { NormalizedInboundMessageEvent } from '../src/lib/whatsapp/events'
 import {
-  normalizeBaileysMessage,
   normalizeMessagesUpsert,
   normalizeReactionEvents,
   normalizeStatusEvents,
   numericReplyCandidate,
   quotedNumericReplyStanzaId,
+  type NormalizeContext,
 } from './event-normalizer'
 
 const CONTEXT = {
   accountId: 'acc-1',
   configOwnerUserId: 'owner-1',
   nowMs: () => 1_700_000_000_000,
+}
+
+function normalizeBaileysMessage(
+  message: WAMessage,
+  context: NormalizeContext,
+): NormalizedInboundMessageEvent | null {
+  const event = normalizeMessagesUpsert(
+    { messages: [message], type: 'notify' },
+    context,
+  )[0]
+  return (event as NormalizedInboundMessageEvent | undefined) ?? null
 }
 
 function message(overrides: Partial<WAMessage> = {}): WAMessage {

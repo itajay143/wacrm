@@ -376,7 +376,6 @@ describe('end-to-end inbound: Baileys events → normalizer → HTTP sink → in
     ])
 
     await waitFor(() => processed() >= 7)
-    await ctx.sink.flush()
 
     const events = h.pipeline.processInboundEvent.mock.calls.map(
       (call) => call[1] as NormalizedInboundEvent

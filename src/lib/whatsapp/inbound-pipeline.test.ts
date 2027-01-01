@@ -26,6 +26,9 @@ const h = vi.hoisted(() => ({
     reactionUpserts: [] as { row: Record<string, unknown>; options: unknown }[],
     reactionDeletes: [] as string[],
     conversationUpdates: [] as Record<string, unknown>[],
+    pendingReactions: [] as Record<string, unknown>[],
+    pendingReactionUpserts: [] as { row: Record<string, unknown>; options: unknown }[],
+    pendingReactionDeletes: [] as Record<string, unknown>[],
   },
 }))
 
@@ -179,6 +182,62 @@ function makeDb(): SupabaseClient {
               return { error: null }
             },
           }
+        case 'whatsapp_pending_reactions':
+          return {
+            select: () => {
+              const filters: Array<[string, unknown]> = []
+              const chain = {
+                eq: (column: string, value: unknown) => {
+                  filters.push([column, value])
+                  return chain
+                },
+                then: (resolve: (r: { data: unknown[]; error: null }) => unknown) => {
+                  const matched = h.state.pendingReactions
+                    .filter((row) =>
+                      filters.every(([column, value]) => row[column] === value)
+                    )
+                    .map((row) => ({ ...row }))
+                  return resolve({ data: matched, error: null })
+                },
+              }
+              return chain
+            },
+            upsert: async (row: Record<string, unknown>, options: unknown) => {
+              h.state.pendingReactionUpserts.push({ row, options })
+              const existing = h.state.pendingReactions.find(
+                (item) =>
+                  item.account_id === row.account_id &&
+                  item.conversation_id === row.conversation_id &&
+                  item.target_message_id === row.target_message_id &&
+                  item.contact_id === row.contact_id
+              )
+              if (existing) Object.assign(existing, row)
+              else {
+                h.state.pendingReactions.push({
+                  id: `pending-${h.state.pendingReactions.length + 1}`,
+                  ...row,
+                })
+              }
+              return { error: null }
+            },
+            delete: () => {
+              const filters: Array<[string, unknown]> = []
+              const chain = {
+                eq: (column: string, value: unknown) => {
+                  filters.push([column, value])
+                  return chain
+                },
+                then: (resolve: (r: { error: null }) => unknown) => {
+                  h.state.pendingReactionDeletes.push(Object.fromEntries(filters))
+                  h.state.pendingReactions = h.state.pendingReactions.filter(
+                    (row) => !filters.every(([column, value]) => row[column] === value)
+                  )
+                  return resolve({ error: null })
+                },
+              }
+              return chain
+            },
+          }
         default:
           throw new Error(`unexpected table: ${table}`)
       }
@@ -241,6 +300,9 @@ beforeEach(() => {
   h.state.reactionUpserts = []
   h.state.reactionDeletes = []
   h.state.conversationUpdates = []
+  h.state.pendingReactions = []
+  h.state.pendingReactionUpserts = []
+  h.state.pendingReactionDeletes = []
   h.findExistingContact.mockResolvedValue({
     id: 'contact-1',
     name: 'Ada',
@@ -515,7 +577,7 @@ describe('inbound pipeline: normalized reaction events', () => {
     expect(h.state.reactionDeletes).toEqual(['msg-uuid|customer|contact-1'])
   })
 
-  it('skips a reaction whose target message we never received', async () => {
+  it('parks a reaction whose target message we never received', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
       await processInboundEvent(makeDb(), reactionEvent())
@@ -525,9 +587,96 @@ describe('inbound pipeline: normalized reaction events', () => {
         expect.stringContaining('reaction target message not found'),
         'wamid.TARGET'
       )
+      expect(h.state.pendingReactionUpserts).toHaveLength(1)
+      expect(h.state.pendingReactionUpserts[0].options).toEqual({
+        onConflict: 'account_id,conversation_id,target_message_id,contact_id',
+      })
+      expect(h.state.pendingReactionUpserts[0].row).toMatchObject({
+        account_id: 'acc-1',
+        conversation_id: 'conv-1',
+        contact_id: 'contact-1',
+        chat_jid: '15551230000',
+        target_message_id: 'wamid.TARGET',
+        provider_message_id: '3EB0REACT',
+        emoji: '👍',
+      })
+      expect(h.state.pendingReactions).toHaveLength(1)
+      expect(typeof h.state.pendingReactions[0].expires_at).toBe('string')
     } finally {
       warn.mockRestore()
     }
+  })
+
+  it('replaces a parked reaction when a newer reaction arrives before the target', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const db = makeDb()
+      await processInboundEvent(db, reactionEvent())
+      await processInboundEvent(
+        db,
+        reactionEvent({
+          providerMessageId: '3EB0REACT2',
+          emoji: '❤️',
+          timestamp: 1700000005,
+        })
+      )
+      expect(h.state.pendingReactions).toHaveLength(1)
+      expect(h.state.pendingReactions[0].emoji).toBe('❤️')
+      expect(h.state.pendingReactions[0].provider_message_id).toBe('3EB0REACT2')
+      expect(h.state.pendingReactionUpserts).toHaveLength(2)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('reconciles a parked reaction when its target message arrives', async () => {
+    h.state.pendingReactions = [
+      {
+        id: 'pending-1',
+        account_id: 'acc-1',
+        conversation_id: 'conv-1',
+        contact_id: 'contact-1',
+        chat_jid: '15551230000',
+        target_message_id: '3EB0ABC123',
+        emoji: '❤️',
+        created_at: '2026-01-01T00:00:00.000Z',
+        expires_at: '2099-01-01T00:00:00.000Z',
+      },
+    ]
+    await processInboundEvent(makeDb(), messageEvent())
+    expect(h.state.reactionUpserts).toEqual([
+      {
+        row: {
+          message_id: 'msg-1',
+          conversation_id: 'conv-1',
+          actor_type: 'customer',
+          actor_id: 'contact-1',
+          emoji: '❤️',
+        },
+        options: { onConflict: 'message_id,actor_type,actor_id' },
+      },
+    ])
+    expect(h.state.pendingReactionDeletes).toEqual([{ id: 'pending-1' }])
+    expect(h.state.pendingReactions).toEqual([])
+  })
+
+  it('reconciles a parked reaction removal as a delete', async () => {
+    h.state.pendingReactions = [
+      {
+        id: 'pending-1',
+        account_id: 'acc-1',
+        conversation_id: 'conv-1',
+        contact_id: 'contact-1',
+        target_message_id: '3EB0ABC123',
+        emoji: '',
+        created_at: '2026-01-01T00:00:00.000Z',
+        expires_at: '2099-01-01T00:00:00.000Z',
+      },
+    ]
+    await processInboundEvent(makeDb(), messageEvent())
+    expect(h.state.reactionDeletes).toEqual(['msg-1|customer|contact-1'])
+    expect(h.state.reactionUpserts).toHaveLength(0)
+    expect(h.state.pendingReactions).toEqual([])
   })
 })
 

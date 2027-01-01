@@ -16,7 +16,13 @@ import type { NormalizedInboundEvent } from '../src/lib/whatsapp/events'
 import type { WorkerLogger } from './logger'
 
 export interface EventSink {
-  enqueue(events: NormalizedInboundEvent[]): void
+  /**
+   * Queue events for delivery. Durable sinks return a promise that
+   * resolves once the events are persisted (write-ahead); callers may
+   * await it before continuing so a crash cannot lose the event.
+   */
+  enqueue(events: NormalizedInboundEvent[]): void | Promise<void>
+  flush(): Promise<void>
   /** Flush queued events (bounded by the sink's stop deadline), then stop. */
   stop(): Promise<void> | void
 }
@@ -47,11 +53,19 @@ interface BatchOutcome {
   failedIndexes: number[]
 }
 
-function parseFailedIndexes(body: unknown, count: number): number[] {
+export interface FailedEventEntry {
+  index: number
+  error: string
+}
+
+export function parseFailedEntries(
+  body: unknown,
+  count: number
+): FailedEventEntry[] {
   if (!body || typeof body !== 'object') return []
   const failed = (body as { failed?: unknown }).failed
   if (!Array.isArray(failed)) return []
-  const indexes = new Set<number>()
+  const entries = new Map<number, string>()
   for (const item of failed) {
     const index =
       typeof item === 'number'
@@ -59,9 +73,22 @@ function parseFailedIndexes(body: unknown, count: number): number[] {
         : item && typeof item === 'object' && typeof (item as { index?: unknown }).index === 'number'
           ? ((item as { index: number }).index)
           : null
-    if (index !== null && index >= 0 && index < count) indexes.add(index)
+    if (index === null || index < 0 || index >= count) continue
+    const error =
+      item &&
+      typeof item === 'object' &&
+      typeof (item as { error?: unknown }).error === 'string'
+        ? (item as { error: string }).error
+        : 'Event processing failed'
+    entries.set(index, error)
   }
-  return [...indexes].sort((a, b) => a - b)
+  return [...entries.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([index, error]) => ({ index, error }))
+}
+
+function parseFailedIndexes(body: unknown, count: number): number[] {
+  return parseFailedEntries(body, count).map((entry) => entry.index)
 }
 
 export function createHttpEventSink(options: HttpEventSinkOptions): EventSink {

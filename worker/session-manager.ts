@@ -44,6 +44,10 @@ import {
   type OutboundMediaStorage,
 } from './media'
 import {
+  createMessageCacheStore,
+  type WorkerMessageCache,
+} from './message-cache'
+import {
   BaileysSession,
   parseStoredMessageKey,
   type BaileysSessionDeps,
@@ -89,6 +93,12 @@ export interface SessionManagerDeps {
   lookupQuotedInteractivePayload?: BaileysSessionDeps['lookupQuotedInteractivePayload']
   lookupLastInteractivePrompt?: BaileysSessionDeps['lookupLastInteractivePrompt']
   lookupMessageKey?: BaileysSessionDeps['lookupMessageKey']
+  /** Persistent protocol-message cache (undefined = default Supabase store, null = disabled). */
+  messageCache?: WorkerMessageCache | null
+  mediaConcurrency?: BaileysSessionDeps['mediaConcurrency']
+  mediaDownloadAttempts?: BaileysSessionDeps['mediaDownloadAttempts']
+  mediaDownloadTimeoutMs?: BaileysSessionDeps['mediaDownloadTimeoutMs']
+  mediaDownloadRetryDelayMs?: BaileysSessionDeps['mediaDownloadRetryDelayMs']
 }
 
 export function snapshotFromRow(row: SessionRow | null, nowMs: number): WorkerSessionSnapshot {
@@ -151,6 +161,12 @@ export class SessionManager {
   private readonly quotedPayloadLookupOverride?: BaileysSessionDeps['lookupQuotedInteractivePayload']
   private readonly lastPromptLookupOverride?: BaileysSessionDeps['lookupLastInteractivePrompt']
   private readonly messageKeyLookupOverride?: BaileysSessionDeps['lookupMessageKey']
+  private readonly messageCacheOverride?: WorkerMessageCache | null
+  private readonly defaultMessageCache: WorkerMessageCache
+  private readonly mediaConcurrencyOverride?: BaileysSessionDeps['mediaConcurrency']
+  private readonly mediaDownloadAttemptsOverride?: BaileysSessionDeps['mediaDownloadAttempts']
+  private readonly mediaDownloadTimeoutMsOverride?: BaileysSessionDeps['mediaDownloadTimeoutMs']
+  private readonly mediaDownloadRetryDelayMsOverride?: BaileysSessionDeps['mediaDownloadRetryDelayMs']
 
   private readonly sessions = new Map<string, BaileysSession>()
   private readonly ownedLeases = new Set<string>()
@@ -183,6 +199,19 @@ export class SessionManager {
     this.quotedPayloadLookupOverride = deps.lookupQuotedInteractivePayload
     this.lastPromptLookupOverride = deps.lookupLastInteractivePrompt
     this.messageKeyLookupOverride = deps.lookupMessageKey
+    this.messageCacheOverride = deps.messageCache
+    this.mediaConcurrencyOverride = deps.mediaConcurrency
+    this.mediaDownloadAttemptsOverride = deps.mediaDownloadAttempts
+    this.mediaDownloadTimeoutMsOverride = deps.mediaDownloadTimeoutMs
+    this.mediaDownloadRetryDelayMsOverride = deps.mediaDownloadRetryDelayMs
+    this.defaultMessageCache = createMessageCacheStore({
+      supabase: this.supabase,
+      logger: this.logger.child('message-cache'),
+      now: this.now,
+      ttlMs: this.config.messageCacheTtlMs,
+      maxRowsPerAccount: this.config.messageCacheMaxRows,
+      maxBytesPerAccount: this.config.messageCacheMaxBytes,
+    })
   }
 
   private supabaseStorage(): BaileysMediaStorage | null {
@@ -625,6 +654,22 @@ export class SessionManager {
     )
   }
 
+  private async clearMessageCache(accountId: string): Promise<void> {
+    const cache =
+      this.messageCacheOverride !== undefined
+        ? this.messageCacheOverride
+        : this.defaultMessageCache
+    if (!cache) return
+    try {
+      await cache.clearAccount(accountId)
+    } catch (err) {
+      this.logger.warn('clearing message cache on logout failed', {
+        accountId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }
+
   private async lookupMessageKey(
     accountId: string,
     providerMessageId: string
@@ -686,6 +731,15 @@ export class SessionManager {
       lookupMessageKey:
         this.messageKeyLookupOverride ??
         ((acct, id) => this.lookupMessageKey(acct, id)),
+      messageCache:
+        this.messageCacheOverride !== undefined
+          ? this.messageCacheOverride
+          : this.defaultMessageCache,
+      mediaConcurrency:
+        this.mediaConcurrencyOverride ?? this.config.mediaConcurrency,
+      mediaDownloadAttempts: this.mediaDownloadAttemptsOverride,
+      mediaDownloadTimeoutMs: this.mediaDownloadTimeoutMsOverride,
+      mediaDownloadRetryDelayMs: this.mediaDownloadRetryDelayMsOverride,
       onLidMapping: (mapping) => this.applyLidMapping(accountId, mapping),
       inboundMediaStorage:
         this.inboundMediaStorageOverride !== undefined
@@ -837,6 +891,7 @@ export class SessionManager {
       )
     }
     await this.releaseLease(accountId)
+    await this.clearMessageCache(accountId)
     await this.persistSession(accountId, {
       status: 'logged_out',
       last_disconnect_code: null,

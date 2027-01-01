@@ -53,6 +53,7 @@ import {
 } from '../src/lib/storage/media-ref'
 import { pinnedFetch } from '../src/lib/webhooks/pinned-fetch'
 import { explainBaileysErrorCode } from '../src/lib/whatsapp/baileys-errors'
+import { TimeoutError, withTimeout } from './concurrency'
 import { WorkerError } from './errors'
 
 /** Minimal service-role Storage surface this needs (fakeable in tests). */
@@ -81,6 +82,14 @@ export interface PersistBaileysMediaArgs {
   logger?: BaileysMediaLogger
   /** Clock override for tests (unix ms). */
   now?: () => number
+  /** Total download attempts including the first (default 1, no retry). */
+  downloadAttempts?: number
+  /** Per-attempt timeout in ms (default 0 = no timeout). */
+  downloadTimeoutMs?: number
+  /** Delay between download attempts in ms (default 0). */
+  downloadRetryDelayMs?: number
+  /** Test seam for retry backoff. */
+  sleep?: (ms: number) => Promise<void>
 }
 
 export interface BaileysInboundMediaResult extends BaileysMediaResolution {
@@ -189,18 +198,52 @@ export async function persistBaileysInboundMedia(
     return fail('too_large', `${info.fileSize} bytes`)
   }
 
-  let downloaded: Uint8Array | Buffer
-  try {
-    const download =
-      args.download ??
-      ((msg: WAMessage) => defaultDownload(msg, args.downloadContext))
-    downloaded = await download(message)
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err)
-    if (err instanceof MediaTooLargeError) {
+  const download =
+    args.download ??
+    ((msg: WAMessage) => defaultDownload(msg, args.downloadContext))
+  const attempts = Math.max(1, Math.floor(args.downloadAttempts ?? 1))
+  const retryDelayMs = Math.max(0, args.downloadRetryDelayMs ?? 0)
+  const sleep =
+    args.sleep ??
+    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+  const messageIdLabel = message?.key?.id ?? 'message'
+  let downloaded: Uint8Array | Buffer | null = null
+  let downloadError: unknown = null
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      downloaded = await withTimeout(
+        download(message),
+        args.downloadTimeoutMs,
+        'media download'
+      )
+      downloadError = null
+      break
+    } catch (err) {
+      downloadError = err
+      if (err instanceof MediaTooLargeError) break
+      if (attempt < attempts) {
+        const detail = err instanceof Error ? err.message : String(err)
+        logger?.warn(
+          `[worker/media] download attempt ${attempt}/${attempts} failed for ${messageIdLabel}; retrying:`,
+          detail
+        )
+        if (retryDelayMs > 0) await sleep(retryDelayMs)
+      }
+    }
+  }
+  if (!downloaded) {
+    const detail =
+      downloadError instanceof Error
+        ? downloadError.message
+        : String(downloadError ?? 'unknown error')
+    if (downloadError instanceof MediaTooLargeError) {
       return fail('too_large', `stream exceeded ${BAILEYS_MEDIA_MAX_BYTES} bytes`)
     }
-    logger?.warn(`[worker/media] download failed for ${message?.key?.id ?? 'message'}:`, detail)
+    if (downloadError instanceof TimeoutError) {
+      logger?.warn(`[worker/media] download timed out for ${messageIdLabel}:`, detail)
+      return fail('download_failed', detail)
+    }
+    logger?.warn(`[worker/media] download failed for ${messageIdLabel}:`, detail)
     return fail('download_failed', detail)
   }
 

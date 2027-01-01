@@ -37,6 +37,12 @@ export interface WorkerConfig {
   commandPollIntervalMs: number
   queuePollIntervalMs: number
   eventMaxAttempts: number
+  messageCacheTtlMs: number
+  messageCacheMaxRows: number
+  messageCacheMaxBytes: number
+  messageCacheCleanupIntervalMs: number
+  mediaConcurrency: number
+  pendingReactionSweepIntervalMs: number
   logLevel: LogLevel
 }
 
@@ -200,6 +206,52 @@ export function loadWorkerConfig(
       5,
       1,
       20
+    ),
+    messageCacheTtlMs:
+      parseInteger(
+        env.WHATSAPP_MESSAGE_CACHE_TTL_HOURS,
+        'WHATSAPP_MESSAGE_CACHE_TTL_HOURS',
+        168,
+        1,
+        8760
+      ) *
+      60 *
+      60 *
+      1000,
+    messageCacheMaxRows: parseInteger(
+      env.WHATSAPP_MESSAGE_CACHE_MAX_ROWS,
+      'WHATSAPP_MESSAGE_CACHE_MAX_ROWS',
+      2000,
+      10,
+      100_000
+    ),
+    messageCacheMaxBytes: parseInteger(
+      env.WHATSAPP_MESSAGE_CACHE_MAX_BYTES,
+      'WHATSAPP_MESSAGE_CACHE_MAX_BYTES',
+      25 * 1024 * 1024,
+      1024,
+      1024 * 1024 * 1024
+    ),
+    messageCacheCleanupIntervalMs: parseInteger(
+      env.WHATSAPP_MESSAGE_CACHE_CLEANUP_MS,
+      'WHATSAPP_MESSAGE_CACHE_CLEANUP_MS',
+      300_000,
+      10_000,
+      86_400_000
+    ),
+    mediaConcurrency: parseInteger(
+      env.WHATSAPP_MEDIA_CONCURRENCY,
+      'WHATSAPP_MEDIA_CONCURRENCY',
+      3,
+      1,
+      4
+    ),
+    pendingReactionSweepIntervalMs: parseInteger(
+      env.WHATSAPP_PENDING_REACTION_SWEEP_MS,
+      'WHATSAPP_PENDING_REACTION_SWEEP_MS',
+      60_000,
+      5000,
+      3_600_000
     ),
     logLevel,
   }

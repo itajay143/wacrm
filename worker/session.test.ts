@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   UserFacingSocketConfig,
+  WAMessage,
   WASocket,
 } from 'baileys'
 import { BaileysSession, resolveRecipientJid } from './session'
 import type { WorkerAuthStore } from './auth-store'
 import { createLogger } from './logger'
+import type { WorkerMessageCache } from './message-cache'
 
 type Handler = (payload: unknown) => void
 
@@ -46,7 +48,7 @@ class FakeSocket {
 }
 
 const flush = async () => {
-  for (let i = 0; i < 6; i++) await Promise.resolve()
+  for (let i = 0; i < 20; i++) await Promise.resolve()
 }
 
 function setup(overrides: Partial<ConstructorParameters<typeof BaileysSession>[0]> = {}) {
@@ -1548,5 +1550,332 @@ describe('BaileysSession numbered prompt tracking', () => {
       contentText: '2',
       interactiveReplyId: null,
     })
+  })
+})
+
+async function waitUntil(predicate: () => boolean, timeoutMs = 500): Promise<void> {
+  const started = Date.now()
+  while (!predicate()) {
+    if (Date.now() - started > timeoutMs) {
+      throw new Error('Timed out waiting for condition')
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2))
+  }
+}
+
+function fakePersistentCache(initial: Record<string, unknown> = {}) {
+  const rows = new Map<string, unknown>(Object.entries(initial))
+  const cache = {
+    rows,
+    get: vi.fn(async (_accountId: string, id: string) => rows.get(id) ?? null),
+    put: vi.fn(async (_accountId: string, message: WAMessage) => {
+      const id = message?.key?.id
+      if (id) rows.set(id, message.message)
+    }),
+    clearAccount: vi.fn(async () => {
+      rows.clear()
+    }),
+    cleanup: vi.fn(async () => 0),
+  }
+  return cache as typeof cache & WorkerMessageCache
+}
+
+describe('BaileysSession persistent message retrieval', () => {
+  it('falls back to persisted protocol data on a memory miss and caches it in memory', async () => {
+    const cache = fakePersistentCache({ 'DB-1': { conversation: 'from-db' } })
+    const ctx = setup({ messageCache: cache })
+    await ctx.session.start()
+    ctx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    const getMessage = ctx.createdConfigs[0].getMessage as (key: {
+      id?: string
+      remoteJid?: string
+      fromMe?: boolean
+    }) => Promise<unknown>
+    expect(
+      await getMessage({
+        id: 'DB-1',
+        remoteJid: '15551230000@s.whatsapp.net',
+        fromMe: false,
+      })
+    ).toEqual({ conversation: 'from-db' })
+    expect(cache.get).toHaveBeenCalledWith('acc-1', 'DB-1')
+    expect(await getMessage({ id: 'DB-1' })).toEqual({ conversation: 'from-db' })
+    expect(cache.get).toHaveBeenCalledTimes(1)
+  })
+
+  it('persists sent and inbound messages and serves them from a restarted session', async () => {
+    const cache = fakePersistentCache()
+    const first = setup({ messageCache: cache })
+    await first.session.start()
+    first.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+
+    first.sock.sendMessage.mockResolvedValueOnce({
+      key: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-P', fromMe: true },
+      message: { conversation: 'sent persistent' },
+      messageTimestamp: 1_700_000_200,
+    })
+    await first.session.sendText({ to: '15551230000', text: 'sent persistent' })
+    expect(cache.put).toHaveBeenCalledWith(
+      'acc-1',
+      expect.objectContaining({ key: expect.objectContaining({ id: 'OUT-P' }) })
+    )
+
+    first.sock.ev.emit('messages.upsert', {
+      type: 'notify',
+      messages: [
+        {
+          key: { remoteJid: '15551230000@s.whatsapp.net', fromMe: false, id: 'IN-P' },
+          message: { conversation: 'received persistent' },
+          messageTimestamp: 1_700_000_201,
+        },
+      ],
+    })
+    await flush()
+    expect(cache.put).toHaveBeenCalledWith(
+      'acc-1',
+      expect.objectContaining({ key: expect.objectContaining({ id: 'IN-P' }) })
+    )
+    await first.session.stop()
+
+    const second = setup({ messageCache: cache })
+    await second.session.start()
+    second.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    const getMessage = second.createdConfigs[0].getMessage as (key: {
+      id?: string
+    }) => Promise<unknown>
+    expect(await getMessage({ id: 'OUT-P' })).toEqual({
+      conversation: 'sent persistent',
+    })
+    expect(await getMessage({ id: 'IN-P' })).toEqual({
+      conversation: 'received persistent',
+    })
+  })
+
+  it('clears the persistent cache on logout', async () => {
+    const cache = fakePersistentCache({ 'OUT-1': { conversation: 'old' } })
+    const ctx = setup({ messageCache: cache })
+    await ctx.session.start()
+    ctx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    const getMessage = ctx.createdConfigs[0].getMessage as (key: {
+      id?: string
+    }) => Promise<unknown>
+    expect(await getMessage({ id: 'OUT-1' })).toEqual({ conversation: 'old' })
+    await ctx.session.logout()
+    expect(cache.clearAccount).toHaveBeenCalledWith('acc-1')
+    expect(await getMessage({ id: 'OUT-1' })).toBeUndefined()
+  })
+
+  it('returns undefined and logs when the persistent cache read throws', async () => {
+    const cache = fakePersistentCache()
+    cache.get.mockRejectedValue(new Error('db down'))
+    const ctx = setup({ messageCache: cache })
+    await ctx.session.start()
+    ctx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    const getMessage = ctx.createdConfigs[0].getMessage as (key: {
+      id?: string
+    }) => Promise<unknown>
+    expect(await getMessage({ id: 'MISSING' })).toBeUndefined()
+    expect(ctx.lines.join('\n')).toContain('persisted message lookup failed')
+  })
+
+  it('works without a persistent cache (memory only)', async () => {
+    const ctx = setup()
+    await ctx.session.start()
+    ctx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    const getMessage = ctx.createdConfigs[0].getMessage as (key: {
+      id?: string
+    }) => Promise<unknown>
+    expect(await getMessage({ id: 'NOPE' })).toBeUndefined()
+  })
+})
+
+describe('BaileysSession parallel inbound media downloads', () => {
+  function mediaStorage() {
+    return {
+      from: () => ({
+        upload: async () => ({ error: null }),
+      }),
+    }
+  }
+
+  function imageMessage(id: string, timestamp: number) {
+    return {
+      key: { remoteJid: '15559990000@s.whatsapp.net', fromMe: false, id },
+      messageTimestamp: timestamp,
+      message: {
+        imageMessage: { mimetype: 'image/jpeg', caption: id, fileLength: 4 },
+      },
+    }
+  }
+
+  it('downloads media with bounded concurrency and preserves message order', async () => {
+    const started: string[] = []
+    const releases = new Map<string, (value: Buffer) => void>()
+    let active = 0
+    let maxActive = 0
+    const download = vi.fn(async (msg: WAMessage) => {
+      const id = String(msg.key.id)
+      started.push(id)
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      return await new Promise<Buffer>((resolve) => {
+        releases.set(id, (value) => {
+          active -= 1
+          resolve(value)
+        })
+      })
+    })
+    const mediaCtx = setup({
+      mediaConcurrency: 3,
+      inboundMediaStorage: mediaStorage(),
+      downloadInboundMedia: download,
+      mediaDownloadAttempts: 1,
+    })
+    await mediaCtx.session.start()
+    mediaCtx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    mediaCtx.sock.ev.emit('messages.upsert', {
+      type: 'notify',
+      messages: [
+        imageMessage('M1', 1_700_000_000),
+        imageMessage('M2', 1_700_000_001),
+        imageMessage('M3', 1_700_000_002),
+      ],
+    })
+    await waitUntil(() => started.length === 3)
+    expect([...started].sort()).toEqual(['M1', 'M2', 'M3'])
+    expect(maxActive).toBe(3)
+
+    releases.get('M3')!(Buffer.from('m3'))
+    releases.get('M1')!(Buffer.from('m1'))
+    releases.get('M2')!(Buffer.from('m2'))
+    await waitUntil(() => mediaCtx.publishEvents.mock.calls.length === 1)
+    const events = mediaCtx.publishEvents.mock.calls[0][0] as Array<
+      Record<string, unknown>
+    >
+    expect(events.map((event) => event.providerMessageId)).toEqual([
+      'M1',
+      'M2',
+      'M3',
+    ])
+    expect(events.map((event) => event.mediaUrl)).toEqual([
+      '/api/media/chat-media/account-acc-1/inbound/M1-image-1700000000.jpg',
+      '/api/media/chat-media/account-acc-1/inbound/M2-image-1700000001.jpg',
+      '/api/media/chat-media/account-acc-1/inbound/M3-image-1700000002.jpg',
+    ])
+    expect(events.every((event) => event.errorCode === null)).toBe(true)
+  })
+
+  it('serializes downloads when mediaConcurrency is 1', async () => {
+    const started: string[] = []
+    const releases = new Map<string, (value: Buffer) => void>()
+    const download = vi.fn(async (msg: WAMessage) => {
+      const id = String(msg.key.id)
+      started.push(id)
+      return await new Promise<Buffer>((resolve) => {
+        releases.set(id, resolve)
+      })
+    })
+    const mediaCtx = setup({
+      mediaConcurrency: 1,
+      inboundMediaStorage: mediaStorage(),
+      downloadInboundMedia: download,
+      mediaDownloadAttempts: 1,
+    })
+    await mediaCtx.session.start()
+    mediaCtx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    mediaCtx.sock.ev.emit('messages.upsert', {
+      type: 'notify',
+      messages: [
+        imageMessage('S1', 1_700_000_000),
+        imageMessage('S2', 1_700_000_001),
+      ],
+    })
+    await waitUntil(() => started.length === 1)
+    expect(started).toEqual(['S1'])
+    releases.get('S1')!(Buffer.from('s1'))
+    await waitUntil(() => started.length === 2)
+    expect(started).toEqual(['S1', 'S2'])
+    releases.get('S2')!(Buffer.from('s2'))
+    await waitUntil(() => mediaCtx.publishEvents.mock.calls.length === 1)
+    const events = mediaCtx.publishEvents.mock.calls[0][0] as Array<
+      Record<string, unknown>
+    >
+    expect(events.map((event) => event.providerMessageId)).toEqual(['S1', 'S2'])
+  })
+
+  it('retries a transient download failure and still publishes the batch in order', async () => {
+    const download = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('temporary network error'))
+      .mockResolvedValueOnce(Buffer.from('recovered'))
+    const mediaCtx = setup({
+      inboundMediaStorage: mediaStorage(),
+      downloadInboundMedia: download,
+      mediaDownloadAttempts: 2,
+      mediaDownloadRetryDelayMs: 0,
+    })
+    await mediaCtx.session.start()
+    mediaCtx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    mediaCtx.sock.ev.emit('messages.upsert', {
+      type: 'notify',
+      messages: [
+        imageMessage('R1', 1_700_000_000),
+        {
+          key: { remoteJid: '15559990000@s.whatsapp.net', fromMe: false, id: 'T1' },
+          messageTimestamp: 1_700_000_001,
+          message: { conversation: 'after media' },
+        },
+      ],
+    })
+    await waitUntil(() => mediaCtx.publishEvents.mock.calls.length === 1)
+    expect(download).toHaveBeenCalledTimes(2)
+    const events = mediaCtx.publishEvents.mock.calls[0][0] as Array<
+      Record<string, unknown>
+    >
+    expect(events.map((event) => event.providerMessageId)).toEqual(['R1', 'T1'])
+    expect(events[0]).toMatchObject({
+      contentType: 'image',
+      mediaUrl: '/api/media/chat-media/account-acc-1/inbound/R1-image-1700000000.jpg',
+      errorCode: null,
+    })
+    expect(events[1]).toMatchObject({ contentType: 'text', contentText: 'after media' })
+  })
+
+  it('turns a hung download into a placeholder after the per-item timeout', async () => {
+    const download = vi.fn(() => new Promise<Buffer>(() => {}))
+    const mediaCtx = setup({
+      inboundMediaStorage: mediaStorage(),
+      downloadInboundMedia: download,
+      mediaDownloadAttempts: 1,
+      mediaDownloadTimeoutMs: 10,
+    })
+    await mediaCtx.session.start()
+    mediaCtx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    mediaCtx.sock.ev.emit('messages.upsert', {
+      type: 'notify',
+      messages: [imageMessage('H1', 1_700_000_000)],
+    })
+    await waitUntil(() => mediaCtx.publishEvents.mock.calls.length === 1)
+    const events = mediaCtx.publishEvents.mock.calls[0][0] as Array<
+      Record<string, unknown>
+    >
+    expect(events[0]).toMatchObject({
+      providerMessageId: 'H1',
+      contentType: 'image',
+      mediaUrl: null,
+      errorCode: 502,
+      errorTitle: 'Media download failed',
+    })
+    expect(String(events[0].contentText)).toContain('timed out')
   })
 })

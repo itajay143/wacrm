@@ -8,7 +8,10 @@ REVOKE ALL ON TABLE
   public.whatsapp_auth_keys,
   public.whatsapp_session_commands,
   public.whatsapp_outbound_queue,
-  public.contact_lid_mappings
+  public.contact_lid_mappings,
+  public.whatsapp_inbound_events,
+  public.whatsapp_message_cache,
+  public.whatsapp_pending_reactions
 FROM anon, authenticated;
 
 DO $$
@@ -49,7 +52,10 @@ BEGIN
       'public.whatsapp_auth_keys'::regclass,
       'public.whatsapp_session_commands'::regclass,
       'public.whatsapp_outbound_queue'::regclass,
-      'public.contact_lid_mappings'::regclass
+      'public.contact_lid_mappings'::regclass,
+      'public.whatsapp_inbound_events'::regclass,
+      'public.whatsapp_message_cache'::regclass,
+      'public.whatsapp_pending_reactions'::regclass
     ]) THEN
       FOREACH priv IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE'] LOOP
         IF has_table_privilege('authenticated', t, priv) THEN

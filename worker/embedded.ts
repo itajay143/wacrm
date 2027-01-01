@@ -18,7 +18,11 @@ import { processInboundEvent } from '@/lib/whatsapp/inbound-pipeline'
 import type { NormalizedInboundEvent } from '@/lib/whatsapp/events'
 
 import { loadWorkerConfig } from './config'
-import { createDirectEventSink } from './event-forwarder'
+import {
+  createDirectDeliverer,
+  createDurableEventSink,
+} from './durable-event-sink'
+import { createSupabaseInboundOutbox } from './inbound-outbox'
 import { createLogger } from './logger'
 import { createWorkerRuntime, type WorkerRuntime } from './runtime'
 
@@ -43,9 +47,19 @@ export async function startEmbeddedWorker(): Promise<WorkerRuntime> {
     )
 
     const db = supabaseAdmin()
-    const events = createDirectEventSink({
+    const events = createDurableEventSink({
+      outbox: createSupabaseInboundOutbox({
+        supabase: db,
+        workerId: config.workerId,
+        maxAttempts: config.eventMaxAttempts,
+        logger: logger.child('events.outbox'),
+      }),
       logger: logger.child('events'),
-      processEvent: (event: NormalizedInboundEvent) => processInboundEvent(db, event),
+      deliver: createDirectDeliverer({
+        processEvent: (event: NormalizedInboundEvent) =>
+          processInboundEvent(db, event),
+        logger: logger.child('events'),
+      }),
     })
 
     const runtime = createWorkerRuntime({

@@ -16,6 +16,12 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { normalizePhone } from './phone-utils'
 import { lookupMessageByProviderId } from './message-keys'
 import {
+  applyCustomerReaction,
+  lookupReactionTargetInternalId,
+  parkPendingReaction,
+  reconcilePendingReactionsForTarget,
+} from './reactions'
+import {
   hasUsableIdentity,
   identityDisplayName,
   isPlaceholderContactName,
@@ -233,8 +239,11 @@ async function resolveThread(
  * they're per-(target, actor) state. We upsert / delete on
  * `message_reactions`, never write a row into `messages`.
  *
- * Best-effort: a missing parent (we never received it) is logged and
- * skipped so the webhook still acks 200 to Meta.
+ * A reaction whose target message is not stored yet (media download/DB
+ * write still in flight, offline replay ordering, or a restart) is
+ * parked in `whatsapp_pending_reactions` instead of being dropped; it is
+ * reconciled when the target message is inserted or by the worker's
+ * periodic sweep.
  */
 export async function processInboundReaction(
   db: SupabaseClient,
@@ -250,66 +259,47 @@ export async function processInboundReaction(
   })
   if (!thread) return
 
-  await handleReaction(
+  if (!event.targetProviderMessageId) return
+  const targetInternalId = await lookupReactionTargetInternalId(
     db,
     event.targetProviderMessageId,
-    event.emoji,
-    thread.conversation.id,
-    thread.contact.id
-  )
-}
-
-async function handleReaction(
-  db: SupabaseClient,
-  targetProviderMessageId: string,
-  emoji: string,
-  conversationId: string,
-  contactId: string
-) {
-  if (!targetProviderMessageId) return
-
-  const targetInternalId = await lookupInternalIdByProviderId(
-    db,
-    targetProviderMessageId,
-    conversationId
+    thread.conversation.id
   )
   if (!targetInternalId) {
     console.warn(
-      '[webhook] reaction target message not found; skipping',
-      targetProviderMessageId
+      '[webhook] reaction target message not found; parking for reconciliation',
+      event.targetProviderMessageId
     )
+    const identity = event.identity
+    const chatJid =
+      event.providerMessageKey?.remoteJid ??
+      identity.jid ??
+      identity.lid ??
+      identity.phone ??
+      ''
+    const senderJid =
+      identity.jid ?? identity.lid ?? identity.phone ?? chatJid
+    await parkPendingReaction(db, {
+      accountId: event.accountId,
+      conversationId: thread.conversation.id,
+      contactId: thread.contact.id,
+      chatJid,
+      senderJid: senderJid || null,
+      targetProviderMessageId: event.targetProviderMessageId,
+      providerMessageId: event.providerMessageId,
+      emoji: event.emoji,
+      identity,
+      timestamp: event.timestamp,
+    })
     return
   }
 
-  // Empty emoji = removal (per Meta's Cloud API spec).
-  if (!emoji) {
-    const { error: delError } = await db
-      .from('message_reactions')
-      .delete()
-      .eq('message_id', targetInternalId)
-      .eq('actor_type', 'customer')
-      .eq('actor_id', contactId)
-    if (delError) {
-      console.error('[webhook] reaction delete failed:', delError.message)
-    }
-    return
-  }
-
-  const { error: upsertError } = await db
-    .from('message_reactions')
-    .upsert(
-      {
-        message_id: targetInternalId,
-        conversation_id: conversationId,
-        actor_type: 'customer',
-        actor_id: contactId,
-        emoji,
-      },
-      { onConflict: 'message_id,actor_type,actor_id' }
-    )
-  if (upsertError) {
-    console.error('[webhook] reaction upsert failed:', upsertError.message)
-  }
+  await applyCustomerReaction(db, {
+    targetMessageId: targetInternalId,
+    emoji: event.emoji,
+    conversationId: thread.conversation.id,
+    contactId: thread.contact.id,
+  })
 }
 
 export async function processInboundMessage(
@@ -419,7 +409,30 @@ export async function processInboundMessage(
       '[webhook] duplicate inbound message ignored (idempotent replay):',
       providerMessageId
     )
+    try {
+      await reconcilePendingReactionsForTarget(db, {
+        accountId,
+        conversationId: conversation.id,
+        targetProviderMessageId: providerMessageId,
+      })
+    } catch (err) {
+      console.error('[webhook] pending reaction reconcile failed:', err)
+    }
     return
+  }
+
+  // A parked reaction can arrive before its target message row exists;
+  // reconcile it now that the message is stored.
+  try {
+    await reconcilePendingReactionsForTarget(db, {
+      accountId,
+      conversationId: conversation.id,
+      targetProviderMessageId: providerMessageId,
+      targetInternalId:
+        (insertedRows[0] as { id?: string } | undefined)?.id ?? null,
+    })
+  } catch (err) {
+    console.error('[webhook] pending reaction reconcile failed:', err)
   }
 
   let isFirstInboundMessage = false

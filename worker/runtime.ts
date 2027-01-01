@@ -7,13 +7,23 @@
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 
+import { sweepPendingReactions } from '../src/lib/whatsapp/reactions'
 import type { WorkerAuthStore } from './auth-store'
 import { createWorkerAuthStore } from './auth-store'
 import { SessionCommandConsumer } from './command-consumer'
 import type { WorkerConfig } from './config'
-import { createHttpEventSink, type EventSink } from './event-forwarder'
+import {
+  createDurableEventSink,
+  createHttpDeliverer,
+} from './durable-event-sink'
+import type { EventSink } from './event-forwarder'
+import { createSupabaseInboundOutbox } from './inbound-outbox'
 import { createInternalServer, type InternalServer } from './internal-server'
 import { createLogger, type WorkerLogger } from './logger'
+import {
+  createMessageCacheStore,
+  type WorkerMessageCache,
+} from './message-cache'
 import { OutboundQueueConsumer } from './outbound-queue'
 import { TokenBucketPacer } from './pacer'
 import { SessionManager } from './session-manager'
@@ -37,6 +47,7 @@ export interface WorkerRuntime {
   readonly commands: SessionCommandConsumer
   readonly outboundQueue: OutboundQueueConsumer
   readonly events: EventSink
+  readonly messageCache: WorkerMessageCache
   readonly server: InternalServer
   start(): Promise<{ host: string; port: number }>
   stop(): Promise<void>
@@ -71,13 +82,32 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps): WorkerRuntime {
     if (!config.appUrl) {
       throw new Error('WHATSAPP_APP_URL is required for the dedicated worker')
     }
-    events = createHttpEventSink({
-      appUrl: config.appUrl,
-      secret: config.workerSecret,
+    events = createDurableEventSink({
+      outbox: createSupabaseInboundOutbox({
+        supabase,
+        workerId: config.workerId,
+        maxAttempts: config.eventMaxAttempts,
+        now: deps.now,
+        logger: logger.child('events.outbox'),
+      }),
       logger: logger.child('events'),
-      maxAttempts: config.eventMaxAttempts,
+      deliver: createHttpDeliverer({
+        appUrl: config.appUrl,
+        secret: config.workerSecret,
+        logger: logger.child('events'),
+      }),
+      now: deps.now,
     })
   }
+
+  const messageCache = createMessageCacheStore({
+    supabase,
+    logger: logger.child('message-cache'),
+    now: deps.now,
+    ttlMs: config.messageCacheTtlMs,
+    maxRowsPerAccount: config.messageCacheMaxRows,
+    maxBytesPerAccount: config.messageCacheMaxBytes,
+  })
 
   const manager = new SessionManager({
     config,
@@ -85,6 +115,7 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps): WorkerRuntime {
     authStore,
     logger: logger.child('manager'),
     publishEvents: (batch) => events.enqueue(batch),
+    messageCache,
     makeSocket: deps.makeSocket,
     now: deps.now,
   })
@@ -127,6 +158,31 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps): WorkerRuntime {
   })
 
   let stopped = false
+  let cacheCleanupTimer: ReturnType<typeof setInterval> | null = null
+  let reactionSweepTimer: ReturnType<typeof setInterval> | null = null
+
+  async function runReactionSweep(): Promise<void> {
+    try {
+      const result = await sweepPendingReactions(supabase, { now: deps.now })
+      if (result.reconciled > 0 || result.expired > 0) {
+        logger.info('pending reaction sweep', {
+          reconciled: result.reconciled,
+          expired: result.expired,
+          remaining: result.remaining,
+        })
+      }
+    } catch (err) {
+      logger.warn('pending reaction sweep failed', {
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }
+
+  function unrefTimer(timer: ReturnType<typeof setInterval>): void {
+    if (typeof timer === 'object' && timer && 'unref' in timer) {
+      ;(timer as { unref(): void }).unref()
+    }
+  }
 
   return {
     config,
@@ -137,6 +193,7 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps): WorkerRuntime {
     commands,
     outboundQueue,
     events,
+    messageCache,
     server,
 
     async start() {
@@ -144,6 +201,16 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps): WorkerRuntime {
       commands.start()
       outboundQueue.start()
       manager.startHeartbeat()
+      cacheCleanupTimer = setInterval(() => {
+        void messageCache.cleanup()
+      }, config.messageCacheCleanupIntervalMs)
+      unrefTimer(cacheCleanupTimer)
+      reactionSweepTimer = setInterval(() => {
+        void runReactionSweep()
+      }, config.pendingReactionSweepIntervalMs)
+      unrefTimer(reactionSweepTimer)
+      void messageCache.cleanup()
+      void runReactionSweep()
       logger.info('worker started', {
         workerId: config.workerId,
         host: address.host,
@@ -162,6 +229,14 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps): WorkerRuntime {
     async stop() {
       if (stopped) return
       stopped = true
+      if (cacheCleanupTimer) {
+        clearInterval(cacheCleanupTimer)
+        cacheCleanupTimer = null
+      }
+      if (reactionSweepTimer) {
+        clearInterval(reactionSweepTimer)
+        reactionSweepTimer = null
+      }
       commands.stop()
       outboundQueue.stop()
       await manager.stopAll().catch((err) => {

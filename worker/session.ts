@@ -67,6 +67,7 @@ import {
   type RenderTemplateInput,
 } from '../src/lib/whatsapp/template-render'
 import type { OpenedAuthState, WorkerAuthStore } from './auth-store'
+import { mapWithConcurrency } from './concurrency'
 import { sendFailureError, WorkerError } from './errors'
 import {
   normalizeMessagesUpsert,
@@ -82,6 +83,7 @@ import {
   type OutboundMediaKind,
   type OutboundMediaResult,
 } from './media'
+import type { WorkerMessageCache } from './message-cache'
 import { DEFAULT_QR_TTL_MS, QrStore } from './qr'
 
 export interface SessionPersistPatch {
@@ -103,8 +105,18 @@ export interface BaileysSessionDeps {
   workerId: string
   authStore: WorkerAuthStore
   logger: WorkerLogger
-  publishEvents(events: NormalizedInboundEvent[]): void
+  publishEvents(events: NormalizedInboundEvent[]): void | Promise<void>
   persistSession(patch: SessionPersistPatch): Promise<void>
+  /** Persistent protocol-message cache used by getMessage after cache misses/restarts. */
+  messageCache?: WorkerMessageCache | null
+  /** Maximum concurrent inbound media downloads (clamped 1–4, default 3). */
+  mediaConcurrency?: number
+  /** Total inbound media download attempts including the first (default 2). */
+  mediaDownloadAttempts?: number
+  /** Per-attempt inbound media download timeout in ms (default 60s). */
+  mediaDownloadTimeoutMs?: number
+  /** Delay between inbound media download attempts in ms (default 500). */
+  mediaDownloadRetryDelayMs?: number
   lookupMessageKey?(
     accountId: string,
     providerMessageId: string
@@ -160,6 +172,11 @@ const DEFAULT_BASE_DELAY_MS = 2_000
 const DEFAULT_MAX_DELAY_MS = 60_000
 const RESTART_REQUIRED_DELAY_MS = 1_000
 const MESSAGE_CACHE_MAX = 500
+const DEFAULT_MEDIA_CONCURRENCY = 3
+const MAX_MEDIA_CONCURRENCY = 4
+const DEFAULT_MEDIA_DOWNLOAD_ATTEMPTS = 2
+const DEFAULT_MEDIA_DOWNLOAD_TIMEOUT_MS = 60_000
+const DEFAULT_MEDIA_DOWNLOAD_RETRY_DELAY_MS = 500
 
 const PN_SUFFIX = '@s.whatsapp.net'
 const LID_SUFFIX = '@lid'
@@ -262,8 +279,15 @@ export class BaileysSession {
   private readonly workerId: string
   private readonly authStore: WorkerAuthStore
   private readonly logger: WorkerLogger
-  private readonly publishEvents: (events: NormalizedInboundEvent[]) => void
+  private readonly publishEvents: (
+    events: NormalizedInboundEvent[]
+  ) => void | Promise<void>
   private readonly persist: (patch: SessionPersistPatch) => Promise<void>
+  private readonly persistedMessageCache: WorkerMessageCache | null
+  private readonly mediaConcurrency: number
+  private readonly mediaDownloadAttempts: number
+  private readonly mediaDownloadTimeoutMs: number
+  private readonly mediaDownloadRetryDelayMs: number
   private readonly lookupMessageKey?: BaileysSessionDeps['lookupMessageKey']
   private readonly inboundMediaStorage: BaileysMediaStorage | null
   private readonly downloadInboundMedia?: BaileysSessionDeps['downloadInboundMedia']
@@ -315,6 +339,25 @@ export class BaileysSession {
     this.logger = deps.logger
     this.publishEvents = deps.publishEvents
     this.persist = deps.persistSession
+    this.persistedMessageCache = deps.messageCache ?? null
+    this.mediaConcurrency = Math.min(
+      MAX_MEDIA_CONCURRENCY,
+      Math.max(1, Math.floor(deps.mediaConcurrency ?? DEFAULT_MEDIA_CONCURRENCY))
+    )
+    this.mediaDownloadAttempts = Math.max(
+      1,
+      Math.floor(deps.mediaDownloadAttempts ?? DEFAULT_MEDIA_DOWNLOAD_ATTEMPTS)
+    )
+    this.mediaDownloadTimeoutMs = Math.max(
+      0,
+      Math.floor(deps.mediaDownloadTimeoutMs ?? DEFAULT_MEDIA_DOWNLOAD_TIMEOUT_MS)
+    )
+    this.mediaDownloadRetryDelayMs = Math.max(
+      0,
+      Math.floor(
+        deps.mediaDownloadRetryDelayMs ?? DEFAULT_MEDIA_DOWNLOAD_RETRY_DELAY_MS
+      )
+    )
     this.lookupMessageKey = deps.lookupMessageKey
     this.inboundMediaStorage = deps.inboundMediaStorage ?? null
     this.downloadInboundMedia = deps.downloadInboundMedia
@@ -408,7 +451,10 @@ export class BaileysSession {
         getMessage: async (key) => {
           const id = key?.id
           if (!id) return undefined
-          return (this.messageCache.get(id)?.message ?? undefined) as never
+          const cached = this.messageCache.get(id)
+          if (cached?.message) return cached.message as never
+          const stored = await this.loadPersistedMessage(id, key)
+          return (stored ?? undefined) as never
         },
       }
       const sock = this.makeSocket(socketConfig)
@@ -548,7 +594,7 @@ export class BaileysSession {
     this.promptByMessage.clear()
   }
 
-  private cacheMessage(message: WAMessage | null | undefined): void {
+  private rememberMessage(message: WAMessage | null | undefined): void {
     const id = message?.key?.id
     if (!id || !message?.message) return
     if (this.messageCache.has(id)) this.messageCache.delete(id)
@@ -558,6 +604,60 @@ export class BaileysSession {
       if (oldest === undefined) break
       this.messageCache.delete(oldest)
     }
+  }
+
+  private cacheMessage(message: WAMessage | null | undefined): void {
+    const id = message?.key?.id
+    if (!id || !message?.message) return
+    this.rememberMessage(message)
+    if (!this.persistedMessageCache) return
+    void this.persistedMessageCache.put(this.accountId, message).catch((err) => {
+      this.logger.warn('persisting cached message failed', {
+        accountId: this.accountId,
+        messageId: id,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    })
+  }
+
+  private async loadPersistedMessage(
+    id: string,
+    key?: WAMessageKey
+  ): Promise<unknown | null> {
+    if (!this.persistedMessageCache) return null
+    try {
+      const stored = await this.persistedMessageCache.get(this.accountId, id)
+      if (!stored) return null
+      this.rememberMessage({
+        key: {
+          remoteJid: key?.remoteJid ?? undefined,
+          id,
+          fromMe: Boolean(key?.fromMe),
+          ...(key?.participant ? { participant: key.participant } : {}),
+        },
+        message: stored as WAMessage['message'],
+      } as WAMessage)
+      return stored
+    } catch (err) {
+      this.logger.warn('persisted message lookup failed', {
+        accountId: this.accountId,
+        messageId: id,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return null
+    }
+  }
+
+  private clearPersistedMessages(): void {
+    if (!this.persistedMessageCache) return
+    void this.persistedMessageCache
+      .clearAccount(this.accountId)
+      .catch((err) => {
+        this.logger.warn('clearing persisted message cache failed', {
+          accountId: this.accountId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
   }
 
   private handleLidMapping(
@@ -635,70 +735,110 @@ export class BaileysSession {
 
       for (const message of messages) {
         this.cacheMessage(message)
+      }
+
+      const candidates = messages.filter((message) => {
         const key = message?.key
-        if (!key?.id || key.fromMe) continue
+        return Boolean(key?.id && !key.fromMe)
+      })
 
-        if (this.inboundMediaStorage) {
-          const media = await persistBaileysInboundMedia({
-            message,
-            accountId: this.accountId,
-            storage: this.inboundMediaStorage,
-            download: this.downloadInboundMedia
-              ? (msg) => this.downloadInboundMedia!(msg, downloadContext)
-              : undefined,
-            downloadContext,
-            logger: this.logger,
-            now: this.now,
-          })
-          if (media) mediaByMessageId[key.id] = media
-        }
-
-        const candidate = numericReplyCandidate(message)
-        if (candidate?.stanzaId) {
-          const cached = this.findPromptForMessage(candidate.stanzaId)
-          if (cached) {
-            quotedInteractivePayloadByStanzaId[candidate.stanzaId] = cached
-          } else if (this.lookupQuotedInteractivePayload) {
-            try {
-              const payload = await this.lookupQuotedInteractivePayload(
-                this.accountId,
-                candidate.stanzaId
-              )
-              if (payload) {
-                quotedInteractivePayloadByStanzaId[candidate.stanzaId] = payload
-              }
-            } catch (err) {
-              this.logger.warn('quoted interactive payload lookup failed', {
+      // Media downloads run in parallel up to the configured concurrency
+      // (default 3, capped at 4); results are merged in the original
+      // message order so normalized event ordering is unchanged.
+      const prepared = await mapWithConcurrency(
+        candidates,
+        this.mediaConcurrency,
+        async (message) => {
+          const key = message.key
+          const id = key?.id as string
+          let media: BaileysInboundMediaResult | null = null
+          let quotedPayload: InteractiveMessagePayload | null = null
+          let interactivePayload: InteractiveMessagePayload | null = null
+          const candidate = numericReplyCandidate(message)
+          try {
+            if (this.inboundMediaStorage) {
+              media = await persistBaileysInboundMedia({
+                message,
                 accountId: this.accountId,
-                error: err instanceof Error ? err.message : String(err),
+                storage: this.inboundMediaStorage,
+                download: this.downloadInboundMedia
+                  ? (msg) => this.downloadInboundMedia!(msg, downloadContext)
+                  : undefined,
+                downloadContext,
+                logger: this.logger,
+                now: this.now,
+                downloadAttempts: this.mediaDownloadAttempts,
+                downloadTimeoutMs: this.mediaDownloadTimeoutMs,
+                downloadRetryDelayMs: this.mediaDownloadRetryDelayMs,
               })
             }
-          }
-        } else if (candidate && key.id) {
-          let payload = this.findPromptForChat([
-            key.remoteJid,
-            key.remoteJidAlt,
-          ])
-          if (!payload && this.lookupLastInteractivePrompt) {
-            for (const jid of [key.remoteJid, key.remoteJidAlt]) {
-              if (!jid) continue
-              try {
-                payload = await this.lookupLastInteractivePrompt(
-                  this.accountId,
-                  jid
-                )
-              } catch (err) {
-                this.logger.warn('last interactive prompt lookup failed', {
-                  accountId: this.accountId,
-                  error: err instanceof Error ? err.message : String(err),
-                })
+
+            if (candidate?.stanzaId) {
+              const cached = this.findPromptForMessage(candidate.stanzaId)
+              if (cached) {
+                quotedPayload = cached
+              } else if (this.lookupQuotedInteractivePayload) {
+                try {
+                  const payload = await this.lookupQuotedInteractivePayload(
+                    this.accountId,
+                    candidate.stanzaId
+                  )
+                  if (payload) quotedPayload = payload
+                } catch (err) {
+                  this.logger.warn('quoted interactive payload lookup failed', {
+                    accountId: this.accountId,
+                    error: err instanceof Error ? err.message : String(err),
+                  })
+                }
               }
-              if (payload) break
+            } else if (candidate && id) {
+              let payload = this.findPromptForChat([
+                key.remoteJid,
+                key.remoteJidAlt,
+              ])
+              if (!payload && this.lookupLastInteractivePrompt) {
+                for (const jid of [key.remoteJid, key.remoteJidAlt]) {
+                  if (!jid) continue
+                  try {
+                    payload = await this.lookupLastInteractivePrompt(
+                      this.accountId,
+                      jid
+                    )
+                  } catch (err) {
+                    this.logger.warn('last interactive prompt lookup failed', {
+                      accountId: this.accountId,
+                      error: err instanceof Error ? err.message : String(err),
+                    })
+                  }
+                  if (payload) break
+                }
+              }
+              if (payload) interactivePayload = payload
             }
+          } catch (err) {
+            this.logger.warn('inbound message preparation failed', {
+              accountId: this.accountId,
+              messageId: id ?? null,
+              error: err instanceof Error ? err.message : String(err),
+            })
           }
-          if (payload) {
-            interactivePayloadByMessageId[key.id] = payload
+          return {
+            id,
+            stanzaId: candidate?.stanzaId ?? null,
+            media,
+            quotedPayload,
+            interactivePayload,
           }
+        }
+      )
+
+      for (const item of prepared) {
+        if (item.media) mediaByMessageId[item.id] = item.media
+        if (item.quotedPayload && item.stanzaId) {
+          quotedInteractivePayloadByStanzaId[item.stanzaId] = item.quotedPayload
+        }
+        if (item.interactivePayload) {
+          interactivePayloadByMessageId[item.id] = item.interactivePayload
         }
       }
 
@@ -716,7 +856,7 @@ export class BaileysSession {
           accountId: this.accountId,
           count: events.length,
         })
-        this.publishEvents(events)
+        await Promise.resolve(this.publishEvents(events))
       }
     } catch (err) {
       this.logger.error('messages.upsert normalization failed', {
@@ -726,9 +866,9 @@ export class BaileysSession {
     }
   }
 
-  private handleReactions(
+  private async handleReactions(
     reactions: BaileysEventMap['messages.reaction']
-  ): void {
+  ): Promise<void> {
     try {
       const events = normalizeReactionEvents(reactions, {
         accountId: this.accountId,
@@ -740,7 +880,7 @@ export class BaileysSession {
           accountId: this.accountId,
           count: events.length,
         })
-        this.publishEvents(events)
+        await Promise.resolve(this.publishEvents(events))
       }
     } catch (err) {
       this.logger.error('messages.reaction normalization failed', {
@@ -750,9 +890,9 @@ export class BaileysSession {
     }
   }
 
-  private handleStatusUpdates(
+  private async handleStatusUpdates(
     args: Parameters<typeof normalizeStatusEvents>[0]
-  ): void {
+  ): Promise<void> {
     try {
       const events = normalizeStatusEvents(args, {
         accountId: this.accountId,
@@ -764,7 +904,7 @@ export class BaileysSession {
           accountId: this.accountId,
           count: events.length,
         })
-        this.publishEvents(events)
+        await Promise.resolve(this.publishEvents(events))
       }
     } catch (err) {
       this.logger.error('message status normalization failed', {
@@ -1155,6 +1295,7 @@ export class BaileysSession {
     this.pushName = null
     this.messageCache.clear()
     this.clearPrompts()
+    this.clearPersistedMessages()
   }
 
   /** Ends the socket and closes the auth state without deleting creds. */
@@ -1284,6 +1425,19 @@ export class BaileysSession {
     return this.snapshot()
   }
 
+  private async drainInboundChain(timeoutMs: number): Promise<void> {
+    const chain = this.inboundChain
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const deadline = new Promise<void>((resolve) => {
+      timer = this.setTimer(resolve, timeoutMs)
+    })
+    try {
+      await Promise.race([chain, deadline])
+    } finally {
+      if (timer) this.clearTimer(timer)
+    }
+  }
+
   /** Graceful worker shutdown: close the socket, keep creds + status. */
   async stop(): Promise<void> {
     this.stopping = true
@@ -1294,6 +1448,9 @@ export class BaileysSession {
       this.reconnectTimer = null
     }
     await this.stopSocketKeepCreds()
+    // Let in-flight inbound handling persist its events before the
+    // runtime flushes and stops the event sink.
+    await this.drainInboundChain(10_000)
     this.messageCache.clear()
     this.clearPrompts()
   }

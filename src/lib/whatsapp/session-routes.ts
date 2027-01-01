@@ -1,0 +1,88 @@
+/**
+ * Shared implementation for the admin-only WhatsApp Web session action
+ * routes (connect / disconnect / logout / restart).
+ */
+
+import { NextResponse } from 'next/server'
+
+import {
+  ForbiddenError,
+  UnauthorizedError,
+  requireRole,
+  toErrorResponse,
+} from '@/lib/auth/account'
+import { supabaseAdmin } from '@/lib/flows/admin-client'
+import { getT } from '@/lib/i18n/translate'
+import {
+  checkRateLimit,
+  rateLimitResponse,
+  RATE_LIMITS,
+} from '@/lib/rate-limit'
+
+import {
+  enqueueAndDispatchSessionCommand,
+  loadAccountProvider,
+} from './session-commands'
+import type { SessionCommandType } from './worker-protocol'
+
+const t = getT('Api')
+
+export async function handleSessionCommand(
+  type: SessionCommandType
+): Promise<NextResponse> {
+  try {
+    const { accountId, userId } = await requireRole('admin')
+
+    const limit = checkRateLimit(
+      `whatsapp-session:${type}:${userId}`,
+      RATE_LIMITS.whatsappAdmin
+    )
+    if (!limit.success) return rateLimitResponse(limit)
+
+    const db = supabaseAdmin()
+    const account = await loadAccountProvider(db, accountId)
+    if (!account || account.provider !== 'baileys') {
+      return NextResponse.json(
+        { error: t('whatsappSession.notBaileys') },
+        { status: 400 }
+      )
+    }
+
+    const result = await enqueueAndDispatchSessionCommand(db, {
+      accountId,
+      type,
+      requestedBy: userId,
+    })
+
+    if (result.kind === 'executed') {
+      return NextResponse.json({
+        success: true,
+        command_id: result.commandId,
+        session: result.session,
+      })
+    }
+    if (result.kind === 'queued') {
+      return NextResponse.json(
+        {
+          success: true,
+          queued: true,
+          command_id: result.commandId,
+        },
+        { status: 202 }
+      )
+    }
+    return NextResponse.json(
+      { error: result.message, code: result.code },
+      { status: result.httpStatus }
+    )
+  } catch (err) {
+    if (err instanceof UnauthorizedError || err instanceof ForbiddenError) {
+      return toErrorResponse(err)
+    }
+    console.error(`Error in WhatsApp session ${type}:`, err)
+    return NextResponse.json(
+      { error: t('common.internalServerError') },
+      { status: 500 }
+    )
+  }
+}

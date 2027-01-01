@@ -1,3 +1,15 @@
+-- Migrations after 064 (076–078) revoke these tables from client roles
+-- again after the default privileges above would have granted them.
+-- Re-apply that final state here so this check reflects a migrated
+-- project rather than the intermediate post-064 grant.
+REVOKE ALL ON TABLE
+  public.whatsapp_sessions,
+  public.whatsapp_auth_creds,
+  public.whatsapp_auth_keys,
+  public.whatsapp_session_commands,
+  public.whatsapp_outbound_queue
+FROM anon, authenticated;
+
 DO $$
 DECLARE
   t regclass;
@@ -27,6 +39,21 @@ BEGIN
       IF has_table_privilege('authenticated', t, 'SELECT') THEN
         RAISE EXCEPTION 'authenticated can read pending_message_statuses';
       END IF;
+      CONTINUE;
+    END IF;
+
+    IF t = ANY (ARRAY[
+      'public.whatsapp_sessions'::regclass,
+      'public.whatsapp_auth_creds'::regclass,
+      'public.whatsapp_auth_keys'::regclass,
+      'public.whatsapp_session_commands'::regclass,
+      'public.whatsapp_outbound_queue'::regclass
+    ]) THEN
+      FOREACH priv IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE'] LOOP
+        IF has_table_privilege('authenticated', t, priv) THEN
+          RAISE EXCEPTION 'authenticated can % on service-role-only table %', priv, t;
+        END IF;
+      END LOOP;
       CONTINUE;
     END IF;
 

@@ -1,0 +1,584 @@
+/**
+ * SessionManager — registry of per-account Baileys sessions.
+ *
+ * - one session per account, guarded by a DB lease in `whatsapp_sessions`
+ *   (claim / renew / release RPCs from migration 076) in addition to the
+ *   official Postgres auth store's own account claim
+ * - connect / disconnect / logout / restart / send / status
+ * - auto-resume of accounts that were connected/reconnecting on boot
+ * - heartbeat that renews held leases and stops sessions whose lease was
+ *   lost to another worker
+ */
+
+import type { SupabaseClient } from '@supabase/supabase-js'
+
+import type { NormalizedInboundEvent } from '../src/lib/whatsapp/events'
+import type {
+  SessionStatus,
+  WorkerSendRequest,
+  WorkerSendResult,
+  WorkerSessionSnapshot,
+} from '../src/lib/whatsapp/worker-protocol'
+import { isSessionStatus } from '../src/lib/whatsapp/worker-protocol'
+import type { WorkerAuthStore } from './auth-store'
+import type { WorkerConfig } from './config'
+import { WorkerError } from './errors'
+import type { WorkerLogger } from './logger'
+import {
+  BaileysSession,
+  parseStoredMessageKey,
+  type BaileysSessionDeps,
+} from './session'
+
+export interface SessionRow {
+  account_id: string
+  provider?: string | null
+  status?: string | null
+  me_jid?: string | null
+  me_lid?: string | null
+  phone_e164?: string | null
+  push_name?: string | null
+  device_info?: Record<string, unknown> | null
+  last_connected_at?: string | null
+  last_disconnect_code?: number | null
+  last_error?: string | null
+  reconnect_attempts?: number | null
+  lock_owner?: string | null
+  locked_until?: string | null
+  updated_at?: string | null
+}
+
+export interface SessionManagerDeps {
+  config: WorkerConfig
+  supabase: SupabaseClient
+  authStore: WorkerAuthStore
+  logger: WorkerLogger
+  publishEvents(events: NormalizedInboundEvent[]): void
+  makeSocket?: BaileysSessionDeps['makeSocket']
+  now?: () => number
+  random?: () => number
+  leaseSeconds?: number
+  heartbeatIntervalMs?: number
+  sessionFactory?: (args: BaileysSessionDeps) => BaileysSession
+}
+
+function normalizeProvider(value: unknown): 'cloud_api' | 'baileys' {
+  return value === 'baileys' ? 'baileys' : 'cloud_api'
+}
+
+export function snapshotFromRow(row: SessionRow | null, nowMs: number): WorkerSessionSnapshot {
+  const status: SessionStatus =
+    row && isSessionStatus(row.status) ? row.status : 'disconnected'
+  return {
+    accountId: row?.account_id ?? '',
+    provider: 'baileys',
+    status,
+    qr: null,
+    meJid: row?.me_jid ?? null,
+    meLid: row?.me_lid ?? null,
+    phoneE164: row?.phone_e164 ?? null,
+    pushName: row?.push_name ?? null,
+    lastConnectedAt: row?.last_connected_at ?? null,
+    lastDisconnectCode: row?.last_disconnect_code ?? null,
+    lastError: row?.last_error ?? null,
+    reconnectAttempts: row?.reconnect_attempts ?? 0,
+    workerId: row?.lock_owner ?? null,
+    updatedAt: row?.updated_at ?? new Date(nowMs).toISOString(),
+  }
+}
+
+const ACTIVE_STATUSES: SessionStatus[] = [
+  'pairing',
+  'connecting',
+  'connected',
+  'reconnecting',
+]
+
+export class SessionManager {
+  private readonly config: WorkerConfig
+  private readonly supabase: SupabaseClient
+  private readonly authStore: WorkerAuthStore
+  private readonly logger: WorkerLogger
+  private readonly publishEvents: (events: NormalizedInboundEvent[]) => void
+  private readonly makeSocket?: BaileysSessionDeps['makeSocket']
+  private readonly now: () => number
+  private readonly random?: () => number
+  private readonly leaseSeconds: number
+  private readonly heartbeatIntervalMs: number
+  private readonly sessionFactory: (args: BaileysSessionDeps) => BaileysSession
+
+  private readonly sessions = new Map<string, BaileysSession>()
+  private readonly ownedLeases = new Set<string>()
+  private heartbeat: ReturnType<typeof setInterval> | null = null
+
+  constructor(deps: SessionManagerDeps) {
+    this.config = deps.config
+    this.supabase = deps.supabase
+    this.authStore = deps.authStore
+    this.logger = deps.logger
+    this.publishEvents = deps.publishEvents
+    this.makeSocket = deps.makeSocket
+    this.now = deps.now ?? (() => Date.now())
+    this.random = deps.random
+    this.leaseSeconds = deps.leaseSeconds ?? deps.config.leaseSeconds
+    this.heartbeatIntervalMs =
+      deps.heartbeatIntervalMs ?? deps.config.heartbeatIntervalMs
+    this.sessionFactory =
+      deps.sessionFactory ?? ((args) => new BaileysSession(args))
+  }
+
+  sessionCount(): number {
+    return this.sessions.size
+  }
+
+  getWorkerId(): string {
+    return this.config.workerId
+  }
+
+  private async loadAccountConfig(accountId: string): Promise<{
+    provider: 'cloud_api' | 'baileys'
+    ownerUserId: string
+  }> {
+    const { data, error } = await this.supabase
+      .from('whatsapp_config')
+      .select('provider, user_id')
+      .eq('account_id', accountId)
+      .maybeSingle()
+    if (error) {
+      throw new WorkerError('internal', `Failed to load WhatsApp config: ${error.message}`)
+    }
+    if (!data) {
+      throw new WorkerError('not_configured', 'WhatsApp is not configured for this account')
+    }
+    return {
+      provider: normalizeProvider(data.provider),
+      ownerUserId: data.user_id as string,
+    }
+  }
+
+  private async claimLease(accountId: string): Promise<boolean> {
+    const { data, error } = await this.supabase.rpc('claim_whatsapp_session', {
+      p_account_id: accountId,
+      p_owner: this.config.workerId,
+      p_lease_seconds: this.leaseSeconds,
+    })
+    if (error) {
+      throw new WorkerError('internal', `Failed to claim session lease: ${error.message}`)
+    }
+    if (data === true) {
+      this.ownedLeases.add(accountId)
+      return true
+    }
+    return false
+  }
+
+  private async releaseLease(accountId: string): Promise<void> {
+    this.ownedLeases.delete(accountId)
+    try {
+      const { error } = await this.supabase.rpc('release_whatsapp_session_lock', {
+        p_account_id: accountId,
+        p_owner: this.config.workerId,
+      })
+      if (error) {
+        this.logger.warn('releasing session lease failed', {
+          accountId,
+          error: error.message,
+        })
+      }
+    } catch (err) {
+      this.logger.warn('releasing session lease threw', { accountId, error: err })
+    }
+  }
+
+  private async persistSession(
+    accountId: string,
+    patch: Record<string, unknown>
+  ): Promise<void> {
+    const payload = { account_id: accountId, provider: 'baileys', ...patch }
+    const { error } = await this.supabase
+      .from('whatsapp_sessions')
+      .upsert(payload, { onConflict: 'account_id' })
+    if (error) {
+      this.logger.error('persisting session row failed', {
+        accountId,
+        error: error.message,
+      })
+    }
+    if (typeof patch.status === 'string') {
+      const configStatus = patch.status === 'connected' ? 'connected' : 'disconnected'
+      const { error: configError } = await this.supabase
+        .from('whatsapp_config')
+        .update({ status: configStatus })
+        .eq('account_id', accountId)
+      if (configError) {
+        this.logger.warn('mirroring whatsapp_config.status failed', {
+          accountId,
+          error: configError.message,
+        })
+      }
+    }
+  }
+
+  private async lookupMessageKey(
+    accountId: string,
+    providerMessageId: string
+  ) {
+    const { data, error } = await this.supabase
+      .from('messages')
+      .select('whatsapp_message_key, conversations!inner(account_id)')
+      .eq('message_id', providerMessageId)
+      .eq('conversations.account_id', accountId)
+      .limit(1)
+      .maybeSingle()
+    if (error || !data) return null
+    return parseStoredMessageKey(
+      (data as { whatsapp_message_key?: unknown }).whatsapp_message_key
+    )
+  }
+
+  private createSession(accountId: string, ownerUserId: string): BaileysSession {
+    return this.sessionFactory({
+      accountId,
+      configOwnerUserId: ownerUserId,
+      workerId: this.config.workerId,
+      authStore: this.authStore,
+      logger: this.logger.child('session'),
+      publishEvents: this.publishEvents,
+      persistSession: (patch) => this.persistSession(accountId, { ...patch }),
+      lookupMessageKey: (acct, id) => this.lookupMessageKey(acct, id),
+      makeSocket: this.makeSocket,
+      now: this.now,
+      random: this.random,
+    })
+  }
+
+  async connect(accountId: string): Promise<WorkerSessionSnapshot> {
+    const account = await this.loadAccountConfig(accountId)
+    if (account.provider !== 'baileys') {
+      throw new WorkerError(
+        'bad_request',
+        'Account is not on the WhatsApp Web (baileys) provider'
+      )
+    }
+
+    const existing = this.sessions.get(accountId)
+    if (existing && ACTIVE_STATUSES.includes(existing.getStatus())) {
+      return existing.snapshot()
+    }
+    if (existing) {
+      await existing.stop().catch(() => undefined)
+      this.sessions.delete(accountId)
+    }
+
+    const claimed = await this.claimLease(accountId)
+    if (!claimed) {
+      throw new WorkerError(
+        'locked',
+        'Another worker instance holds this session lease'
+      )
+    }
+
+    const session = this.createSession(accountId, account.ownerUserId)
+    this.sessions.set(accountId, session)
+    try {
+      return await session.start()
+    } catch (err) {
+      this.sessions.delete(accountId)
+      await session.stop().catch(() => undefined)
+      await this.releaseLease(accountId)
+      if (err instanceof WorkerError) throw err
+      throw new WorkerError(
+        'internal',
+        err instanceof Error ? err.message : 'Failed to start session'
+      )
+    }
+  }
+
+  async disconnect(accountId: string): Promise<WorkerSessionSnapshot> {
+    const session = this.sessions.get(accountId)
+    if (session) {
+      try {
+        const snapshot = await session.disconnect()
+        this.sessions.delete(accountId)
+        await this.releaseLease(accountId)
+        return snapshot
+      } catch (err) {
+        this.sessions.delete(accountId)
+        await session.stop().catch(() => undefined)
+        await this.releaseLease(accountId)
+        throw err instanceof WorkerError
+          ? err
+          : new WorkerError('internal', 'Failed to disconnect session')
+      }
+    }
+    await this.releaseLease(accountId)
+    await this.persistSession(accountId, {
+      status: 'disconnected',
+      last_disconnect_code: null,
+      last_error: null,
+      reconnect_attempts: 0,
+    })
+    return this.status(accountId)
+  }
+
+  async logout(accountId: string): Promise<WorkerSessionSnapshot> {
+    const session = this.sessions.get(accountId)
+    if (session) {
+      try {
+        const snapshot = await session.logout()
+        this.sessions.delete(accountId)
+        await this.releaseLease(accountId)
+        return snapshot
+      } catch (err) {
+        this.sessions.delete(accountId)
+        await session.stop().catch(() => undefined)
+        await this.releaseLease(accountId)
+        throw err instanceof WorkerError
+          ? err
+          : new WorkerError(
+              'internal',
+              err instanceof Error ? err.message : 'Failed to log out session'
+            )
+      }
+    }
+    try {
+      await this.authStore.clear(accountId)
+    } catch (err) {
+      throw new WorkerError(
+        'internal',
+        err instanceof Error ? err.message : 'Failed to clear auth state'
+      )
+    }
+    await this.releaseLease(accountId)
+    await this.persistSession(accountId, {
+      status: 'logged_out',
+      last_disconnect_code: null,
+      last_error: null,
+      reconnect_attempts: 0,
+      me_jid: null,
+      me_lid: null,
+      phone_e164: null,
+      push_name: null,
+    })
+    return this.status(accountId)
+  }
+
+  async restart(accountId: string): Promise<WorkerSessionSnapshot> {
+    const session = this.sessions.get(accountId)
+    if (session) {
+      try {
+        return await session.restart()
+      } catch (err) {
+        throw err instanceof WorkerError
+          ? err
+          : new WorkerError(
+              'internal',
+              err instanceof Error ? err.message : 'Failed to restart session'
+            )
+      }
+    }
+    return this.connect(accountId)
+  }
+
+  async send(
+    accountId: string,
+    request: WorkerSendRequest
+  ): Promise<WorkerSendResult> {
+    const session = this.sessions.get(accountId)
+    if (!session || !session.isConnected()) {
+      const status = session ? session.getStatus() : (await this.status(accountId)).status
+      throw new WorkerError(
+        'not_connected',
+        `WhatsApp session is ${status}; connect the number first`
+      )
+    }
+
+    if (request.kind === 'text') {
+      return session.sendText({
+        to: request.to,
+        text: request.text,
+        contextMessageId: request.contextMessageId,
+      })
+    }
+    if (request.kind === 'reaction') {
+      return session.sendReaction({
+        to: request.to,
+        targetMessageId: request.targetMessageId,
+        emoji: request.emoji,
+      })
+    }
+    if (request.kind === 'typing') {
+      const to = await this.resolveTypingTarget(accountId, request.messageId)
+      if (to) {
+        await session.sendTyping({ to })
+      }
+      return { providerMessageId: '' }
+    }
+    throw new WorkerError('bad_request', 'Unsupported send request')
+  }
+
+  private async resolveTypingTarget(
+    accountId: string,
+    providerMessageId: string
+  ): Promise<string | null> {
+    if (!providerMessageId) return null
+    const { data: messageRow, error: msgError } = await this.supabase
+      .from('messages')
+      .select('conversation_id, conversations!inner(account_id)')
+      .eq('message_id', providerMessageId)
+      .eq('conversations.account_id', accountId)
+      .limit(1)
+      .maybeSingle()
+    if (msgError || !messageRow) return null
+    const conversationId = (messageRow as { conversation_id?: string }).conversation_id
+    if (!conversationId) return null
+    const { data: conversation, error: convError } = await this.supabase
+      .from('conversations')
+      .select('contact:contacts(phone)')
+      .eq('id', conversationId)
+      .eq('account_id', accountId)
+      .maybeSingle()
+    if (convError || !conversation) return null
+    const contact = Array.isArray((conversation as { contact?: unknown }).contact)
+      ? ((conversation as { contact: Array<{ phone?: string | null }> }).contact[0])
+      : ((conversation as { contact?: { phone?: string | null } | null }).contact)
+    const phone = contact?.phone?.replace(/[^\d]/g, '')
+    return phone && phone.length >= 5 ? phone : null
+  }
+
+  async status(accountId: string): Promise<WorkerSessionSnapshot> {
+    const session = this.sessions.get(accountId)
+    if (session) return session.snapshot()
+
+    const { data, error } = await this.supabase
+      .from('whatsapp_sessions')
+      .select(
+        'account_id, provider, status, me_jid, me_lid, phone_e164, push_name, last_connected_at, last_disconnect_code, last_error, reconnect_attempts, lock_owner, locked_until, updated_at'
+      )
+      .eq('account_id', accountId)
+      .maybeSingle()
+    if (error) {
+      throw new WorkerError('internal', `Failed to load session state: ${error.message}`)
+    }
+    if (data) return snapshotFromRow(data as SessionRow, this.now())
+    return {
+      accountId,
+      provider: 'baileys',
+      status: 'disconnected',
+      qr: null,
+      meJid: null,
+      meLid: null,
+      phoneE164: null,
+      pushName: null,
+      lastConnectedAt: null,
+      lastDisconnectCode: null,
+      lastError: null,
+      reconnectAttempts: 0,
+      workerId: null,
+      updatedAt: new Date(this.now()).toISOString(),
+    }
+  }
+
+  /** Resume accounts that were connected/reconnecting before a restart. */
+  async resumeAll(): Promise<number> {
+    const { data, error } = await this.supabase
+      .from('whatsapp_sessions')
+      .select('account_id, status')
+      .in('status', ['connected', 'reconnecting', 'connecting'])
+    if (error) {
+      this.logger.error('loading resumable sessions failed', { error: error.message })
+      return 0
+    }
+    let resumed = 0
+    for (const row of (data ?? []) as Array<{ account_id: string }>) {
+      const accountId = row.account_id
+      try {
+        const account = await this.loadAccountConfig(accountId)
+        if (account.provider !== 'baileys') continue
+        const hasAuth = await this.authStore.has(accountId)
+        if (!hasAuth) {
+          this.logger.warn('session auth state missing; marking logged_out', {
+            accountId,
+          })
+          await this.persistSession(accountId, {
+            status: 'logged_out',
+            last_error: 'Auth state is missing — pair this number again',
+          })
+          continue
+        }
+        const snapshot = await this.connect(accountId)
+        this.logger.info('session resumed', {
+          accountId,
+          status: snapshot.status,
+        })
+        resumed += 1
+      } catch (err) {
+        this.logger.warn('session resume skipped', {
+          accountId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }
+    return resumed
+  }
+
+  startHeartbeat(): void {
+    if (this.heartbeat) return
+    this.heartbeat = setInterval(() => {
+      void this.renewLeases()
+    }, this.heartbeatIntervalMs)
+    if (typeof this.heartbeat === 'object' && 'unref' in this.heartbeat) {
+      this.heartbeat.unref()
+    }
+  }
+
+  private async renewLeases(): Promise<void> {
+    for (const accountId of [...this.ownedLeases]) {
+      try {
+        const { data, error } = await this.supabase.rpc(
+          'renew_whatsapp_session_lease',
+          {
+            p_account_id: accountId,
+            p_owner: this.config.workerId,
+            p_lease_seconds: this.leaseSeconds,
+          }
+        )
+        if (error) {
+          this.logger.warn('renewing session lease failed', {
+            accountId,
+            error: error.message,
+          })
+          continue
+        }
+        if (data === false) {
+          this.logger.warn('session lease lost to another worker; stopping local session', {
+            accountId,
+          })
+          this.ownedLeases.delete(accountId)
+          const session = this.sessions.get(accountId)
+          if (session) {
+            this.sessions.delete(accountId)
+            await session.stop().catch(() => undefined)
+          }
+        }
+      } catch (err) {
+        this.logger.warn('renewing session lease threw', { accountId, error: err })
+      }
+    }
+  }
+
+  async stopAll(): Promise<void> {
+    if (this.heartbeat) {
+      clearInterval(this.heartbeat)
+      this.heartbeat = null
+    }
+    const entries = [...this.sessions.entries()]
+    this.sessions.clear()
+    for (const [accountId, session] of entries) {
+      await session.stop().catch((err) =>
+        this.logger.warn('stopping session failed', { accountId, error: err })
+      )
+      await this.releaseLease(accountId)
+    }
+  }
+}

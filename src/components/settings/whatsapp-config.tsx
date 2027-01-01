@@ -24,6 +24,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Switch } from '@/components/ui/switch';
 import { SettingsPanelHead } from './settings-panel-head';
+import { WhatsAppConnect } from './whatsapp-connect';
 import {
   Accordion,
   AccordionItem,
@@ -34,7 +35,7 @@ import type { WhatsAppConfig as WhatsAppConfigType } from '@/types';
 
 const MASKED_TOKEN = '••••••••••••••••';
 const CONFIG_COLUMNS =
-  'id, user_id, phone_number_id, waba_id, status, connected_at, registered_at, subscribed_apps_at, last_registration_error, mirror_inbound_media';
+  'id, user_id, provider, phone_number_id, waba_id, status, connected_at, registered_at, subscribed_apps_at, last_registration_error, mirror_inbound_media';
 
 type ConnectionStatus = 'connected' | 'disconnected' | 'unknown';
 type ResetReason = 'token_corrupted' | 'meta_api_error' | null;
@@ -84,6 +85,8 @@ export function WhatsAppConfig() {
   const [resetting, setResetting] = useState(false);
   const [showToken, setShowToken] = useState(false);
   const [config, setConfig] = useState<WhatsAppConfigType | null>(null);
+  const [provider, setProvider] = useState<'cloud_api' | 'baileys'>('cloud_api');
+  const [switchingProvider, setSwitchingProvider] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('unknown');
   const [resetReason, setResetReason] = useState<ResetReason>(null);
   const [statusMessage, setStatusMessage] = useState<string>('');
@@ -164,6 +167,7 @@ export function WhatsAppConfig() {
 
       if (data) {
         setConfig(data);
+        setProvider(data.provider === 'baileys' ? 'baileys' : 'cloud_api');
         setPhoneNumberId(data.phone_number_id || '');
         setWabaId(data.waba_id || '');
         setAccessToken(MASKED_TOKEN);
@@ -175,6 +179,7 @@ export function WhatsAppConfig() {
         setMirrorMedia(data.mirror_inbound_media !== false);
       } else {
         setConfig(null);
+        setProvider('cloud_api');
         setPhoneNumberId('');
         setWabaId('');
         setAccessToken('');
@@ -494,6 +499,80 @@ export function WhatsAppConfig() {
     toast.success(t('webhookCopied'));
   }
 
+  async function handleProviderChange(next: 'cloud_api' | 'baileys') {
+    if (next === provider || switchingProvider || !canEditSettings) return;
+    setSwitchingProvider(true);
+    try {
+      const res = await fetch('/api/whatsapp/config', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: next }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || t('providerSwitchFailed'), { duration: 8000 });
+        return;
+      }
+      setProvider(next);
+      toast.success(t('providerSwitched'));
+      if (accountId) await fetchConfig(accountId);
+    } catch (err) {
+      console.error('Provider switch error:', err);
+      toast.error(t('providerSwitchFailed'));
+    } finally {
+      setSwitchingProvider(false);
+    }
+  }
+
+  const providerSelector = (
+    <div className="mb-6 rounded-lg border border-border bg-card p-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="text-sm font-medium text-foreground">{t('providerTitle')}</p>
+          <p className="text-xs text-muted-foreground">{t('providerDesc')}</p>
+        </div>
+        <div className="flex gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant={provider === 'cloud_api' ? 'default' : 'outline'}
+            disabled={switchingProvider || !canEditSettings}
+            onClick={() => handleProviderChange('cloud_api')}
+            className={
+              provider === 'cloud_api'
+                ? 'bg-primary text-primary-foreground'
+                : 'border-border text-muted-foreground hover:text-foreground'
+            }
+          >
+            {t('providerCloudApi')}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={provider === 'baileys' ? 'default' : 'outline'}
+            disabled={switchingProvider || !canEditSettings}
+            onClick={() => handleProviderChange('baileys')}
+            className={
+              provider === 'baileys'
+                ? 'bg-primary text-primary-foreground'
+                : 'border-border text-muted-foreground hover:text-foreground'
+            }
+          >
+            {t('providerWeb')}
+          </Button>
+        </div>
+      </div>
+      <p className="mt-2 text-xs text-muted-foreground">
+        {provider === 'baileys' ? t('providerWebDesc') : t('providerCloudApiDesc')}
+      </p>
+      {!canEditSettings && (
+        <p className="mt-2 text-xs text-amber-600 dark:text-amber-500">
+          {t('providerAdminOnly')}
+        </p>
+      )}
+    </div>
+  );
+
   if (loading) {
     return (
       <section className="animate-in fade-in-50 duration-200">
@@ -549,6 +628,10 @@ export function WhatsAppConfig() {
         title={t("title")}
         description={t("description")}
       />
+      {providerSelector}
+      {provider === 'baileys' ? (
+        <WhatsAppConnect isAdmin={canEditSettings} />
+      ) : (
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
       {/* Main config form */}
       <div className="space-y-6">
@@ -1072,6 +1155,7 @@ export function WhatsAppConfig() {
         </Card>
       </div>
     </div>
+      )}
     </section>
   );
 }

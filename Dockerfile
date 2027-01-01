@@ -53,3 +53,36 @@ COPY --from=builder --chown=nextjs:nextjs /app/public ./public
 USER nextjs
 EXPOSE 3000
 CMD ["node", "server.js"]
+
+# ---------------------------------------------------------------
+# Stage 4 — WhatsApp Web (Baileys) worker
+#
+# Separate Compose service (`target: worker`) built from the same
+# repository. It owns the Baileys sockets and talks to the app over the
+# internal Docker network only — no port is published. Build with:
+#   docker compose --env-file .env.local up --build -d
+# ---------------------------------------------------------------
+FROM node:22-alpine AS worker-deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+
+FROM node:22-alpine AS worker-builder
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+RUN npm run worker:build
+
+FROM node:22-alpine AS worker
+WORKDIR /app
+ENV NODE_ENV=production
+
+RUN addgroup -S worker && adduser -S worker -G worker
+
+COPY --from=worker-deps --chown=worker:worker /app/node_modules ./node_modules
+COPY --from=worker-builder --chown=worker:worker /app/dist/worker ./dist/worker
+COPY --chown=worker:worker package.json ./
+
+USER worker
+EXPOSE 3100
+CMD ["node", "dist/worker/index.mjs"]

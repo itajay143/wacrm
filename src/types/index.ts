@@ -300,6 +300,8 @@ export interface MessageReaction {
 export interface WhatsAppConfig {
   id: string;
   user_id: string;
+  /** 'cloud_api' (Meta official API, default) or 'baileys' (WhatsApp Web). */
+  provider?: 'cloud_api' | 'baileys';
   phone_number_id: string;
   waba_id?: string;
   status: 'connected' | 'disconnected';

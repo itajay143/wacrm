@@ -11,27 +11,73 @@ and polish.
 
 ## [Unreleased]
 
-Foundation for the WhatsApp Web (Baileys) provider — no behavior change
-for existing Cloud API accounts.
+WhatsApp Web (Baileys) provider — Phase 2: worker service, session
+manager, auth-state store, QR pairing and text messaging end to end.
+No behavior change for existing Cloud API accounts.
 
-> **Migration required:** apply
-> `supabase/migrations/075_whatsapp_provider.sql` and
+> **Migration required:** apply, in order,
+> `supabase/migrations/075_whatsapp_provider.sql`,
+> `supabase/migrations/076_whatsapp_sessions.sql`,
+> `supabase/migrations/077_whatsapp_auth_state.sql`,
+> `supabase/migrations/078_whatsapp_commands_queue.sql` and
 > `supabase/migrations/080_messages_provider_key.sql` before restarting
-> the app. Both are additive and idempotent; new message rows now write
-> the `provider` column (and `whatsapp_message_key` for WhatsApp Web
-> rows once the worker ships).
+> the app. All are additive and idempotent; new message rows write the
+> `provider` column (and `whatsapp_message_key` for WhatsApp Web rows),
+> and the session APIs read/write the new tables.
+
+### Added
+
+- **WhatsApp Web worker service** (`worker/`, Docker Compose `worker`
+  service, `npm run worker:build` / `worker:start`): one Baileys socket
+  per account with a database lease, session manager
+  (`connect`/`disconnect`/`logout`/`restart`/`send`/`status`), auto
+  resume on boot, lease heartbeat, and an authenticated internal HTTP
+  server (`/health`, `/internal/session/status`, `/internal/send`,
+  `/internal/session/{connect,disconnect,logout,restart}`) protected by
+  `WHATSAPP_WORKER_SECRET`.
+- **Auth-state store**: Baileys' official Postgres auth store in the
+  dedicated `whatsapp_auth` schema/role via `SUPABASE_DB_URL`, with an
+  encrypted Supabase fallback (`whatsapp_auth_creds` /
+  `whatsapp_auth_keys`) using the existing encryption keyring.
+- **QR pairing**: admin-only session API under
+  `/api/whatsapp/session/*`, durable `whatsapp_session_commands` with a
+  worker poller fallback, memory-only QR (never persisted or logged),
+  and a Settings → WhatsApp connect panel with QR rendering, countdown,
+  status polling, actions and diagnostics.
+- **Provider switch**: `PATCH /api/whatsapp/config` (admin-only) to move
+  an account between `cloud_api` and `baileys`, keeping Meta credentials
+  for rollback and disconnecting the worker session on rollback.
+- **Text messaging over WhatsApp Web**: outbound text, reactions and
+  typing through the Baileys transport; inbound text normalized and fed
+  into the shared inbound pipeline via the authenticated
+  `POST /api/internal/whatsapp/events` route; stored Baileys message
+  keys for replies/reactions.
+- **Outbound queue foundation**: `whatsapp_outbound_queue` consumer with
+  per-account pacing, lease claims, exponential backoff retries and
+  terminal failure handling (text and reactions; other kinds fail as
+  unsupported until their phases land).
+- **Embedded fallback**: `ENABLE_EMBEDDED_WHATSAPP_WORKER` runs the same
+  runtime inside the Next.js server for single-replica hosts.
+- Docs: `docs/whatsapp-web-baileys.md` (architecture, worker
+  deployment, auth store, QR, disconnect matrix, manual verification
+  checklist) and `docs/docker.md` (worker service, internal network,
+  embedded mode).
 
 ### Changed
 
 - Outbound sends (composer, API v1, reactions, broadcasts, automations,
   flows, AI replies) go through a provider-neutral transport resolved
-  from `whatsapp_config.provider`; `cloud_api` remains the default.
+  from `whatsapp_config.provider`; `cloud_api` remains the default and
+  `baileys` sends text/reactions/typing through the worker. Media,
+  template and interactive messages over `baileys` return a clear
+  "not available yet" error (501) instead of falling back to Meta.
 - Inbound webhook body processing lives in a shared, provider-neutral
-  pipeline.
+  pipeline used by both the Meta webhook and the worker events route.
 - Pinned `baileys` 7.4.0, `qrcode` 1.5.4 and `pg` 8.23.1; CI audits
-  production dependencies.
-- Added `docs/whatsapp-web-baileys.md` with the target design, risks and
-  operator notes.
+  production dependencies. Added `esbuild` as a dev dependency for the
+  worker bundle.
+- Session status polling has its own rate limit (120/min) and new
+  translations in `en`, `es`, `ko` and `pt`.
 
 ## [0.8.2] — 2026-12-28
 

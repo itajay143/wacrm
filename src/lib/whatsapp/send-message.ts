@@ -30,6 +30,7 @@ import {
   type TransportMediaKind,
   type WhatsAppTransport,
 } from '@/lib/whatsapp/transport';
+import { BaileysTransportError } from '@/lib/whatsapp/transport-baileys';
 import {
   validateInteractivePayload,
   interactivePayloadPreviewText,
@@ -275,8 +276,8 @@ export async function sendMessageToConversation(
   }
 
   // Resolve the account's provider transport. `cloud_api` wraps the
-  // existing Meta helpers; a `baileys` account throws
-  // TransportUnavailableError until its adapter ships.
+  // existing Meta helpers; `baileys` talks to the worker over its
+  // authenticated internal RPC (text/reactions/typing in this phase).
   let transport: WhatsAppTransport;
   try {
     transport = await getTransport(accountId, { config });
@@ -447,6 +448,22 @@ export async function sendMessageToConversation(
 
     if (lastError) throw lastError;
   } catch (err) {
+    if (err instanceof BaileysTransportError) {
+      console.error('[send-message] WhatsApp Web send failed:', err.code, err.message);
+      if (err.code === 'baileys_unsupported') {
+        throw new SendMessageError('baileys_unsupported', err.message, 501);
+      }
+      if (err.code === 'not_connected') {
+        throw new SendMessageError('whatsapp_not_connected', err.message, 503);
+      }
+      if (err.code === 'worker_unavailable') {
+        throw new SendMessageError('whatsapp_provider_unavailable', err.message, 503);
+      }
+      if (err.code === 'bad_request' || err.code === 'not_configured') {
+        throw new SendMessageError('baileys_error', err.message, 400);
+      }
+      throw new SendMessageError('baileys_error', err.message, err.httpStatus || 502);
+    }
     const message =
       err instanceof Error ? err.message : 'Unknown Meta API error';
     console.error('[send-message] Meta send failed for all variants:', message);

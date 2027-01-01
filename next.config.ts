@@ -77,6 +77,11 @@ const nextConfig: NextConfig = {
   // Docker image can run without node_modules or the Next CLI.
   // Harmless outside Docker: `next start` keeps working as before.
   output: "standalone",
+  // Baileys and pg are Node-only packages used by the embedded worker
+  // fallback (src/instrumentation.ts) — keep them as runtime requires
+  // instead of bundling them into the server build. Never imported by
+  // client components.
+  serverExternalPackages: ["baileys", "pg"],
   experimental: {
     turbopackPluginRuntimeStrategy: "workerThreads",
     cpus: 4,

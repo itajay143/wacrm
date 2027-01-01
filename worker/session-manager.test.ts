@@ -1,0 +1,643 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { WorkerError } from './errors'
+import { SessionManager, snapshotFromRow } from './session-manager'
+import type { WorkerAuthStore } from './auth-store'
+import {
+  createFakeSession,
+  createFakeSupabase,
+  makeTestConfig,
+  testLogger,
+  type Row,
+  type RpcHandler,
+} from './test-helpers'
+
+function setup(
+  opts: {
+    configRow?: Row | null
+    tables?: Record<string, Row[]>
+    rpc?: RpcHandler
+    authHas?: (accountId: string) => boolean
+    onSession?: (session: ReturnType<typeof createFakeSession>) => void
+  } = {}
+) {
+  const configRow =
+    opts.configRow === undefined
+      ? { account_id: 'acc-1', provider: 'baileys', user_id: 'owner-1', status: 'disconnected' }
+      : opts.configRow
+  const tables: Record<string, Row[]> = {
+    whatsapp_config: configRow ? [configRow] : [],
+    whatsapp_sessions: [],
+    messages: [],
+    conversations: [],
+    ...opts.tables,
+  }
+  const rpc: RpcHandler =
+    opts.rpc ??
+    ((name) => {
+      if (name === 'claim_whatsapp_session') return { data: true }
+      if (name === 'renew_whatsapp_session_lease') return { data: true }
+      return { data: null }
+    })
+  const db = createFakeSupabase({ tables, rpc })
+  const authStore: WorkerAuthStore = {
+    backend: 'postgres',
+    open: vi.fn(async () => {
+      throw new Error('not used in manager tests')
+    }),
+    has: vi.fn(async (accountId: string) =>
+      opts.authHas ? opts.authHas(accountId) : true
+    ),
+    clear: vi.fn(async () => {}),
+    close: vi.fn(async () => {}),
+  }
+  const { logger, lines } = testLogger('manager-test')
+  const publishEvents = vi.fn()
+  const sessions = new Map<string, ReturnType<typeof createFakeSession>>()
+  const createdArgs: Array<{ accountId: string; ownerUserId: string }> = []
+  const sessionFactory = vi.fn((args: { accountId: string; configOwnerUserId: string }) => {
+    createdArgs.push({
+      accountId: args.accountId,
+      ownerUserId: args.configOwnerUserId,
+    })
+    const session = createFakeSession(args.accountId)
+    opts.onSession?.(session)
+    sessions.set(args.accountId, session)
+    return session as never
+  })
+  const manager = new SessionManager({
+    config: makeTestConfig(),
+    supabase: db.client,
+    authStore,
+    logger,
+    publishEvents,
+    sessionFactory,
+    now: () => 1_700_000_000_000,
+    leaseSeconds: 90,
+    heartbeatIntervalMs: 1000,
+  })
+  return {
+    manager,
+    db,
+    authStore,
+    publishEvents,
+    sessions,
+    createdArgs,
+    sessionFactory,
+    lines,
+  }
+}
+
+describe('snapshotFromRow', () => {
+  it('returns a safe disconnected snapshot for a missing row', () => {
+    const snapshot = snapshotFromRow(null, 1_700_000_000_000)
+    expect(snapshot).toEqual({
+      accountId: '',
+      provider: 'baileys',
+      status: 'disconnected',
+      qr: null,
+      meJid: null,
+      meLid: null,
+      phoneE164: null,
+      pushName: null,
+      lastConnectedAt: null,
+      lastDisconnectCode: null,
+      lastError: null,
+      reconnectAttempts: 0,
+      workerId: null,
+      updatedAt: '2023-11-14T22:13:20.000Z',
+    })
+  })
+
+  it('maps known fields and coerces unknown statuses to disconnected', () => {
+    const snapshot = snapshotFromRow(
+      {
+        account_id: 'acc-1',
+        status: 'weird',
+        me_jid: '1555@s.whatsapp.net',
+        me_lid: '9988@lid',
+        phone_e164: '+1555',
+        push_name: 'Shop',
+        last_connected_at: '2027-01-01T00:00:00.000Z',
+        last_disconnect_code: 440,
+        last_error: 'conflict',
+        reconnect_attempts: 2,
+        lock_owner: 'worker-a',
+        updated_at: '2027-01-01T00:01:00.000Z',
+      },
+      1_700_000_000_000
+    )
+    expect(snapshot).toMatchObject({
+      accountId: 'acc-1',
+      status: 'disconnected',
+      meJid: '1555@s.whatsapp.net',
+      meLid: '9988@lid',
+      phoneE164: '+1555',
+      pushName: 'Shop',
+      lastDisconnectCode: 440,
+      lastError: 'conflict',
+      reconnectAttempts: 2,
+      workerId: 'worker-a',
+      updatedAt: '2027-01-01T00:01:00.000Z',
+      qr: null,
+    })
+  })
+})
+
+describe('SessionManager.connect', () => {
+  it('claims the lease, creates a session and starts it', async () => {
+    const ctx = setup()
+    const snapshot = await ctx.manager.connect('acc-1')
+    expect(snapshot.status).toBe('pairing')
+    expect(ctx.manager.sessionCount()).toBe(1)
+    expect(ctx.createdArgs).toEqual([{ accountId: 'acc-1', ownerUserId: 'owner-1' }])
+    expect(ctx.db.rpcCalls).toContainEqual({
+      name: 'claim_whatsapp_session',
+      args: { p_account_id: 'acc-1', p_owner: 'worker-test', p_lease_seconds: 90 },
+    })
+    expect(ctx.sessions.get('acc-1')!.start).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns the existing snapshot when already active without reclaiming', async () => {
+    const ctx = setup()
+    await ctx.manager.connect('acc-1')
+    const session = ctx.sessions.get('acc-1')!
+    session.status = 'connected'
+    const claimCallsBefore = ctx.db.rpcCalls.filter(
+      (c) => c.name === 'claim_whatsapp_session'
+    ).length
+    const snapshot = await ctx.manager.connect('acc-1')
+    expect(snapshot.status).toBe('connected')
+    expect(ctx.sessionFactory).toHaveBeenCalledTimes(1)
+    const claimCallsAfter = ctx.db.rpcCalls.filter(
+      (c) => c.name === 'claim_whatsapp_session'
+    ).length
+    expect(claimCallsAfter).toBe(claimCallsBefore)
+  })
+
+  it('stops and replaces a terminal session on reconnect', async () => {
+    const ctx = setup()
+    await ctx.manager.connect('acc-1')
+    const first = ctx.sessions.get('acc-1')!
+    first.status = 'logged_out'
+    const snapshot = await ctx.manager.connect('acc-1')
+    expect(first.stop).toHaveBeenCalledTimes(1)
+    expect(ctx.sessionFactory).toHaveBeenCalledTimes(2)
+    expect(snapshot.status).toBe('pairing')
+    expect(ctx.sessions.get('acc-1')).not.toBe(first)
+  })
+
+  it('rejects when the account has no WhatsApp config', async () => {
+    const ctx = setup({ configRow: null })
+    await expect(ctx.manager.connect('acc-1')).rejects.toMatchObject({
+      code: 'not_configured',
+    })
+    expect(ctx.sessionFactory).not.toHaveBeenCalled()
+  })
+
+  it('rejects accounts still on the cloud_api provider', async () => {
+    const ctx = setup({
+      configRow: { account_id: 'acc-1', provider: 'cloud_api', user_id: 'owner-1' },
+    })
+    await expect(ctx.manager.connect('acc-1')).rejects.toMatchObject({
+      code: 'bad_request',
+      message: expect.stringContaining('baileys'),
+    })
+    expect(ctx.sessionFactory).not.toHaveBeenCalled()
+  })
+
+  it('rejects when another worker holds the session lease', async () => {
+    const ctx = setup({
+      rpc: (name) => {
+        if (name === 'claim_whatsapp_session') return { data: false }
+        return { data: null }
+      },
+    })
+    await expect(ctx.manager.connect('acc-1')).rejects.toMatchObject({
+      code: 'locked',
+    })
+    expect(ctx.sessionFactory).not.toHaveBeenCalled()
+    expect(ctx.manager.sessionCount()).toBe(0)
+  })
+
+  it('releases the lease and stops the session when start fails', async () => {
+    const ctx = setup({
+      onSession: (session) => {
+        session.start.mockRejectedValueOnce(new Error('auth store offline'))
+      },
+    })
+    await expect(ctx.manager.connect('acc-1')).rejects.toMatchObject({
+      code: 'internal',
+      message: 'auth store offline',
+    })
+    expect(ctx.manager.sessionCount()).toBe(0)
+    expect(ctx.sessions.get('acc-1')!.stop).toHaveBeenCalledTimes(1)
+    expect(ctx.db.rpcCalls).toContainEqual({
+      name: 'release_whatsapp_session_lock',
+      args: { p_account_id: 'acc-1', p_owner: 'worker-test' },
+    })
+  })
+
+  it('passes through WorkerError thrown by start', async () => {
+    const ctx = setup({
+      onSession: (session) => {
+        session.start.mockRejectedValueOnce(
+          new WorkerError('not_connected', 'socket closed during pairing')
+        )
+      },
+    })
+    await expect(ctx.manager.connect('acc-1')).rejects.toMatchObject({
+      code: 'not_connected',
+      message: 'socket closed during pairing',
+    })
+  })
+})
+
+describe('SessionManager disconnect / logout / restart', () => {
+  it('disconnects a live session and releases its lease', async () => {
+    const ctx = setup()
+    await ctx.manager.connect('acc-1')
+    const session = ctx.sessions.get('acc-1')!
+    const snapshot = await ctx.manager.disconnect('acc-1')
+    expect(session.disconnect).toHaveBeenCalledTimes(1)
+    expect(snapshot.status).toBe('disconnected')
+    expect(ctx.manager.sessionCount()).toBe(0)
+    expect(ctx.db.rpcCalls).toContainEqual({
+      name: 'release_whatsapp_session_lock',
+      args: { p_account_id: 'acc-1', p_owner: 'worker-test' },
+    })
+  })
+
+  it('persists disconnected state when no session is loaded', async () => {
+    const ctx = setup()
+    const snapshot = await ctx.manager.disconnect('acc-1')
+    expect(snapshot.status).toBe('disconnected')
+    expect(ctx.db.upserts).toContainEqual({
+      table: 'whatsapp_sessions',
+      onConflict: 'account_id',
+      payload: expect.objectContaining({
+        account_id: 'acc-1',
+        provider: 'baileys',
+        status: 'disconnected',
+        reconnect_attempts: 0,
+      }),
+    })
+    expect(ctx.db.updates).toContainEqual({
+      table: 'whatsapp_config',
+      patch: { status: 'disconnected' },
+      filters: [['account_id', 'acc-1']],
+    })
+  })
+
+  it('stops the session and releases the lease if disconnect throws', async () => {
+    const ctx = setup({
+      onSession: (session) => {
+        session.disconnect.mockRejectedValueOnce(new Error('socket hung'))
+      },
+    })
+    await ctx.manager.connect('acc-1')
+    const session = ctx.sessions.get('acc-1')!
+    await expect(ctx.manager.disconnect('acc-1')).rejects.toMatchObject({
+      code: 'internal',
+    })
+    expect(session.stop).toHaveBeenCalledTimes(1)
+    expect(ctx.manager.sessionCount()).toBe(0)
+    expect(ctx.db.rpcCalls).toContainEqual({
+      name: 'release_whatsapp_session_lock',
+      args: { p_account_id: 'acc-1', p_owner: 'worker-test' },
+    })
+  })
+
+  it('logs out a live session', async () => {
+    const ctx = setup()
+    await ctx.manager.connect('acc-1')
+    const session = ctx.sessions.get('acc-1')!
+    const snapshot = await ctx.manager.logout('acc-1')
+    expect(session.logout).toHaveBeenCalledTimes(1)
+    expect(snapshot.status).toBe('logged_out')
+    expect(ctx.manager.sessionCount()).toBe(0)
+  })
+
+  it('clears auth state and identity when logging out without a live session', async () => {
+    const ctx = setup()
+    const snapshot = await ctx.manager.logout('acc-1')
+    expect(ctx.authStore.clear).toHaveBeenCalledWith('acc-1')
+    expect(snapshot).toMatchObject({
+      status: 'logged_out',
+      meJid: null,
+      meLid: null,
+      phoneE164: null,
+      pushName: null,
+    })
+    expect(ctx.db.upserts).toContainEqual({
+      table: 'whatsapp_sessions',
+      onConflict: 'account_id',
+      payload: expect.objectContaining({
+        status: 'logged_out',
+        me_jid: null,
+        me_lid: null,
+        phone_e164: null,
+        push_name: null,
+      }),
+    })
+  })
+
+  it('restarts a live session in place', async () => {
+    const ctx = setup()
+    await ctx.manager.connect('acc-1')
+    const session = ctx.sessions.get('acc-1')!
+    const snapshot = await ctx.manager.restart('acc-1')
+    expect(session.restart).toHaveBeenCalledTimes(1)
+    expect(snapshot.status).toBe('connecting')
+    expect(ctx.sessionFactory).toHaveBeenCalledTimes(1)
+  })
+
+  it('connects when restarting an account without a live session', async () => {
+    const ctx = setup()
+    const snapshot = await ctx.manager.restart('acc-1')
+    expect(snapshot.status).toBe('pairing')
+    expect(ctx.sessions.get('acc-1')!.start).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('SessionManager.send', () => {
+  it('rejects with not_connected when no session is loaded', async () => {
+    const ctx = setup()
+    await expect(
+      ctx.manager.send('acc-1', { accountId: 'acc-1', kind: 'text', to: '1555', text: 'hi' })
+    ).rejects.toMatchObject({ code: 'not_connected', message: expect.stringContaining('disconnected') })
+  })
+
+  it('rejects with not_connected and the current status while pairing', async () => {
+    const ctx = setup()
+    await ctx.manager.connect('acc-1')
+    await expect(
+      ctx.manager.send('acc-1', { accountId: 'acc-1', kind: 'text', to: '1555', text: 'hi' })
+    ).rejects.toMatchObject({ code: 'not_connected', message: expect.stringContaining('pairing') })
+  })
+
+  it('sends text through the connected session', async () => {
+    const ctx = setup()
+    await ctx.manager.connect('acc-1')
+    const session = ctx.sessions.get('acc-1')!
+    session.status = 'connected'
+    const result = await ctx.manager.send('acc-1', {
+      accountId: 'acc-1',
+      kind: 'text',
+      to: '+15551230000',
+      text: 'hello',
+      contextMessageId: 'IN-1',
+    })
+    expect(session.sendText).toHaveBeenCalledWith({
+      to: '+15551230000',
+      text: 'hello',
+      contextMessageId: 'IN-1',
+    })
+    expect(result.providerMessageId).toBe('OUT-1')
+  })
+
+  it('sends reactions through the connected session', async () => {
+    const ctx = setup()
+    await ctx.manager.connect('acc-1')
+    const session = ctx.sessions.get('acc-1')!
+    session.status = 'connected'
+    const result = await ctx.manager.send('acc-1', {
+      accountId: 'acc-1',
+      kind: 'reaction',
+      to: '+15551230000',
+      targetMessageId: 'IN-1',
+      emoji: '👍',
+    })
+    expect(session.sendReaction).toHaveBeenCalledWith({
+      to: '+15551230000',
+      targetMessageId: 'IN-1',
+      emoji: '👍',
+    })
+    expect(result.providerMessageId).toBe('OUT-2')
+  })
+
+  it('resolves typing targets through the stored message and contact phone', async () => {
+    const ctx = setup({
+      tables: {
+        messages: [
+          {
+            message_id: 'IN-1',
+            conversation_id: 'conv-1',
+            'conversations.account_id': 'acc-1',
+          },
+        ],
+        conversations: [
+          {
+            id: 'conv-1',
+            account_id: 'acc-1',
+            contact: { phone: '+1 (555) 123-0000' },
+          },
+        ],
+      },
+    })
+    await ctx.manager.connect('acc-1')
+    const session = ctx.sessions.get('acc-1')!
+    session.status = 'connected'
+    const result = await ctx.manager.send('acc-1', {
+      accountId: 'acc-1',
+      kind: 'typing',
+      messageId: 'IN-1',
+    })
+    expect(session.sendTyping).toHaveBeenCalledWith({ to: '15551230000' })
+    expect(result).toEqual({ providerMessageId: '' })
+  })
+
+  it('skips typing silently when the target cannot be resolved', async () => {
+    const ctx = setup()
+    await ctx.manager.connect('acc-1')
+    const session = ctx.sessions.get('acc-1')!
+    session.status = 'connected'
+    const result = await ctx.manager.send('acc-1', {
+      accountId: 'acc-1',
+      kind: 'typing',
+      messageId: 'unknown',
+    })
+    expect(session.sendTyping).not.toHaveBeenCalled()
+    expect(result).toEqual({ providerMessageId: '' })
+  })
+
+  it('rejects unknown send kinds', async () => {
+    const ctx = setup()
+    await ctx.manager.connect('acc-1')
+    const session = ctx.sessions.get('acc-1')!
+    session.status = 'connected'
+    await expect(
+      ctx.manager.send('acc-1', { accountId: 'acc-1', kind: 'media' } as never)
+    ).rejects.toMatchObject({ code: 'bad_request' })
+  })
+})
+
+describe('SessionManager.status', () => {
+  it('returns the live session snapshot when loaded', async () => {
+    const ctx = setup()
+    await ctx.manager.connect('acc-1')
+    const snapshot = await ctx.manager.status('acc-1')
+    expect(snapshot.status).toBe('pairing')
+  })
+
+  it('reads persisted state when no session is loaded', async () => {
+    const ctx = setup({
+      tables: {
+        whatsapp_sessions: [
+          {
+            account_id: 'acc-1',
+            status: 'connected',
+            me_jid: '1555@s.whatsapp.net',
+            phone_e164: '+1555',
+            push_name: 'Shop',
+            lock_owner: 'worker-a',
+          },
+        ],
+      },
+    })
+    const snapshot = await ctx.manager.status('acc-1')
+    expect(snapshot).toMatchObject({
+      accountId: 'acc-1',
+      status: 'connected',
+      meJid: '1555@s.whatsapp.net',
+      phoneE164: '+1555',
+      pushName: 'Shop',
+      workerId: 'worker-a',
+      qr: null,
+    })
+  })
+
+  it('defaults to disconnected when no row exists', async () => {
+    const ctx = setup()
+    const snapshot = await ctx.manager.status('acc-1')
+    expect(snapshot).toMatchObject({
+      accountId: 'acc-1',
+      status: 'disconnected',
+      qr: null,
+    })
+  })
+})
+
+describe('SessionManager.resumeAll', () => {
+  it('resumes connected baileys sessions, skips others and marks missing auth', async () => {
+    const ctx = setup({
+      tables: {
+        whatsapp_config: [
+          { account_id: 'acc-1', provider: 'baileys', user_id: 'owner-1' },
+          { account_id: 'acc-2', provider: 'cloud_api', user_id: 'owner-1' },
+          { account_id: 'acc-3', provider: 'baileys', user_id: 'owner-1' },
+          { account_id: 'acc-4', provider: 'baileys', user_id: 'owner-1' },
+        ],
+        whatsapp_sessions: [
+          { account_id: 'acc-1', status: 'connected' },
+          { account_id: 'acc-2', status: 'reconnecting' },
+          { account_id: 'acc-3', status: 'connecting' },
+          { account_id: 'acc-4', status: 'connected' },
+        ],
+      },
+      authHas: (accountId) => accountId !== 'acc-3',
+      rpc: (name, args) => {
+        if (name === 'claim_whatsapp_session') {
+          return { data: args.p_account_id !== 'acc-4' }
+        }
+        return { data: null }
+      },
+    })
+    const resumed = await ctx.manager.resumeAll()
+    expect(resumed).toBe(1)
+    expect(ctx.sessions.has('acc-1')).toBe(true)
+    expect(ctx.sessions.has('acc-2')).toBe(false)
+    expect(ctx.sessions.has('acc-3')).toBe(false)
+    expect(ctx.sessions.has('acc-4')).toBe(false)
+    expect(ctx.db.upserts).toContainEqual({
+      table: 'whatsapp_sessions',
+      onConflict: 'account_id',
+      payload: expect.objectContaining({
+        account_id: 'acc-3',
+        status: 'logged_out',
+        last_error: expect.stringContaining('Auth state is missing'),
+      }),
+    })
+    const warnLines = ctx.lines.filter((line) => line.includes('session resume skipped'))
+    expect(warnLines.join('\n')).toContain('acc-4')
+  })
+})
+
+describe('SessionManager heartbeat and shutdown', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('renews held leases and stops sessions whose lease was lost', async () => {
+    vi.useFakeTimers()
+    const renewCalls: Array<Record<string, unknown>> = []
+    const ctx = setup({
+      rpc: (name, args) => {
+        if (name === 'claim_whatsapp_session') return { data: true }
+        if (name === 'renew_whatsapp_session_lease') {
+          renewCalls.push(args)
+          return { data: false }
+        }
+        return { data: null }
+      },
+    })
+    await ctx.manager.connect('acc-1')
+    const session = ctx.sessions.get('acc-1')!
+    ctx.manager.startHeartbeat()
+    ctx.manager.startHeartbeat()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(renewCalls).toEqual([
+      { p_account_id: 'acc-1', p_owner: 'worker-test', p_lease_seconds: 90 },
+    ])
+    expect(session.stop).toHaveBeenCalledTimes(1)
+    expect(ctx.manager.sessionCount()).toBe(0)
+    await ctx.manager.stopAll()
+  })
+
+  it('keeps sessions alive while the lease renews', async () => {
+    vi.useFakeTimers()
+    let renewals = 0
+    const ctx = setup({
+      rpc: (name) => {
+        if (name === 'claim_whatsapp_session') return { data: true }
+        if (name === 'renew_whatsapp_session_lease') {
+          renewals += 1
+          return { data: true }
+        }
+        return { data: null }
+      },
+    })
+    await ctx.manager.connect('acc-1')
+    ctx.manager.startHeartbeat()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(renewals).toBe(3)
+    expect(ctx.manager.sessionCount()).toBe(1)
+    await ctx.manager.stopAll()
+  })
+
+  it('stopAll stops every session and releases its lease', async () => {
+    const ctx = setup({
+      tables: {
+        whatsapp_config: [
+          { account_id: 'acc-1', provider: 'baileys', user_id: 'owner-1' },
+          { account_id: 'acc-2', provider: 'baileys', user_id: 'owner-1' },
+        ],
+      },
+    })
+    await ctx.manager.connect('acc-1')
+    await ctx.manager.connect('acc-2')
+    await ctx.manager.stopAll()
+    expect(ctx.manager.sessionCount()).toBe(0)
+    expect(ctx.sessions.get('acc-1')!.stop).toHaveBeenCalledTimes(1)
+    expect(ctx.sessions.get('acc-2')!.stop).toHaveBeenCalledTimes(1)
+    const releases = ctx.db.rpcCalls.filter(
+      (c) => c.name === 'release_whatsapp_session_lock'
+    )
+    expect(releases.map((c) => c.args.p_account_id).sort()).toEqual(['acc-1', 'acc-2'])
+    await ctx.manager.stopAll()
+    const releasesAfter = ctx.db.rpcCalls.filter(
+      (c) => c.name === 'release_whatsapp_session_lock'
+    )
+    expect(releasesAfter).toHaveLength(2)
+  })
+})

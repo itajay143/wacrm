@@ -1,0 +1,395 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { WorkerError } from './errors'
+import {
+  createInternalServer,
+  verifyWorkerSecret,
+  type InternalServerDeps,
+} from './internal-server'
+import type { SessionCommandConsumer } from './command-consumer'
+import type { SessionManager } from './session-manager'
+import { makeSnapshot, testLogger } from './test-helpers'
+
+const SECRET = 'worker-secret-0123456789abcdef'
+
+const servers: Array<{ stop(): Promise<void> }> = []
+
+afterEach(async () => {
+  while (servers.length) {
+    const server = servers.pop()
+    await server?.stop()
+  }
+})
+
+async function startServer(overrides: Partial<InternalServerDeps> = {}) {
+  const manager = {
+    sessionCount: vi.fn(() => 2),
+    status: vi.fn(async (accountId: string) =>
+      makeSnapshot(accountId, 'connected', { meJid: '1555@s.whatsapp.net' })
+    ),
+    send: vi.fn(async () => ({
+      providerMessageId: 'OUT-1',
+    })),
+  }
+  const commandConsumer = {
+    runCommand: vi.fn(async (type: string, accountId: string) =>
+      makeSnapshot(accountId, type === 'connect' ? 'pairing' : 'disconnected')
+    ),
+  }
+  const { logger, lines } = testLogger('http-test')
+  const server = createInternalServer({
+    manager: manager as unknown as SessionManager,
+    commandConsumer: commandConsumer as unknown as SessionCommandConsumer,
+    logger,
+    secret: SECRET,
+    workerId: 'worker-test',
+    authStore: 'postgres',
+    embedded: false,
+    host: '127.0.0.1',
+    port: 0,
+    startedAtMs: 1_700_000_000_000,
+    now: () => 1_700_000_060_000,
+    ...overrides,
+  })
+  const address = await server.start()
+  servers.push(server)
+  return {
+    server,
+    base: `http://127.0.0.1:${address.port}`,
+    manager,
+    commandConsumer,
+    lines,
+    address,
+  }
+}
+
+async function call(
+  base: string,
+  path: string,
+  opts: {
+    method?: string
+    headers?: Record<string, string>
+    body?: unknown
+    rawBody?: string
+  } = {}
+) {
+  const headers: Record<string, string> = { ...(opts.headers ?? {}) }
+  let body: string | undefined
+  if (opts.rawBody !== undefined) {
+    body = opts.rawBody
+  } else if (opts.body !== undefined) {
+    body = JSON.stringify(opts.body)
+    headers['content-type'] = 'application/json'
+  }
+  const res = await fetch(`${base}${path}`, {
+    method: opts.method ?? 'GET',
+    headers,
+    body,
+  })
+  const json = (await res.json()) as Record<string, unknown>
+  return { status: res.status, json, headers: res.headers }
+}
+
+describe('verifyWorkerSecret', () => {
+  it('accepts only the exact secret', () => {
+    expect(verifyWorkerSecret(SECRET, SECRET)).toBe(true)
+    expect(verifyWorkerSecret(`${SECRET}x`, SECRET)).toBe(false)
+    expect(verifyWorkerSecret(SECRET.slice(0, -1), SECRET)).toBe(false)
+    expect(verifyWorkerSecret('', SECRET)).toBe(false)
+    expect(verifyWorkerSecret(null, SECRET)).toBe(false)
+    expect(verifyWorkerSecret(SECRET, '')).toBe(false)
+  })
+})
+
+describe('internal server authentication', () => {
+  it('rejects missing or wrong credentials on every endpoint', async () => {
+    const { base } = await startServer()
+    for (const path of ['/health', '/internal/session/status?accountId=acc-1']) {
+      const missing = await call(base, path)
+      expect(missing.status).toBe(401)
+      expect(missing.json).toEqual({
+        ok: false,
+        error: { code: 'unauthorized', message: 'Unauthorized' },
+      })
+      const wrong = await call(base, path, {
+        headers: { authorization: 'Bearer wrong-secret-000000000' },
+      })
+      expect(wrong.status).toBe(401)
+      const wrongLength = await call(base, path, {
+        headers: { authorization: 'Bearer short' },
+      })
+      expect(wrongLength.status).toBe(401)
+    }
+  })
+
+  it('accepts Bearer, raw Authorization and x-worker-secret headers', async () => {
+    const { base } = await startServer()
+    const bearer = await call(base, '/health', {
+      headers: { authorization: `Bearer ${SECRET}` },
+    })
+    expect(bearer.status).toBe(200)
+    const raw = await call(base, '/health', {
+      headers: { authorization: SECRET },
+    })
+    expect(raw.status).toBe(200)
+    const header = await call(base, '/health', {
+      headers: { 'x-worker-secret': SECRET },
+    })
+    expect(header.status).toBe(200)
+  })
+})
+
+describe('internal server endpoints', () => {
+  it('serves GET /health with runtime info', async () => {
+    const { base, address } = await startServer()
+    expect(address.host).toBe('127.0.0.1')
+    const res = await call(base, '/health', {
+      headers: { authorization: `Bearer ${SECRET}` },
+    })
+    expect(res.status).toBe(200)
+    expect(res.json).toEqual({
+      ok: true,
+      workerId: 'worker-test',
+      authStore: 'postgres',
+      embedded: false,
+      sessions: 2,
+      uptimeSeconds: 60,
+    })
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    const wrongMethod = await call(base, '/health', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${SECRET}` },
+    })
+    expect(wrongMethod.status).toBe(405)
+  })
+
+  it('serves GET /internal/session/status', async () => {
+    const { base, manager } = await startServer()
+    const res = await call(base, '/internal/session/status?accountId=acc-1', {
+      headers: { authorization: `Bearer ${SECRET}` },
+    })
+    expect(res.status).toBe(200)
+    expect(manager.status).toHaveBeenCalledWith('acc-1')
+    expect(res.json).toMatchObject({
+      ok: true,
+      session: { accountId: 'acc-1', status: 'connected', meJid: '1555@s.whatsapp.net' },
+    })
+    const missing = await call(base, '/internal/session/status', {
+      headers: { authorization: `Bearer ${SECRET}` },
+    })
+    expect(missing.status).toBe(400)
+    expect(missing.json).toMatchObject({
+      ok: false,
+      error: { code: 'bad_request', message: 'accountId is required' },
+    })
+    const wrongMethod = await call(base, '/internal/session/status?accountId=acc-1', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${SECRET}` },
+    })
+    expect(wrongMethod.status).toBe(405)
+  })
+
+  it('parses and forwards POST /internal/send requests', async () => {
+    const { base, manager } = await startServer()
+    const auth = { authorization: `Bearer ${SECRET}` }
+
+    const text = await call(base, '/internal/send', {
+      method: 'POST',
+      headers: auth,
+      body: {
+        accountId: 'acc-1',
+        kind: 'text',
+        to: ' +15551230000 ',
+        text: 'hello',
+        contextMessageId: 'IN-1',
+      },
+    })
+    expect(text.status).toBe(200)
+    expect(text.json).toEqual({ ok: true, result: { providerMessageId: 'OUT-1' } })
+    expect(manager.send).toHaveBeenNthCalledWith(1, 'acc-1', {
+      accountId: 'acc-1',
+      kind: 'text',
+      to: '+15551230000',
+      text: 'hello',
+      contextMessageId: 'IN-1',
+    })
+
+    const reaction = await call(base, '/internal/send', {
+      method: 'POST',
+      headers: auth,
+      body: {
+        accountId: 'acc-1',
+        kind: 'reaction',
+        to: '15551230000',
+        targetMessageId: 'IN-1',
+        emoji: '👍',
+      },
+    })
+    expect(reaction.status).toBe(200)
+    expect(manager.send).toHaveBeenNthCalledWith(2, 'acc-1', {
+      accountId: 'acc-1',
+      kind: 'reaction',
+      to: '15551230000',
+      targetMessageId: 'IN-1',
+      emoji: '👍',
+    })
+
+    const typing = await call(base, '/internal/send', {
+      method: 'POST',
+      headers: auth,
+      body: { accountId: 'acc-1', kind: 'typing', messageId: 'IN-1' },
+    })
+    expect(typing.status).toBe(200)
+    expect(manager.send).toHaveBeenNthCalledWith(3, 'acc-1', {
+      accountId: 'acc-1',
+      kind: 'typing',
+      messageId: 'IN-1',
+    })
+  })
+
+  it('validates /internal/send bodies', async () => {
+    const { base, manager } = await startServer()
+    const auth = { authorization: `Bearer ${SECRET}` }
+    const cases: Array<{ body?: unknown; rawBody?: string; message: string }> = [
+      { rawBody: '{not json', message: 'Invalid JSON body' },
+      { rawBody: '[1,2]', message: 'Invalid JSON body' },
+      { body: { kind: 'text', to: '1555', text: 'hi' }, message: 'accountId is required' },
+      {
+        body: { accountId: 'acc-1', kind: 'text', to: '1555', text: '' },
+        message: 'to and text are required for text sends',
+      },
+      {
+        body: { accountId: 'acc-1', kind: 'reaction', to: '1555', emoji: '👍' },
+        message: 'to, targetMessageId and emoji are required for reactions',
+      },
+      {
+        body: { accountId: 'acc-1', kind: 'typing' },
+        message: 'messageId is required for typing',
+      },
+      {
+        body: { accountId: 'acc-1', kind: 'media' },
+        message: 'Unsupported send kind',
+      },
+    ]
+    for (const testCase of cases) {
+      const res = await call(base, '/internal/send', {
+        method: 'POST',
+        headers: auth,
+        body: testCase.body,
+        rawBody: testCase.rawBody,
+      })
+      expect(res.status, testCase.message).toBe(400)
+      expect(res.json).toEqual({
+        ok: false,
+        error: { code: 'bad_request', message: testCase.message },
+      })
+    }
+    expect(manager.send).not.toHaveBeenCalled()
+
+    const tooLarge = await call(base, '/internal/send', {
+      method: 'POST',
+      headers: auth,
+      rawBody: JSON.stringify({
+        accountId: 'acc-1',
+        kind: 'text',
+        to: '1555',
+        text: 'x'.repeat(300 * 1024),
+      }),
+    })
+    expect(tooLarge.status).toBe(413)
+    expect(tooLarge.json).toMatchObject({
+      ok: false,
+      error: { code: 'bad_request', message: 'Request body too large' },
+    })
+
+    const wrongMethod = await call(base, '/internal/send', { headers: auth })
+    expect(wrongMethod.status).toBe(405)
+  })
+
+  it('dispatches session commands with an optional command id', async () => {
+    const { base, commandConsumer } = await startServer()
+    const auth = { authorization: `Bearer ${SECRET}` }
+    for (const type of ['connect', 'disconnect', 'logout', 'restart']) {
+      const res = await call(base, `/internal/session/${type}`, {
+        method: 'POST',
+        headers: auth,
+        body: { accountId: 'acc-1', commandId: 'cmd-1' },
+      })
+      expect(res.status).toBe(200)
+      expect(res.json).toMatchObject({
+        ok: true,
+        session: { accountId: 'acc-1' },
+      })
+    }
+    expect(commandConsumer.runCommand.mock.calls).toEqual([
+      ['connect', 'acc-1', 'cmd-1'],
+      ['disconnect', 'acc-1', 'cmd-1'],
+      ['logout', 'acc-1', 'cmd-1'],
+      ['restart', 'acc-1', 'cmd-1'],
+    ])
+
+    const withoutId = await call(base, '/internal/session/connect', {
+      method: 'POST',
+      headers: auth,
+      body: { accountId: 'acc-1' },
+    })
+    expect(withoutId.status).toBe(200)
+    expect(commandConsumer.runCommand).toHaveBeenLastCalledWith(
+      'connect',
+      'acc-1',
+      null
+    )
+
+    const missingAccount = await call(base, '/internal/session/connect', {
+      method: 'POST',
+      headers: auth,
+      body: { commandId: 'cmd-2' },
+    })
+    expect(missingAccount.status).toBe(400)
+
+    const wrongMethod = await call(base, '/internal/session/connect', {
+      headers: auth,
+    })
+    expect(wrongMethod.status).toBe(405)
+  })
+
+  it('maps WorkerError codes to HTTP statuses and logs internal errors', async () => {
+    const { base, manager, lines } = await startServer()
+    const auth = { authorization: `Bearer ${SECRET}` }
+    manager.send.mockRejectedValueOnce(
+      new WorkerError('not_connected', 'WhatsApp session is disconnected')
+    )
+    const notConnected = await call(base, '/internal/send', {
+      method: 'POST',
+      headers: auth,
+      body: { accountId: 'acc-1', kind: 'text', to: '1555', text: 'hi' },
+    })
+    expect(notConnected.status).toBe(409)
+    expect(notConnected.json).toEqual({
+      ok: false,
+      error: { code: 'not_connected', message: 'WhatsApp session is disconnected' },
+    })
+
+    manager.send.mockRejectedValueOnce(new Error('unexpected boom'))
+    const internal = await call(base, '/internal/send', {
+      method: 'POST',
+      headers: auth,
+      body: { accountId: 'acc-1', kind: 'text', to: '1555', text: 'hi' },
+    })
+    expect(internal.status).toBe(500)
+    expect(internal.json).toEqual({
+      ok: false,
+      error: { code: 'internal', message: 'unexpected boom' },
+    })
+    expect(lines.join('\n')).toContain('internal server request failed')
+  })
+
+  it('returns 404 for unknown paths', async () => {
+    const { base } = await startServer()
+    const res = await call(base, '/nope', {
+      headers: { authorization: `Bearer ${SECRET}` },
+    })
+    expect(res.status).toBe(404)
+    expect(res.json).toMatchObject({ ok: false, error: { code: 'not_found' } })
+  })
+})

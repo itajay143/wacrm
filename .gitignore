@@ -19,6 +19,8 @@
 
 # production
 /build
+# compiled standalone WhatsApp worker (npm run worker:build)
+/dist
 
 # misc
 .DS_Store

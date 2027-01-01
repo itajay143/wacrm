@@ -1,0 +1,237 @@
+import { vi } from 'vitest'
+import type { SupabaseClient } from '@supabase/supabase-js'
+
+import type { SessionStatus, WorkerSessionSnapshot } from '../src/lib/whatsapp/worker-protocol'
+import type { WorkerConfig } from './config'
+import { createLogger, type WorkerLogger } from './logger'
+
+export type Row = Record<string, unknown>
+
+export interface RpcResult {
+  data?: unknown
+  error?: { message: string } | null
+}
+
+export type RpcHandler = (
+  name: string,
+  args: Record<string, unknown>
+) => RpcResult | Promise<RpcResult>
+
+export interface FakeSupabaseOptions {
+  tables?: Record<string, Row[]>
+  rpc?: RpcHandler
+}
+
+/**
+ * In-memory stand-in for the service-role Supabase client: query builder
+ * with select/eq/in/limit/maybeSingle/update/delete/upsert plus RPCs.
+ */
+export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
+  const tables: Record<string, Row[]> = { ...options.tables }
+  const rpcCalls: Array<{ name: string; args: Record<string, unknown> }> = []
+  const updates: Array<{
+    table: string
+    patch: Row
+    filters: Array<[string, unknown]>
+  }> = []
+  const upserts: Array<{ table: string; payload: Row; onConflict: string }> = []
+
+  function builder(table: string) {
+    const rows = (tables[table] ??= [])
+    const filters: Array<(r: Row) => boolean> = []
+    const filterPairs: Array<[string, unknown]> = []
+    let mode: 'select' | 'update' | 'delete' = 'select'
+    let patch: Row | null = null
+    let limitCount: number | null = null
+
+    const runSelect = () => {
+      let matched = rows
+        .filter((r) => filters.every((f) => f(r)))
+        .map((r) => ({ ...r }))
+      if (limitCount !== null) matched = matched.slice(0, limitCount)
+      return matched
+    }
+
+    const b = {
+      select: () => {
+        mode = 'select'
+        return b
+      },
+      eq: (col: string, val: unknown) => {
+        filters.push((r) => r[col] === val)
+        filterPairs.push([col, val])
+        return b
+      },
+      in: (col: string, vals: unknown[]) => {
+        filters.push((r) => vals.includes(r[col]))
+        filterPairs.push([col, vals])
+        return b
+      },
+      limit: (n: number) => {
+        limitCount = n
+        return b
+      },
+      maybeSingle: async () => {
+        const found = runSelect()
+        return { data: found[0] ?? null, error: null }
+      },
+      update: (p: Row) => {
+        mode = 'update'
+        patch = p
+        return b
+      },
+      delete: () => {
+        mode = 'delete'
+        return b
+      },
+      upsert: async (payload: Row | Row[], opts?: { onConflict?: string }) => {
+        const list = Array.isArray(payload) ? payload : [payload]
+        const onConflict = opts?.onConflict ?? 'id'
+        const keys = onConflict.split(',').map((k) => k.trim())
+        for (const item of list) {
+          upserts.push({ table, payload: { ...item }, onConflict })
+          const idx = rows.findIndex((r) => keys.every((k) => r[k] === item[k]))
+          if (idx >= 0) rows[idx] = { ...rows[idx], ...item }
+          else rows.push({ ...item })
+        }
+        return { error: null }
+      },
+      then: (resolve: (value: unknown) => unknown) => {
+        if (mode === 'update') {
+          updates.push({ table, patch: patch ?? {}, filters: filterPairs })
+          for (const row of rows) {
+            if (filters.every((f) => f(row))) Object.assign(row, patch)
+          }
+          return resolve({ data: null, error: null })
+        }
+        if (mode === 'delete') {
+          const kept = rows.filter((r) => !filters.every((f) => f(r)))
+          rows.length = 0
+          rows.push(...kept)
+          return resolve({ data: null, error: null })
+        }
+        return resolve({ data: runSelect(), error: null })
+      },
+    }
+    return b
+  }
+
+  const rpc = vi.fn(
+    async (name: string, args: Record<string, unknown> = {}) => {
+      rpcCalls.push({ name, args })
+      if (!options.rpc) return { data: null, error: null }
+      const result = await options.rpc(name, args)
+      return { data: result.data ?? null, error: result.error ?? null }
+    }
+  )
+
+  return {
+    tables,
+    rpcCalls,
+    updates,
+    upserts,
+    rpc,
+    client: { from: builder, rpc } as unknown as SupabaseClient,
+  }
+}
+
+export function testLogger(name = 'test') {
+  const lines: string[] = []
+  const logger: WorkerLogger = createLogger(name, {
+    sink: (line) => lines.push(line),
+    level: 'debug',
+  })
+  return { logger, lines }
+}
+
+export function makeTestConfig(overrides: Partial<WorkerConfig> = {}): WorkerConfig {
+  return {
+    workerId: 'worker-test',
+    supabaseUrl: 'https://project.supabase.co',
+    supabaseServiceRoleKey: 'service-role-key',
+    supabaseDbUrl: null,
+    workerSecret: 'test-worker-secret-0123456789',
+    port: 3100,
+    host: '127.0.0.1',
+    appUrl: 'http://app:3000',
+    authSchema: 'whatsapp_auth',
+    encryptionConfigured: true,
+    embedded: false,
+    sendRatePerSec: 10,
+    sendBurst: 10,
+    leaseSeconds: 90,
+    heartbeatIntervalMs: 30_000,
+    commandPollIntervalMs: 2000,
+    queuePollIntervalMs: 1000,
+    eventMaxAttempts: 3,
+    logLevel: 'debug',
+    ...overrides,
+  }
+}
+
+export function makeSnapshot(
+  accountId: string,
+  status: SessionStatus,
+  overrides: Partial<WorkerSessionSnapshot> = {}
+): WorkerSessionSnapshot {
+  return {
+    accountId,
+    provider: 'baileys',
+    status,
+    qr: null,
+    meJid: null,
+    meLid: null,
+    phoneE164: null,
+    pushName: null,
+    lastConnectedAt: null,
+    lastDisconnectCode: null,
+    lastError: null,
+    reconnectAttempts: 0,
+    workerId: 'worker-test',
+    updatedAt: '2027-01-01T00:00:00.000Z',
+    ...overrides,
+  }
+}
+
+export function createFakeSession(
+  accountId: string,
+  initialStatus: SessionStatus = 'disconnected'
+) {
+  const session = {
+    status: initialStatus,
+    getStatus: vi.fn(() => session.status),
+    snapshot: vi.fn(() =>
+      makeSnapshot(accountId, session.status, { workerId: 'worker-test' })
+    ),
+    start: vi.fn(async () => {
+      session.status = 'pairing'
+      return session.snapshot()
+    }),
+    stop: vi.fn(async () => {}),
+    disconnect: vi.fn(async () => {
+      session.status = 'disconnected'
+      return session.snapshot()
+    }),
+    logout: vi.fn(async () => {
+      session.status = 'logged_out'
+      return session.snapshot()
+    }),
+    restart: vi.fn(async () => {
+      session.status = 'connecting'
+      return session.snapshot()
+    }),
+    isConnected: vi.fn(() => session.status === 'connected'),
+    sendText: vi.fn(async () => ({
+      providerMessageId: 'OUT-1',
+      key: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-1', fromMe: true },
+      timestamp: 1_700_000_200,
+    })),
+    sendReaction: vi.fn(async () => ({
+      providerMessageId: 'OUT-2',
+      key: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-2', fromMe: true },
+      timestamp: 1_700_000_201,
+    })),
+    sendTyping: vi.fn(async () => {}),
+  }
+  return session
+}

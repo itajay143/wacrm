@@ -19,10 +19,20 @@ const STORED_CONFIG = {
   verify_token: null,
 }
 
-let storedConfig: Omit<typeof STORED_CONFIG, 'registered_at' | 'verify_token'> & {
+interface StoredConfig {
+  id: string
+  phone_number_id: string | null
+  waba_id: string | null
+  access_token: string | null
+  status: string
   registered_at: string | null
   verify_token: string | null
-} | null = null
+  provider?: string | null
+}
+
+let storedConfig: StoredConfig | null = null
+let storedSession: Record<string, unknown> | null = null
+const sessionUpdates: Record<string, unknown>[] = []
 
 function makeSupabaseMock() {
   function builder(table: string) {
@@ -82,6 +92,9 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 const serviceRole = vi.hoisted(() => ({ lookups: 0 }))
+const workerClient = vi.hoisted(() => ({ workerSessionCommand: vi.fn() }))
+
+vi.mock('@/lib/whatsapp/worker-client', () => workerClient)
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: vi.fn(() => ({
@@ -104,12 +117,15 @@ vi.mock('@supabase/supabase-js', () => ({
       })
       b.update = vi.fn((patch: Record<string, unknown>) => {
         if (table === 'whatsapp_config') configUpdates.push(patch)
+        if (table === 'whatsapp_sessions') sessionUpdates.push(patch)
         return b
       })
-      const read = () =>
-        table === 'whatsapp_config' && !sawNeq
+      const read = () => {
+        if (table === 'whatsapp_sessions') return { data: storedSession, error: null }
+        return table === 'whatsapp_config' && !sawNeq
           ? { data: storedConfig, error: null }
           : { data: null, error: null }
+      }
       b.single = vi.fn(async () => read())
       b.maybeSingle = vi.fn(async () => read())
       b.then = (resolve: (v: unknown) => unknown) => resolve({ data: null, error: null })
@@ -132,7 +148,7 @@ const meta = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/whatsapp/meta-api', () => meta)
 
-import { DELETE, GET, POST } from './route'
+import { DELETE, GET, PATCH, POST } from './route'
 import { __resetRateLimitForTests } from '@/lib/rate-limit'
 
 function saveConfig(overrides: Record<string, unknown> = {}) {
@@ -166,6 +182,10 @@ beforeEach(() => {
   callerRole = 'admin'
   signedIn = true
   storedConfig = null
+  storedSession = null
+  sessionUpdates.length = 0
+  workerClient.workerSessionCommand.mockReset()
+  workerClient.workerSessionCommand.mockResolvedValue({})
   configInserts.length = 0
   configUpdates.length = 0
   configDeletes = 0
@@ -325,5 +345,196 @@ describe('GET /api/whatsapp/config', () => {
 
     expect(body.has_verify_token).toBe(expected)
     expect(JSON.stringify(body)).not.toContain('enc-verify')
+  })
+})
+
+function patchProvider(body: unknown) {
+  return PATCH(
+    new Request('http://localhost/api/whatsapp/config', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    })
+  )
+}
+
+describe('GET /api/whatsapp/config on the baileys provider', () => {
+  it('reports the stored session without calling Meta', async () => {
+    callerRole = 'viewer'
+    storedConfig = { ...STORED_CONFIG, provider: 'baileys', verify_token: 'enc-verify' }
+    storedSession = {
+      status: 'connected',
+      phone_e164: '+15551230000',
+      push_name: 'Shop',
+    }
+
+    const res = await GET()
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(metaCallCount()).toBe(0)
+    expect(body).toEqual({
+      connected: true,
+      provider: 'baileys',
+      has_verify_token: true,
+      session: {
+        status: 'connected',
+        phone_e164: '+15551230000',
+        push_name: 'Shop',
+      },
+    })
+    expect(JSON.stringify(body)).not.toContain('enc-token')
+  })
+
+  it('reports disconnected when no session row exists yet', async () => {
+    storedConfig = { ...STORED_CONFIG, provider: 'baileys' }
+    storedSession = null
+
+    const body = await (await GET()).json()
+
+    expect(body.connected).toBe(false)
+    expect(body.provider).toBe('baileys')
+    expect(body.session).toEqual({
+      status: 'disconnected',
+      phone_e164: null,
+      push_name: null,
+    })
+    expect(body.message).toBeTruthy()
+    expect(metaCallCount()).toBe(0)
+  })
+
+  it('reports provider cloud_api for Meta-configured accounts', async () => {
+    storedConfig = { ...STORED_CONFIG, provider: 'cloud_api' }
+    const body = await (await GET()).json()
+    expect(body.provider).toBe('cloud_api')
+  })
+})
+
+describe('PATCH /api/whatsapp/config provider switch', () => {
+  it.each(['viewer', 'agent'])('refuses the %s role and writes nothing', async (role) => {
+    callerRole = role
+    storedConfig = { ...STORED_CONFIG, provider: 'cloud_api' }
+
+    const res = await patchProvider({ provider: 'baileys' })
+
+    expect(res.status).toBe(403)
+    expect(configUpdates).toHaveLength(0)
+    expect(configInserts).toHaveLength(0)
+    expect(workerClient.workerSessionCommand).not.toHaveBeenCalled()
+  })
+
+  it('answers 401 without a session', async () => {
+    signedIn = false
+    const res = await patchProvider({ provider: 'baileys' })
+    expect(res.status).toBe(401)
+    expect(configUpdates).toHaveLength(0)
+  })
+
+  it('rejects malformed bodies and unknown providers', async () => {
+    const badJson = await patchProvider('{not json')
+    expect(badJson.status).toBe(400)
+    const badProvider = await patchProvider({ provider: 'twilio' })
+    expect(badProvider.status).toBe(400)
+    const missing = await patchProvider({})
+    expect(missing.status).toBe(400)
+    expect(configUpdates).toHaveLength(0)
+  })
+
+  it('switches an existing account to baileys and keeps Meta credentials for rollback', async () => {
+    storedConfig = { ...STORED_CONFIG, provider: 'cloud_api' }
+
+    const res = await patchProvider({ provider: 'baileys' })
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ success: true, provider: 'baileys' })
+    expect(configUpdates).toHaveLength(1)
+    expect(configUpdates[0]).toMatchObject({ provider: 'baileys' })
+    expect(configUpdates[0]).not.toHaveProperty('access_token')
+    expect(serviceRoleConfigScopes).toContainEqual(['account_id', 'acct-1'])
+    expect(workerClient.workerSessionCommand).not.toHaveBeenCalled()
+  })
+
+  it('creates a config row when switching to baileys without Meta credentials', async () => {
+    storedConfig = null
+
+    const res = await patchProvider({ provider: 'baileys' })
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ success: true, provider: 'baileys' })
+    expect(configInserts).toEqual([
+      {
+        account_id: 'acct-1',
+        user_id: 'user-1',
+        provider: 'baileys',
+        status: 'disconnected',
+      },
+    ])
+    expect(configUpdates).toHaveLength(0)
+  })
+
+  it('switches back to cloud_api and disconnects the worker session', async () => {
+    storedConfig = { ...STORED_CONFIG, provider: 'baileys' }
+
+    const res = await patchProvider({ provider: 'cloud_api' })
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ success: true, provider: 'cloud_api' })
+    expect(configUpdates).toHaveLength(1)
+    expect(configUpdates[0]).toMatchObject({
+      provider: 'cloud_api',
+      status: 'disconnected',
+    })
+    expect(workerClient.workerSessionCommand).toHaveBeenCalledWith(
+      'disconnect',
+      'acct-1'
+    )
+    expect(sessionUpdates).toHaveLength(0)
+  })
+
+  it('marks the session row disconnected when the worker is unreachable on rollback', async () => {
+    storedConfig = { ...STORED_CONFIG, provider: 'baileys' }
+    workerClient.workerSessionCommand.mockRejectedValueOnce(new Error('worker down'))
+
+    const res = await patchProvider({ provider: 'cloud_api' })
+
+    expect(res.status).toBe(200)
+    expect(workerClient.workerSessionCommand).toHaveBeenCalledWith(
+      'disconnect',
+      'acct-1'
+    )
+    expect(sessionUpdates).toEqual([{ status: 'disconnected' }])
+  })
+
+  it('does not call the worker when switching from cloud_api to cloud_api', async () => {
+    storedConfig = { ...STORED_CONFIG, provider: 'cloud_api' }
+
+    const res = await patchProvider({ provider: 'cloud_api' })
+
+    expect(res.status).toBe(200)
+    expect(workerClient.workerSessionCommand).not.toHaveBeenCalled()
+    expect(sessionUpdates).toHaveLength(0)
+  })
+
+  it('requires stored Meta credentials to switch back to cloud_api', async () => {
+    storedConfig = {
+      ...STORED_CONFIG,
+      provider: 'baileys',
+      phone_number_id: null,
+      access_token: null,
+    }
+
+    const res = await patchProvider({ provider: 'cloud_api' })
+
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBeTruthy()
+    expect(configUpdates).toHaveLength(0)
+    expect(workerClient.workerSessionCommand).not.toHaveBeenCalled()
+  })
+
+  it('requires stored Meta credentials when no config row exists at all', async () => {
+    storedConfig = null
+    const res = await patchProvider({ provider: 'cloud_api' })
+    expect(res.status).toBe(400)
+    expect(configUpdates).toHaveLength(0)
   })
 })

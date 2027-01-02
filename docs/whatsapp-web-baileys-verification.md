@@ -28,12 +28,14 @@ npm audit --omit=dev --audit-level=high
 Database checks (local PostgreSQL 16 or CI):
 
 - Replay every file in `supabase/migrations/` in numeric order on a
-  clean database — the final set is 90 files (`001`–`089` plus `092`–`094`).
-- Re-run `094_whatsapp_cloud_api_removal.sql` to confirm idempotency.
+  clean database — the final set is 93 files (`001`–`089` plus `092`–`097`).
+- Re-run `094_whatsapp_cloud_api_removal.sql` through
+  `097_remove_legacy_bsuid.sql` to confirm idempotency, then re-run the
+  checks below.
 - Run every `supabase/ci/*.sql` suite in order:
   `automation-loops`, `verify-schema`, `cross-account-links`,
-  `new-project-grants` (before and after `064`), `former-admin`,
-  `tenant-write`, `secret-columns`.
+  `message-cache`, `new-project-grants` (before and after `064`),
+  `former-admin`, `tenant-write`, `secret-columns`.
 
 ## 2. Live verification harness
 

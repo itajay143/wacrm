@@ -26,10 +26,12 @@ disconnect codes see the [provider guide](whatsapp-web-baileys.md).
 
 Apply all pending migrations before restarting on the new build
 (`supabase db push` or your migration pipeline). The final schema is
-migrations `001`–`089` plus `092`–`094` (90 files); `094` drops the
+migrations `001`–`089` plus `092`–`098` (94 files); `094` drops the
 remaining Meta/provider/template-source columns and recreates
-`dashboard_overview` for the Baileys session. There is no Cloud API
-data migration or media backfill. Confirm the worker tables exist:
+`dashboard_overview` for the Baileys session, and `095`–`098` add
+broadcast inbox messages, protocol-cache retention, BSUID removal and
+performance indexes. There is no Cloud API data migration or media
+backfill. Confirm the worker tables exist:
 `whatsapp_sessions`, `whatsapp_session_commands`,
 `whatsapp_outbound_queue`, `whatsapp_inbound_events`,
 `whatsapp_message_cache`, `whatsapp_pending_reactions`,

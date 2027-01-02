@@ -92,7 +92,7 @@ replica only** (with a startup warning and a DB lease).
   `esbuild` (`npm run worker:build` → `dist/worker/index.mjs`, npm
   packages external).
 - **Schema** — final Baileys-only schema (migrations `001`–`089` plus
-  `092`–`096`, 92 files). The WhatsApp-specific migrations are:
+  `092`–`098`, 94 files). The WhatsApp-specific migrations are:
   - `075`–`081` — sessions, auth-state stores, command/outbound queues,
     local template guardrail, Baileys message keys and contact
     `wa_jid`/`wa_lid`.
@@ -109,7 +109,7 @@ replica only** (with a startup warning and a DB lease).
     checks; sets `message_templates.status` DEFAULT `APPROVED`; and
     recreates `dashboard_overview` so `setup.whatsappConnected` reads
     `whatsapp_sessions.status = 'connected'`. Idempotent; fresh
-    databases replay `001` → `094`.
+    databases replay `001` → `098`.
   - `095_broadcast_inbox_messages.sql` — broadcast messages in the
     Inbox: `messages.broadcast_id` / `broadcast_recipient_id` links
     (unique per recipient), a same-account link trigger, and the
@@ -269,9 +269,9 @@ replica only** (with a startup warning and a DB lease).
 
 Apply every pending file in `supabase/migrations/` in numeric order
 before restarting on this version (the full set is `001`–`089` plus
-`092`–`094`; see the [quick-start](./whatsapp-web-baileys-quickstart.md)
+`092`–`098`; see the [quick-start](./whatsapp-web-baileys-quickstart.md)
 for the checklist). All files are idempotent. A fresh database can
-replay `001` → `094` directly; there are no Cloud API data-migration or
+replay `001` → `098` directly; there are no Cloud API data-migration or
 media-backfill scripts.
 
 ## Worker deployment
@@ -878,7 +878,10 @@ applied and a real WhatsApp number; they are not covered by CI.
   `075`–`094`, recovery state, per-account session status and an
   optional guarded API v1 smoke send. See
   [docs/whatsapp-web-baileys-verification.md](./whatsapp-web-baileys-verification.md)
-  for the harness options and coverage.
+  for the harness options and coverage. The project-wide feature
+  integration audit (every feature traced UI → API → DB → worker →
+  Baileys, with the unsupported-capability alternatives) is in
+  [docs/whatsapp-web-baileys-integration-audit.md](./whatsapp-web-baileys-integration-audit.md).
 - **Rollout and operations:** staged rollout, soak checklist,
   monitoring and incident playbook live in
   [docs/whatsapp-web-baileys-rollout.md](./whatsapp-web-baileys-rollout.md);

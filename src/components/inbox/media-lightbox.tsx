@@ -228,7 +228,7 @@ function LightboxImage({
   t: Translator;
 }) {
   // Hits the blob cache when the thumbnail already pulled these bytes, so
-  // opening the viewer is instant rather than a second trip through Meta.
+  // opening the viewer is instant rather than a second network trip.
   const { src, status } = useMediaBlobUrl(item.url);
   const [broken, setBroken] = useState(false);
 

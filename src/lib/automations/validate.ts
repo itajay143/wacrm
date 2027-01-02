@@ -66,7 +66,7 @@ function validateOne(step: StepLike, path: string, issues: ValidationIssue[]): v
     case 'send_buttons':
     case 'send_list': {
       // The whole step_config IS the interactive payload; validate it
-      // against Meta's limits (same check the engine runs before send).
+      // against the platform's limits (same check the engine runs before send).
       const result = validateInteractivePayload(c)
       if (!result.ok) {
         issues.push({ path: `${path}.interactive`, message: result.error })

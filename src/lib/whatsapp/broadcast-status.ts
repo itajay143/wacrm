@@ -7,7 +7,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  * one delivery pass: a resume (issue #472) delivers only the leftovers,
  * so "nothing sent *this* pass" must not mark a campaign failed when
  * 800 of its 1 000 recipients went out earlier. `failed` means every
- * single recipient failed; anything else that reached Meta is `sent`,
+ * single recipient failed; anything else that reached the transport is `sent`,
  * with the per-recipient failures visible in `failed_count`.
  *
  * Per-status counts stay trigger-owned (migrations 003/005) — only the

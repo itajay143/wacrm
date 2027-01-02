@@ -44,7 +44,7 @@ const defaultFetch: MediaFetch = (url) => fetch(url);
 
 /**
  * The request completed and the server refused it — a 401 on inbound media
- * Meta has since expired, a 404, a 5xx. Distinct from a fetch that never
+ * that has since expired, a 404, a 5xx. Distinct from a fetch that never
  * completed at all (offline, CORS), because those two deserve different
  * handling: see `downloadMediaMessage`.
  */

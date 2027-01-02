@@ -28,10 +28,10 @@ npm audit --omit=dev --audit-level=high
 Database checks (local PostgreSQL 16 or CI):
 
 - Replay every file in `supabase/migrations/` in numeric order on a
-  clean database — the final set is 94 files (`001`–`089` plus `092`–`098`).
+  clean database — the final set is 95 files (`001`–`089` plus `092`–`099`).
 - Re-run `094_whatsapp_cloud_api_removal.sql` through
-  `098_performance_indexes.sql` to confirm idempotency, then re-run the
-  checks below.
+  `099_outbound_queue_legacy_kinds_cleanup.sql` to confirm idempotency,
+  then re-run the checks below.
 - Run every `supabase/ci/*.sql` suite in order:
   `automation-loops`, `verify-schema`, `cross-account-links`,
   `message-cache`, `new-project-grants` (before and after `064`),
@@ -82,7 +82,7 @@ checks, `1` at least one failed check, `2` usage error.
 | `app.guards` | Unauthenticated/invalid requests are rejected | `/api/whatsapp/session/status` → 401, `/api/whatsapp/health` → 401, `/api/whatsapp/config` → 401, `/api/internal/whatsapp/events` → 405, `/api/v1/me` → 401 |
 | `db.schema_columns` | Final schema: `whatsapp_config.enforce_24h_window`, `messages.whatsapp_message_key` exist; stale `whatsapp_config.provider`, `messages.provider`, `whatsapp_sessions.provider`, `message_templates.source` (removed by `094`) and `contacts.wa_user_id` / `contacts.wa_parent_user_id` (removed by `097`) are absent; `message_templates.status` defaults to `APPROVED` | Direct Postgres or REST |
 | `db.worker_tables` | `whatsapp_sessions`, `whatsapp_session_commands`, `whatsapp_outbound_queue` and the auth-state tables/schema | Direct Postgres or REST |
-| `db.migrations` | Migration history records `075`–`098` (including `094_whatsapp_cloud_api_removal.sql`, `095_broadcast_inbox_messages.sql`, `096_message_cache_retention.sql`, `097_remove_legacy_bsuid.sql`, `098_performance_indexes.sql`) | Direct Postgres or REST |
+| `db.migrations` | Migration history records `075`–`099` (including `094_whatsapp_cloud_api_removal.sql`, `095_broadcast_inbox_messages.sql`, `096_message_cache_retention.sql`, `097_remove_legacy_bsuid.sql`, `098_performance_indexes.sql`, `099_outbound_queue_legacy_kinds_cleanup.sql`) | Direct Postgres or REST |
 | `db.feature_schema` | Feature schema probes (39): 24h guardrail, command/queue leases, cancellation constraints, contact identity tables/RPCs, durable inbound events, message cache, pending reactions, message parts, template header text, broadcast inbox message links + `record_broadcast_message`, cache key metadata + `put_whatsapp_message_cache`, and the four ordered-pagination indexes from `098` | RPC/constraint/index probes need direct Postgres |
 | `db.recovery` | Stale leases/commands, failed or stale queue rows, dead-lettered/stale inbound events, expired cache/pending reactions or large backlog | Warnings/failures point to recovery actions |
 | `accounts.sessions` | Per-account `whatsapp_sessions` status | Fails on `logged_out`/`banned`/`conflict`/`error`; warns on unpaired/disconnected; falls back to worker `/health` when DB access is unavailable |
@@ -148,8 +148,8 @@ operator's deployed environment):
 Steps:
 
 1. **Apply migrations** — `supabase db push` (or `psql` over
-   `supabase/migrations/*.sql` in numeric order). Confirm the 94 files
-   (`001`–`089` plus `092`–`098`) are applied, re-run `094`–`098` to
+   `supabase/migrations/*.sql` in numeric order). Confirm the 95 files
+   (`001`–`089` plus `092`–`099`) are applied, re-run `094`–`099` to
    confirm idempotency, and run every `supabase/ci/*.sql` suite.
 2. **Start the stack** — `docker compose --env-file .env.local up
    --build -d app worker` (the worker is in the opt-in `whatsapp-web`
@@ -199,11 +199,11 @@ Steps:
 ## 5. Local verification status
 
 Verified locally on the VPS (Node 24.24.0, PostgreSQL 16) on the final
-Baileys-only tree (main `a683787`; the same checks are re-run after
-every merged PR):
+Baileys-only tree (main `6c48e40` plus the Phase 30 cleanup; the same
+checks are re-run after every merged PR):
 
 - `npx tsc --noEmit` — clean.
-- `npm test` — **308 files / 3,358 tests passed** (includes
+- `npm test` — **309 files / 3,362 tests passed** (includes
   `scripts/verify-whatsapp-web.test.ts` 67 tests and
   `src/mcp-server-contract.test.ts` 21 tests).
 - `npm run lint` — 0 errors, 0 warnings (generated `dist/**` build
@@ -211,20 +211,20 @@ every merged PR):
   after `npm run worker:build`).
 - `npm run build` with CI dummy env — succeeded; route manifest has no
   `/api/whatsapp/provider` or `/api/whatsapp/media/[mediaId]`.
-- `npm run worker:build` — **218,646 bytes (213.5 kb), 46 modules**
+- `npm run worker:build` — **218,618 bytes (213.5 kb), 46 modules**
   (budget < 250,000 B enforced by `scripts/build-worker.test.ts`).
 - `npm audit --omit=dev --audit-level=high` — 0 vulnerabilities (root
   and `mcp-server`); `mcp-server` `npm ci` + `npm run typecheck` clean.
-- Clean PostgreSQL 16 replay — **94 migrations** (`001`–`089` plus
-  `092`–`098`) applied; `094`–`098` re-run idempotently; all seven
+- Clean PostgreSQL 16 replay — **95 migrations** (`001`–`089` plus
+  `092`–`099`) applied; `094`–`099` re-run idempotently; all seven
   `supabase/ci/*.sql` suites passed after the re-run, plus the
   `new-project-grants` before/after `064` sequence.
 - Harness against the replayed schema (direct Postgres) —
   `db.schema_columns`, `db.worker_tables`, `db.feature_schema` (39/39
   probes) and `db.recovery` pass; `accounts.sessions` warns on an empty
   database as expected.
-- `npm run bench` — worker cold start ~533 ms, process RSS ~148 MB,
-  bundle 218,646 B; DB plan benchmarks in
+- `npm run bench` — worker cold start ~530 ms, process RSS ~148 MB,
+  bundle 218,618 B; DB plan benchmarks in
   [performance.md](./performance.md).
 
 Live verification against a deployed Docker host and a real WhatsApp

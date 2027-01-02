@@ -1190,6 +1190,25 @@ BEGIN
       'superseded indexes still exist — migration 098 did not apply';
   END IF;
 
+  -- Migration 099 removes historical terminal media/interactive rows and
+  -- validates the narrowed queue kind CHECK on every database.
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'whatsapp_outbound_queue_kind_check'
+      AND conrelid = 'public.whatsapp_outbound_queue'::regclass
+      AND convalidated
+  ) THEN
+    RAISE EXCEPTION
+      'whatsapp_outbound_queue_kind_check is not validated — migration 099 did not apply';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.whatsapp_outbound_queue
+    WHERE kind NOT IN ('text', 'template', 'reaction')
+  ) THEN
+    RAISE EXCEPTION
+      'legacy media/interactive queue rows still exist — migration 099 did not apply';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

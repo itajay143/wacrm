@@ -62,7 +62,7 @@ export type ComposerMediaKind = "image" | "video" | "document" | "audio";
 /** Supabase Storage bucket holding agent-sent chat attachments (migration 023). */
 export const CHAT_MEDIA_BUCKET = "chat-media" as const;
 
-/** Meta caps media captions at 1024 chars. Enforced here and in the send route. */
+/** WhatsApp caps media captions at 1024 chars. Enforced here and in the send route. */
 export const MEDIA_CAPTION_MAX = 1024;
 
 /** Hard cap on a single voice recording so it can't blow the upload/
@@ -71,7 +71,7 @@ const MAX_RECORDING_SECONDS = 5 * 60;
 
 export interface SendMediaPayload {
   kind: ComposerMediaKind;
-  /** Public chat-media URL Meta fetches at send time. */
+  /** Public chat-media URL the transport fetches at send time. */
   mediaUrl: string;
   /** Storage object path — lets the caller GC the object if the send fails. */
   path: string;
@@ -128,7 +128,7 @@ function formatDuration(seconds: number): string {
 
 /** Worker that encodes mic input to Ogg/Opus entirely in the browser
  *  (vendored from opus-recorder into /public). Recording client-side in a
- *  Meta-accepted format means no server ffmpeg / transcode step. */
+ *  WhatsApp-accepted format means no server ffmpeg / transcode step. */
 const OPUS_ENCODER_PATH = "/opus/encoderWorker.min.js";
 
 export function MessageComposer({
@@ -399,8 +399,8 @@ export function MessageComposer({
   // Upload a captured file to chat-media and stage it as a draft.
   const stageUpload = useCallback(
     async (kind: ComposerMediaKind, file: File) => {
-      // Per-kind ceiling mirrors Meta's caps (image 5 MB, etc.) so we
-      // reject before upload rather than orphaning an object that Meta
+      // Per-kind ceiling mirrors the platform's caps (image 5 MB, etc.) so
+      // we reject before upload rather than orphaning an object the platform
       // would then refuse at send.
       const max = MEDIA_MAX_BYTES_BY_KIND[kind];
       if (file.size > max) {
@@ -528,7 +528,7 @@ export function MessageComposer({
       kind: draft.kind,
       mediaUrl: draft.mediaUrl,
       path: draft.path,
-      // Audio takes no caption (Meta rejects it). Everything else: the
+      // Audio takes no caption (WhatsApp rejects it). Everything else: the
       // trimmed caption, or undefined when blank.
       caption:
         draft.kind === "audio" ? undefined : draft.caption.trim() || undefined,

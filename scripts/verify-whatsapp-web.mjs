@@ -191,6 +191,12 @@ export const MIGRATION_EXPECTATIONS = [
     requirement: 'required',
     description: 'ordered-pagination composite indexes',
   },
+  {
+    version: '099',
+    file: '099_outbound_queue_legacy_kinds_cleanup.sql',
+    requirement: 'required',
+    description: 'legacy queue kinds removed; kind CHECK validated',
+  },
 ];
 
 // Schema objects the deployed app/worker code relies on beyond the

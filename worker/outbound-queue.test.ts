@@ -219,7 +219,7 @@ describe('OutboundQueueConsumer.pollOnce', () => {
       expect.objectContaining({
         p_id: 'row-1',
         p_status: 'failed',
-        p_error: 'Queued media messages are not supported yet in this phase',
+        p_error: 'Unsupported queue kind: media',
       }),
     ])
   })

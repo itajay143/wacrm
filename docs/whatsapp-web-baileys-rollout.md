@@ -87,11 +87,12 @@ commands and current results.
 1. Back up the database (and treat `whatsapp_auth*` backups as
    secrets).
 2. Apply pending migrations in numeric order; the final schema is
-   migrations `001`–`089` plus `092`–`098` (94 files). Migration `094`
+   migrations `001`–`089` plus `092`–`099` (95 files). Migration `094`
    is idempotent and consolidates the Cloud API removal; `095` adds
    broadcast inbox message rows, `096` protocol-cache retention, `097`
-   removes the legacy BSUID columns/alias kind and `098` the ordered
-   pagination indexes.
+   removes the legacy BSUID columns/alias kind, `098` the ordered
+   pagination indexes and `099` validates the narrowed outbound queue
+   kind CHECK.
 3. Configure `WHATSAPP_WORKER_SECRET`, `SUPABASE_DB_URL` (or
    `ENCRYPTION_KEY` fallback), `WHATSAPP_WORKER_URL` /
    `WHATSAPP_APP_URL`, and bring up `app` + `worker` (Compose profile
@@ -157,7 +158,7 @@ SQL checks (`supabase/ci/*.sql`), the build or `verify:whatsapp-web`;
 | S33 | Worker pacer honours rate/burst and retries backoff | Auto (`pacer.test.ts`, `outbound-queue.test.ts`) |
 | S34 | Queue lease renewal and defer on not-connected (stalled-row warning) | Auto (`outbound-queue.test.ts`, CI SQL `automation-loops-checks.sql`) |
 | S35 | App/worker build and bundle (`worker:build`, < 250,000 B) | Auto (`scripts/build-worker.test.ts`, `scripts/deploy-config.test.ts`) |
-| S36 | Migration replay 001→098 (94 files) + CI SQL checks | Auto (clean PostgreSQL 16 replay + `supabase/ci/*.sql` + `094`–`098` idempotent rerun) |
+| S36 | Migration replay 001→099 (95 files) + CI SQL checks | Auto (clean PostgreSQL 16 replay + `supabase/ci/*.sql` + `094`–`099` idempotent rerun) |
 | S37 | `verify:whatsapp-web` read-only pass | Auto (`scripts/verify-whatsapp-web.test.ts`); the live run needs a deployed stack |
 | S38 | `verify:whatsapp-web --smoke` send + receipt + reply | Manual (live test phone, API key, open 24-hour window) |
 | S39 | Backup/restore drill with auth state | Manual |

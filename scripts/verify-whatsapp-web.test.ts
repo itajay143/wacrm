@@ -103,6 +103,7 @@ const ALL_MIGRATION_VERSIONS = [
   '096',
   '097',
   '098',
+  '099',
   ];
 
 function makeDbProbe(overrides: Record<string, unknown> = {}) {
@@ -432,6 +433,7 @@ describe('pure helpers', () => {
       '096',
       '097',
       '098',
+      '099',
           ]);
     expect(
       findMissingMigrations(['075', '076', '078', '080']).filter(
@@ -456,6 +458,7 @@ describe('pure helpers', () => {
       '096',
       '097',
       '098',
+      '099',
           ]);
     expect(
       findMissingMigrations(['075'], [
@@ -463,7 +466,7 @@ describe('pure helpers', () => {
         { version: '076', file: '076_x.sql', requirement: 'expected', description: '' },
       ]).map((m) => `${m.version}:${m.requirement}`)
     ).toEqual(['076:expected']);
-    expect(migrationRangeLabel()).toBe('075–098');
+    expect(migrationRangeLabel()).toBe('075–099');
   });
 
   it('evaluates endpoint guard responses and recovery snapshots', () => {
@@ -1364,8 +1367,8 @@ describe('runVerification — read-only checks', () => {
       expect(keys).toContain(key);
     }
     expect(
-      MIGRATION_EXPECTATIONS.slice(-4).map((m) => m.version)
-    ).toEqual(['095', '096', '097', '098']);
+      MIGRATION_EXPECTATIONS.slice(-5).map((m) => m.version)
+    ).toEqual(['095', '096', '097', '098', '099']);
   });
 
   it('warns db.recovery on a backlog and fails on probe errors', async () => {

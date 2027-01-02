@@ -68,8 +68,8 @@ export async function GET() {
  * POST /api/ai/config  (admin+)
  *
  * Upsert the account's AI config. Validates the key with the provider
- * before persisting (mirrors the WhatsApp config verifying with Meta
- * first), then stores the key AES-256-GCM-encrypted. When `api_key` is
+ * before persisting (the same verify-before-save discipline as the
+ * settings "Test key" button), then stores the key AES-256-GCM-encrypted. When `api_key` is
  * omitted the existing stored key is reused (the form sends it only
  * when the user re-enters it).
  */

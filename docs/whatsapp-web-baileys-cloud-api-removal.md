@@ -30,9 +30,9 @@ expect when upgrading a development or self-hosted deployment.
 ## Final schema — migration 094
 
 `supabase/migrations/094_whatsapp_cloud_api_removal.sql` consolidates
-the final schema and supersedes the old `094_whatsapp_provider_default`
-and `095_whatsapp_cloud_api_schema_drop` migrations. It is idempotent
-and safe to re-run. It:
+the final schema and supersedes the earlier draft provider-default and
+schema-drop migrations from the removal branch. It is idempotent and
+safe to re-run. It:
 
 - drops the Meta-only columns from `whatsapp_config`
   (`phone_number_id`, `waba_id`, `access_token`, `verify_token`,
@@ -57,7 +57,7 @@ reactions, contact identity tables, broadcast cancellation and the
 message-template status column (always active locally).
 
 Fresh databases replay every migration in numeric order (`001`–`089`
-plus `092`–`098`, 94 files). Existing development databases converge by
+plus `092`–`099`, 95 files). Existing development databases converge by
 applying any pending migration, including `094`. There is no production
 data migration, media backfill, backup or rollback step for this
 development-stage project.

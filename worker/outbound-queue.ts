@@ -245,10 +245,10 @@ export class OutboundQueueConsumer {
     if (row.kind === 'template') {
       return this.buildTemplateRequest(row)
     }
-    throw new WorkerError(
-      'unsupported',
-      `Queued ${row.kind} messages are not supported yet in this phase`
-    )
+    // Defensive fallback: migration 087 narrows the kind CHECK to
+    // text/template/reaction (validated after migration 099), so a row
+    // with any other kind cannot be enqueued on the current schema.
+    throw new WorkerError('unsupported', `Unsupported queue kind: ${row.kind}`)
   }
 
   /**

@@ -29,6 +29,12 @@ Related docs: [provider guide](whatsapp-web-baileys.md) ·
   `WHATSAPP_ENFORCE_24H_WINDOW`).
 - There is no provider selection endpoint, no Cloud API fallback and no
   data-migration or media-backfill script.
+- Out of scope by design: full history sync, groups, status broadcasts,
+  newsletters, bots, multiple numbers per account, protocol edits and
+  revokes, and Meta template approval/quality/tier lifecycle. The
+  complete list with behavior and test coverage is in the provider
+  guide's [Known limitations and accepted scope](whatsapp-web-baileys.md#known-limitations-and-accepted-scope)
+  section.
 
 ### Message ids and schema facts
 

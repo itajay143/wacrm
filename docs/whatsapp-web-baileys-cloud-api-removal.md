@@ -57,7 +57,7 @@ reactions, contact identity tables, broadcast cancellation and the
 message-template status column (always active locally).
 
 Fresh databases replay every migration in numeric order (`001`–`089`
-plus `092`–`094`, 90 files). Existing development databases converge by
+plus `092`–`098`, 94 files). Existing development databases converge by
 applying any pending migration, including `094`. There is no production
 data migration, media backfill, backup or rollback step for this
 development-stage project.

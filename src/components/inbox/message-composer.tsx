@@ -641,8 +641,9 @@ export function MessageComposer({
             onClick={stopRecording}
             className="h-9 w-9 shrink-0 bg-primary p-0 hover:bg-primary/90"
             title={t("stopAndAttach")}
+            aria-label={t("stopAndAttach")}
           >
-            <Square className="h-4 w-4" />
+            <Square className="h-4 w-4" aria-hidden="true" />
           </Button>
         </div>
       ) : (
@@ -655,6 +656,7 @@ export function MessageComposer({
           <DropdownMenu>
             <DropdownMenuTrigger
               disabled={inputsDisabled || busy}
+              aria-label={t("attachMedia")}
               title={
                 readOnly
                   ? t("readOnlyTitle")
@@ -695,6 +697,7 @@ export function MessageComposer({
           <DropdownMenu>
             <DropdownMenuTrigger
               disabled={inputsDisabled}
+              aria-label={t("moreActions")}
               title={
                 readOnly
                   ? t("readOnlyTitle")
@@ -724,6 +727,7 @@ export function MessageComposer({
             canAct={!readOnly}
             gateReason={tGate("reasons.sendMessages")}
             title={readOnly ? undefined : t("sendTemplate")}
+            aria-label={t("sendTemplate")}
             className="h-9 w-9 shrink-0 p-0 text-muted-foreground hover:text-foreground"
             onClick={onOpenTemplates}
           >
@@ -737,6 +741,7 @@ export function MessageComposer({
             gateReason={tGate("reasons.sendMessages")}
             disabled={drafting}
             title={readOnly ? undefined : t("draftWithAI")}
+            aria-label={t("draftWithAI")}
             className="h-9 w-9 shrink-0 p-0 text-muted-foreground hover:text-primary"
             onClick={handleDraft}
           >
@@ -750,6 +755,7 @@ export function MessageComposer({
 
           <textarea
             ref={textareaRef}
+            aria-label={t("messageInputLabel")}
             value={text}
             onChange={handleChange}
             onKeyDown={handleKeyDown}
@@ -778,9 +784,10 @@ export function MessageComposer({
             gateReason={tGate("reasons.sendMessages")}
             disabled={!text.trim() || sessionExpired || sending}
             onClick={handleSend}
+            aria-label={t("send")}
             className="order-1 h-9 w-9 shrink-0 bg-primary p-0 hover:bg-primary/90 disabled:opacity-40 sm:order-3"
           >
-            <Send className="h-4 w-4" />
+            <Send className="h-4 w-4" aria-hidden="true" />
           </GatedButton>
         </div>
       )}
@@ -899,6 +906,7 @@ function MediaDraftPreview({
       <div className="mt-2 flex items-end gap-2">
         {draft.kind !== "audio" && (
           <input
+            aria-label={t("addCaption")}
             value={draft.caption}
             maxLength={MEDIA_CAPTION_MAX}
             onChange={(e) => onCaptionChange(e.target.value)}
@@ -918,12 +926,13 @@ function MediaDraftPreview({
           gateReason={tGate("reasons.sendMessages")}
           disabled={busy}
           onClick={onSend}
+          aria-label={t("send")}
           className={cn(
             "h-9 w-9 shrink-0 bg-primary p-0 hover:bg-primary/90 disabled:opacity-40",
             draft.kind === "audio" && "ml-auto",
           )}
         >
-          <Send className="h-4 w-4" />
+          <Send className="h-4 w-4" aria-hidden="true" />
         </GatedButton>
       </div>
     </div>

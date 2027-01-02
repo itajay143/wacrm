@@ -53,7 +53,7 @@ export default function EditAutomationPage({
   if (error) {
     return (
       <div className="flex h-screen flex-col items-center justify-center gap-3">
-        <p className="text-sm text-red-400">{error}</p>
+        <p role="alert" className="text-sm text-red-400">{error}</p>
         <button
           onClick={() => router.push("/automations")}
           className="text-sm text-primary hover:text-primary/80"
@@ -66,8 +66,12 @@ export default function EditAutomationPage({
 
   if (!initial) {
     return (
-      <div className="flex h-screen items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+      <div
+        className="flex h-screen items-center justify-center"
+        role="status"
+        aria-label={t("loading")}
+      >
+        <Loader2 className="h-6 w-6 animate-spin text-primary" aria-hidden="true" />
       </div>
     )
   }

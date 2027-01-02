@@ -177,6 +177,7 @@ export function CustomFieldsPanel() {
       {/* Create */}
       <div className="flex items-center gap-2">
         <Input
+          aria-label={t('fieldName')}
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
           onKeyDown={(e) => {

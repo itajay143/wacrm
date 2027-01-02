@@ -179,6 +179,19 @@ describe('MessageComposer', () => {
     expect(onSend).toHaveBeenCalledWith('Second', undefined)
   })
 
+  it('exposes accessible names for the composer controls', () => {
+    renderComposer()
+
+    expect(screen.getByLabelText('Message')).toBe(
+      screen.getByPlaceholderText('Type a message... (Shift+Enter for new line)'),
+    )
+    expect(screen.getByRole('button', { name: 'Attach media' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'More' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Send template' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Draft a reply with AI' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
+  })
+
   it('passes the reply target id with the sent text', () => {
     const { view, onSend } = renderComposer({
       replyTo: { id: 'msg-parent', authorLabel: 'Sweta', preview: 'Hi' },
@@ -418,6 +431,7 @@ describe('MessageComposer voice recording timer', () => {
     const view = await beginRecording()
     expect(recorderMock.instances).toHaveLength(1)
     expect(recorderMock.instances[0].start).toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Stop and attach' })).toBeTruthy()
     expect(screen.getByText('Recording… 0:00 / 5:00')).toBeTruthy()
 
     await act(async () => {

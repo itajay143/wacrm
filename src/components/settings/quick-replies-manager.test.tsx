@@ -312,4 +312,59 @@ describe('QuickRepliesManager', () => {
     fireEvent.click(within(row).getAllByRole('button')[1])
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledTimes(2))
   })
+
+  it('exposes accessible names for row actions, fields and kind toggles', async () => {
+    setup()
+    renderWithIntl(<QuickRepliesManager />)
+    await screen.findByText('Business hours')
+
+    const edit = screen.getByRole('button', { name: 'Edit Business hours' })
+    expect(screen.getByRole('button', { name: 'Delete Business hours' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+
+    fireEvent.click(edit)
+    const nameInput = (await screen.findByLabelText('Name')) as HTMLInputElement
+    expect(nameInput.value).toBe('Business hours')
+    expect(screen.getByLabelText('The message text to insert')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Text' }).getAttribute('aria-pressed')).toBe('true')
+    expect(
+      screen.getByRole('button', { name: 'Interactive' }).getAttribute('aria-pressed'),
+    ).toBe('false')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Interactive' }))
+    expect(
+      screen.getByRole('button', { name: 'Interactive' }).getAttribute('aria-pressed'),
+    ).toBe('true')
+    expect(screen.getByRole('button', { name: 'Text' }).getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('marks the name field invalid with an inline alert when saving without a name', async () => {
+    setup({ items: [] })
+    renderWithIntl(<QuickRepliesManager />)
+    await screen.findByText(/No quick replies yet/)
+    fireEvent.click(screen.getByRole('button', { name: /New quick reply/ }))
+    const nameInput = (await screen.findByLabelText('Name')) as HTMLInputElement
+    expect(nameInput.getAttribute('aria-invalid')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(nameInput.getAttribute('aria-invalid')).toBe('true')
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toBe('Give the quick reply a name.')
+    expect(nameInput.getAttribute('aria-describedby')).toBe(alert.id)
+
+    fireEvent.change(nameInput, { target: { value: 'Hours' } })
+    expect(nameInput.getAttribute('aria-invalid')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('announces the loading state', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise(() => {})),
+    )
+    const view = renderWithIntl(<QuickRepliesManager />)
+    const status = screen.getByRole('status')
+    expect(status.textContent).toContain('Loading quick replies…')
+    view.unmount()
+  })
 })

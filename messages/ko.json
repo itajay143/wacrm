@@ -449,7 +449,8 @@
       "uploadFailed": "업로드에 실패했습니다.",
       "sessionExpiredHintBaileys": "24시간 창이 종료되었습니다. 대화를 다시 열려면 템플릿을 보내세요(비즈니스 가드레일).",
       "quickRepliesLoadFailed": "빠른 답장을 불러오지 못했습니다.",
-      "retry": "다시 시도"
+      "retry": "다시 시도",
+      "messageInputLabel": "메시지"
     },
     "bubble": {
       "photo": "사진",
@@ -556,7 +557,8 @@
       "unnamed": "이름 없는 연락처",
       "noPhone": "전화번호 없음",
       "notesLoadFailed": "메모를 불러오지 못했습니다.",
-      "noteAddFailed": "메모를 추가하지 못했습니다."
+      "noteAddFailed": "메모를 추가하지 못했습니다.",
+      "addNote": "메모 추가"
     },
     "aiBanner": {
       "pausedTitle": "이 대화에서 AI 어시스턴트가 일시 중지됨",
@@ -619,7 +621,10 @@
       "toastBulkDeleted": "연락처 {count}개가 삭제되었습니다",
       "filterByTag": "{name}(으)로 필터링",
       "removeTagFilter": "{name} 필터 제거",
-      "selectContact": "{name} 선택"
+      "selectContact": "{name} 선택",
+      "rowActions": "{name} 작업",
+      "previousPage": "이전 페이지",
+      "nextPage": "다음 페이지"
     },
     "form": {
       "addTitle": "연락처 추가",
@@ -681,7 +686,9 @@
       "notesTab": {
         "placeholder": "메모를 작성하세요...",
         "save": "메모 추가",
-        "noNotes": "아직 메모가 없습니다."
+        "noNotes": "아직 메모가 없습니다.",
+        "delete": "메모 삭제",
+        "loading": "메모를 불러오는 중…"
       },
       "dealsTab": {
         "noDeals": "아직 딜이 없습니다"
@@ -802,7 +809,8 @@
         "proposalSent": "제안서 발송",
         "negotiation": "협상",
         "won": "성사"
-      }
+      },
+      "loading": "불러오는 중…"
     },
     "board": {
       "dropDealHere": "여기에 딜을 놓으세요",
@@ -880,7 +888,9 @@
       "toastFailedDeleteStage": "단계를 삭제하지 못했습니다",
       "toastFailedDeletePipeline": "파이프라인을 삭제하지 못했습니다",
       "toastDeleted": "파이프라인이 삭제되었습니다",
-      "pickColor": "{color} 색상 선택"
+      "pickColor": "{color} 색상 선택",
+      "stageName": "단계 이름",
+      "removeStage": "단계 삭제"
     },
     "analytics": {
       "totalDeals": "전체 딜",
@@ -916,7 +926,8 @@
       },
       "errorLoad": "브로드캐스트를 불러오지 못했습니다",
       "broadcastInProgress": "브로드캐스트 진행 중",
-      "retry": "다시 시도"
+      "retry": "다시 시도",
+      "loading": "불러오는 중…"
     },
     "status": {
       "draft": "초안",
@@ -994,7 +1005,8 @@
       "toastCancelled": "브로드캐스트가 취소되었습니다. {count, plural, =1 {대기 중인 수신자 1명이} other {대기 중인 수신자 #명이}} 전송되지 않았습니다.",
       "toastAlreadyCancelled": "이 브로드캐스트는 이미 취소되었습니다.",
       "toastCancelFailed": "취소할 수 없습니다: {error}",
-      "cancelledNotice": "이 브로드캐스트는 취소되었습니다. {count, plural, =1 {수신자 1명에게} other {수신자 #명에게}} 전송되지 않았습니다."
+      "cancelledNotice": "이 브로드캐스트는 취소되었습니다. {count, plural, =1 {수신자 1명에게} other {수신자 #명에게}} 전송되지 않았습니다.",
+      "loading": "불러오는 중…"
     },
     "new": {
       "title": "새 브로드캐스트",
@@ -1179,11 +1191,13 @@
         "duplicateError": "복제하지 못했습니다",
         "deleteError": "삭제하지 못했습니다"
       },
-      "loadFailed": "자동화를 불러오지 못했습니다"
+      "loadFailed": "자동화를 불러오지 못했습니다",
+      "loading": "불러오는 중…"
     },
     "edit": {
       "loadError": "불러오지 못했습니다 ({status})",
-      "back": "자동화로 돌아가기"
+      "back": "자동화로 돌아가기",
+      "loading": "불러오는 중…"
     },
     "logs": {
       "title": "실행 로그",
@@ -1200,7 +1214,8 @@
         "failed": "실패"
       },
       "back": "뒤로",
-      "backAria": "뒤로"
+      "backAria": "뒤로",
+      "loading": "불러오는 중…"
     },
     "relative": {
       "never": "없음",
@@ -1430,12 +1445,15 @@
       "triggerKeyword": "트리거 조건: {keywords}",
       "triggerFirstInbound": "연락처의 첫 수신 메시지에서 트리거됨",
       "triggerManual": "수동 트리거",
-      "cloneFailedStatus": "복제 실패: {status}"
+      "cloneFailedStatus": "복제 실패: {status}",
+      "flowNameLabel": "플로우 이름",
+      "loading": "불러오는 중…"
     },
     "edit": {
       "notFound": "플로우를 찾을 수 없습니다.",
       "backToFlows": "← 플로우로 돌아가기",
-      "loadError": "플로우를 불러올 수 없습니다."
+      "loadError": "플로우를 불러올 수 없습니다.",
+      "loading": "불러오는 중…"
     },
     "logs": {
       "title": "실행 기록",
@@ -1455,7 +1473,8 @@
       "statusTimedOut": "시간 초과",
       "statusPaused": "상담원이 일시 중지함",
       "statusCancelled": "취소됨",
-      "statusFailed": "실패"
+      "statusFailed": "실패",
+      "loading": "불러오는 중…"
     },
     "builder": {
       "triggerTitle": "트리거",
@@ -1548,7 +1567,14 @@
         "uploadFailed": "업로드에 실패했습니다.",
         "fileTooLarge": "파일이 {size}MB입니다 — 제한은 16MB입니다.",
         "defaultOptionTitle": "옵션",
-        "optionN": "옵션 {n}"
+        "optionN": "옵션 {n}",
+        "removeButton": "버튼 삭제",
+        "removeRow": "행 삭제",
+        "replyIdAria": "옵션 {n} 응답 ID",
+        "rowReplyIdAria": "행 {n} 응답 ID",
+        "optionTitleAria": "옵션 {n} 제목",
+        "rowTitleAria": "행 {n} 제목",
+        "sectionTitleAria": "섹션 {n} 제목"
       },
       "categories": {
         "messaging": "메시징",
@@ -1787,7 +1813,8 @@
         "blue": "파랑",
         "violet": "보라",
         "pink": "분홍"
-      }
+      },
+      "tagNameLabel": "태그 이름"
     },
     "templates": {
       "title": "메시지 템플릿",
@@ -1879,7 +1906,13 @@
       "imageHintLocal": "JPEG/PNG(≤5 MB)를 업로드하거나 공개 HTTPS 링크를 붙여넣으세요. 렌더링된 텍스트를 캡션으로 한 일반 이미지 메시지로 전송됩니다.",
       "mediaHintLocal": "파일을 업로드하거나 공개 HTTPS 링크를 붙여넣으세요. 일반 미디어 메시지로 전송됩니다.",
       "nameFixedLocal": "템플릿이 존재하면 이름이 고정됩니다 — 변경하려면 새 템플릿을 만드세요.",
-      "langFixedLocal": "템플릿이 존재하면 언어가 고정됩니다."
+      "langFixedLocal": "템플릿이 존재하면 언어가 고정됩니다.",
+      "removeButton": "버튼 삭제",
+      "mediaUrlLabel": "미디어 URL",
+      "urlLabel": "버튼 URL",
+      "phoneLabel": "전화번호",
+      "codeLabel": "예시 코드",
+      "buttonTypeLabel": "버튼 유형"
     },
     "roles": {
       "admin": "관리자",
@@ -2248,7 +2281,10 @@
       "cancel": "취소",
       "save": "저장",
       "loadError": "빠른 답장을 불러오지 못했습니다.",
-      "retry": "다시 시도"
+      "retry": "다시 시도",
+      "editAria": "{title} 편집",
+      "deleteAria": "{title} 삭제",
+      "loading": "빠른 답장을 불러오는 중…"
     }
   },
   "SignupPage": {
@@ -2353,7 +2389,8 @@
     "retry": "다시 시도",
     "emptyTitle": "아직 알림이 없습니다",
     "emptyDesc": "누군가 대화를 배정하면 여기에 알림이 표시됩니다.",
-    "unread": "읽지 않음"
+    "unread": "읽지 않음",
+    "loading": "불러오는 중…"
   },
   "Agents": {
     "title": "AI 에이전트",
@@ -2416,7 +2453,16 @@
     "rowDescriptionPlaceholder": "설명 (선택)",
     "addRow": "행 추가",
     "addSection": "섹션 추가",
-    "defaultListButton": "메뉴"
+    "defaultListButton": "메뉴",
+    "removeButton": "버튼 삭제",
+    "removeRow": "행 삭제",
+    "removeSection": "섹션 삭제",
+    "buttonIdAria": "버튼 {index} ID",
+    "buttonLabelAria": "버튼 {index} 라벨",
+    "rowIdAria": "행 {index} ID",
+    "rowTitleAria": "행 {index} 제목",
+    "rowDescriptionAria": "행 {index} 설명",
+    "sectionTitleAria": "섹션 {index} 제목"
   },
   "DashboardShell": {
     "loading": "불러오는 중..."

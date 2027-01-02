@@ -18,6 +18,7 @@
  * (introduced in this PR) mount the exact same form components.
  */
 
+import { useId } from "react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -42,11 +43,13 @@ export function TextRow({
   onChange: (v: string) => void;
   rows?: number;
 }) {
+  const id = useId();
   return (
     <div>
-      <label className="mb-1 block text-xs text-muted-foreground">{label}</label>
+      <label htmlFor={id} className="mb-1 block text-xs text-muted-foreground">{label}</label>
       {rows > 1 ? (
         <Textarea
+          id={id}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           rows={rows}
@@ -54,6 +57,7 @@ export function TextRow({
         />
       ) : (
         <Input
+          id={id}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           className="bg-muted"
@@ -76,10 +80,12 @@ export function NextNodeRow({
   onChange: (v: string) => void;
   label: string;
 }) {
+  const id = useId();
   return (
     <div>
-      <label className="mb-1 block text-xs text-muted-foreground">{label}</label>
+      <label htmlFor={id} className="mb-1 block text-xs text-muted-foreground">{label}</label>
       <NodeKeySelect
+        id={id}
         value={value || null}
         nodes={allNodes}
         excludeKey={currentKey}
@@ -91,6 +97,7 @@ export function NextNodeRow({
 }
 
 export function NodeKeySelect({
+  id,
   value,
   nodes,
   excludeKey,
@@ -98,6 +105,7 @@ export function NodeKeySelect({
   placeholder,
   className,
 }: {
+  id?: string;
   value: string | null;
   nodes: BuilderNode[];
   excludeKey?: string;
@@ -112,7 +120,7 @@ export function NodeKeySelect({
       value={value ?? "__none__"}
       onValueChange={(v) => onChange(v === "__none__" ? null : v)}
     >
-      <SelectTrigger className={cn("bg-muted", className)}>
+      <SelectTrigger id={id} className={cn("bg-muted", className)}>
         <SelectValue placeholder={placeholder ?? "—"} />
       </SelectTrigger>
       <SelectContent>

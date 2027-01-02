@@ -269,6 +269,7 @@ export function Step3Personalize({
           </label>
           <Input
             type="url"
+            aria-label={t('personalize.imageUrl')}
             value={headerMediaUrl}
             onChange={(e) => onHeaderMediaUrlChange(e.target.value)}
             placeholder={t('personalize.imageUrlPlaceholder')}
@@ -288,7 +289,7 @@ export function Step3Personalize({
               />
             )}
           {headerMediaError && (
-            <p className="mt-1.5 text-xs text-amber-300">
+            <p role="alert" className="mt-1.5 text-xs text-amber-300">
               {headerMediaError === 'missing'
                 ? t('personalize.mediaUrlRequired')
                 : t('personalize.mediaUrlInvalid')}
@@ -308,13 +309,16 @@ export function Step3Personalize({
             })}
           </label>
           <Input
+            aria-label={t('personalize.headerTextLabel', {
+              var: `{{${sendRequirements.headerTextVariable}}}`,
+            })}
             value={headerText}
             onChange={(e) => onHeaderTextChange(e.target.value)}
             placeholder={t('personalize.headerTextPlaceholder')}
             className="border-border bg-muted text-foreground placeholder:text-muted-foreground"
           />
           {headerTextMissing && (
-            <p className="mt-1.5 text-xs text-amber-300">
+            <p role="alert" className="mt-1.5 text-xs text-amber-300">
               {t('personalize.headerTextRequired', {
                 var: `{{${sendRequirements.headerTextVariable}}}`,
               })}
@@ -336,19 +340,22 @@ export function Step3Personalize({
           {sendRequirements.buttonParams.map((field) => {
             const value = buttonParams[field.index] ?? '';
             const missing = field.required && !value.trim();
+            const label =
+              field.type === 'URL'
+                ? t('personalize.urlButtonParamLabel', {
+                    label: field.label,
+                    var: `{{${field.variable ?? '1'}}}`,
+                  })
+                : t('personalize.copyCodeParamLabel', {
+                    label: field.label,
+                  });
             return (
               <div key={`${field.type}-${field.index}`}>
                 <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                  {field.type === 'URL'
-                    ? t('personalize.urlButtonParamLabel', {
-                        label: field.label,
-                        var: `{{${field.variable ?? '1'}}}`,
-                      })
-                    : t('personalize.copyCodeParamLabel', {
-                        label: field.label,
-                      })}
+                  {label}
                 </label>
                 <Input
+                  aria-label={label}
                   value={value}
                   onChange={(e) =>
                     onButtonParamChange(field.index, e.target.value)
@@ -362,7 +369,7 @@ export function Step3Personalize({
                   className="border-border bg-muted text-foreground placeholder:text-muted-foreground"
                 />
                 {missing && (
-                  <p className="mt-1.5 text-xs text-amber-300">
+                  <p role="alert" className="mt-1.5 text-xs text-amber-300">
                     {t('personalize.buttonParamRequired', {
                       label: field.label,
                     })}
@@ -411,7 +418,10 @@ export function Step3Personalize({
                         })
                       }
                     >
-                      <SelectTrigger className="w-full border-border bg-muted text-foreground">
+                      <SelectTrigger
+                        aria-label={t('personalize.type')}
+                        className="w-full border-border bg-muted text-foreground"
+                      >
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent className="border-border bg-popover">
@@ -430,6 +440,7 @@ export function Step3Personalize({
                     </label>
                     {mapping.type === 'static' ? (
                       <Input
+                        aria-label={t('personalize.staticValue')}
                         value={mapping.value}
                         onChange={(e) =>
                           updateVariable(key, { value: e.target.value })
@@ -444,7 +455,10 @@ export function Step3Personalize({
                           updateVariable(key, { value: val || '' })
                         }
                       >
-                        <SelectTrigger className="w-full border-border bg-muted text-foreground">
+                        <SelectTrigger
+                          aria-label={t('personalize.contactField')}
+                          className="w-full border-border bg-muted text-foreground"
+                        >
                           <SelectValue placeholder={t('personalize.selectContactField')} />
                         </SelectTrigger>
                         <SelectContent className="border-border bg-popover">
@@ -462,7 +476,10 @@ export function Step3Personalize({
                           updateVariable(key, { value: val || '' })
                         }
                       >
-                        <SelectTrigger className="w-full border-border bg-muted text-foreground">
+                        <SelectTrigger
+                          aria-label={t('personalize.contactField')}
+                          className="w-full border-border bg-muted text-foreground"
+                        >
                           <SelectValue
                             placeholder={
                               loadingFields

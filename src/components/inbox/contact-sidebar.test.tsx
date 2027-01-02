@@ -170,9 +170,11 @@ describe('ContactSidebar', () => {
     await screen.findByText('No deals')
 
     const textarea = screen.getByPlaceholderText('Add a note...')
+    expect(screen.getByLabelText('Add a note...')).toBe(textarea)
     fireEvent.change(textarea, { target: { value: 'Follow up next week' } })
     const addButton = screen.getByPlaceholderText('Add a note...')
       .parentElement!.querySelector('button') as HTMLButtonElement
+    expect(screen.getByRole('button', { name: 'Add note' })).toBe(addButton)
     expect(addButton.disabled).toBe(false)
 
     await act(async () => {

@@ -535,21 +535,23 @@ export function ContactDetailView({
               <TabsContent value="details" className="flex-1 overflow-y-auto px-4 py-3">
                 <div className="space-y-3">
                   <div className="space-y-1.5">
-                    <Label className="text-muted-foreground text-xs">{t('name')}</Label>
+                    <Label htmlFor="contact-detail-name" className="text-muted-foreground text-xs">{t('name')}</Label>
                     <Input
+                      id="contact-detail-name"
                       value={editName}
                       onChange={(e) => setEditName(e.target.value)}
                       className="bg-muted border-border text-foreground h-8 text-sm"
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-muted-foreground text-xs">
+                    <Label htmlFor="contact-detail-phone" className="text-muted-foreground text-xs">
                       {t('phone')}{' '}
                       {!hasWhatsAppIdentity(contact) && (
-                        <span className="text-red-400">*</span>
+                        <span className="text-red-400" aria-hidden="true">*</span>
                       )}
                     </Label>
                     <Input
+                      id="contact-detail-phone"
                       value={editPhone}
                       onChange={(e) => setEditPhone(e.target.value)}
                       className="bg-muted border-border text-foreground h-8 text-sm"
@@ -561,16 +563,18 @@ export function ContactDetailView({
                     )}
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-muted-foreground text-xs">{t('email')}</Label>
+                    <Label htmlFor="contact-detail-email" className="text-muted-foreground text-xs">{t('email')}</Label>
                     <Input
+                      id="contact-detail-email"
                       value={editEmail}
                       onChange={(e) => setEditEmail(e.target.value)}
                       className="bg-muted border-border text-foreground h-8 text-sm"
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-muted-foreground text-xs">{t('company')}</Label>
+                    <Label htmlFor="contact-detail-company" className="text-muted-foreground text-xs">{t('company')}</Label>
                     <Input
+                      id="contact-detail-company"
                       value={editCompany}
                       onChange={(e) => setEditCompany(e.target.value)}
                       className="bg-muted border-border text-foreground h-8 text-sm"
@@ -635,6 +639,7 @@ export function ContactDetailView({
               <TabsContent value="notes" className="flex-1 flex flex-col min-h-0 px-4 py-3">
                 <div className="space-y-2 mb-3">
                   <Textarea
+                    aria-label={t('notesTab.placeholder')}
                     value={newNote}
                     onChange={(e) => setNewNote(e.target.value)}
                     placeholder={t('notesTab.placeholder')}
@@ -657,8 +662,9 @@ export function ContactDetailView({
 
                 <div className="flex-1 overflow-y-auto space-y-2">
                   {loadingNotes ? (
-                    <div className="flex items-center justify-center py-8">
-                      <Loader2 className="size-5 animate-spin text-muted-foreground" />
+                    <div className="flex items-center justify-center py-8" role="status">
+                      <Loader2 className="size-5 animate-spin text-muted-foreground" aria-hidden="true" />
+                      <span className="sr-only">{t('notesTab.loading')}</span>
                     </div>
                   ) : notes.length === 0 ? (
                     <p className="text-sm text-muted-foreground text-center py-8">
@@ -675,10 +681,12 @@ export function ContactDetailView({
                             {note.note_text}
                           </p>
                           <button
+                            type="button"
                             onClick={() => deleteNote(note.id)}
-                            className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-red-400 transition-all cursor-pointer shrink-0"
+                            aria-label={t('notesTab.delete')}
+                            className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-red-400 transition-all cursor-pointer shrink-0"
                           >
-                            <Trash2 className="size-3.5" />
+                            <Trash2 className="size-3.5" aria-hidden="true" />
                           </button>
                         </div>
                         <p className="text-xs text-muted-foreground mt-1.5">
@@ -710,10 +718,11 @@ export function ContactDetailView({
                   <div className="space-y-3">
                     {customFields.map((field) => (
                       <div key={field.id} className="space-y-1.5">
-                        <Label className="text-muted-foreground text-xs capitalize">
+                        <Label htmlFor={`contact-custom-${field.id}`} className="text-muted-foreground text-xs capitalize">
                           {field.field_name}
                         </Label>
                         <Input
+                          id={`contact-custom-${field.id}`}
                           value={customValues[field.id] ?? ''}
                           onChange={(e) =>
                             setCustomValues((prev) => ({

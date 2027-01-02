@@ -199,6 +199,7 @@ export function TagManager() {
             {/* Inline create row */}
             <div className="flex flex-wrap items-center gap-2.5">
               <Input
+                aria-label={t('tagNameLabel')}
                 placeholder={t('placeholder')}
                 value={newTagName}
                 onChange={(e) => setNewTagName(e.target.value)}

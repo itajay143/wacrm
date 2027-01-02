@@ -1,9 +1,12 @@
 "use client"
 
 import {
+  cloneElement,
   createContext,
+  isValidElement,
   useContext,
   useEffect,
+  useId,
   useState,
   type ReactNode,
 } from "react"
@@ -343,10 +346,12 @@ const SELECT_CLASS =
 /** Tag dropdown by name + color, storing the tag's id. Falls back to a
  *  raw id input when no tags exist yet. */
 function TagSelect({
+  id,
   value,
   onChange,
   t,
 }: {
+  id?: string
   value: string
   onChange: (v: string) => void
   t: ReturnType<typeof useTranslations>
@@ -355,6 +360,7 @@ function TagSelect({
   if (tags.length === 0) {
     return (
       <Input
+        id={id}
         placeholder={t("tags.placeholder")}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -371,6 +377,7 @@ function TagSelect({
         aria-hidden
       />
       <select
+        id={id}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className={SELECT_CLASS}
@@ -396,10 +403,12 @@ function TagSelect({
  *  that's since been deleted is preserved as a labelled option so editing an
  *  existing automation doesn't silently drop it. */
 function ContactFieldSelect({
+  id,
   value,
   onChange,
   t,
 }: {
+  id?: string
   value: string
   onChange: (v: string) => void
   t: ReturnType<typeof useTranslations>
@@ -410,6 +419,7 @@ function ContactFieldSelect({
     customValue && customFields.some((f) => `custom:${f.id}` === customValue)
   return (
     <select
+      id={id}
       value={value || "name"}
       onChange={(e) => onChange(e.target.value)}
       className={SELECT_CLASS}
@@ -436,10 +446,12 @@ function ContactFieldSelect({
 /** Agent dropdown by name, storing the member's user_id. Falls back to
  *  a raw id input when the member list is unavailable. */
 function AgentSelect({
+  id,
   value,
   onChange,
   t,
 }: {
+  id?: string
   value: string
   onChange: (v: string) => void
   t: ReturnType<typeof useTranslations>
@@ -448,6 +460,7 @@ function AgentSelect({
   if (members.length === 0) {
     return (
       <Input
+        id={id}
         placeholder={t("agents.placeholder")}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -458,6 +471,7 @@ function AgentSelect({
   const selected = members.find((m) => m.user_id === value)
   return (
     <select
+      id={id}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       className={SELECT_CLASS}
@@ -863,6 +877,7 @@ export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
           <ArrowLeft className="h-4 w-4" />
         </button>
         <input
+          aria-label={t("fields.name")}
           value={state.name}
           onChange={(e) => patchTop("name", e.target.value)}
           placeholder={t("untitled")}
@@ -1013,6 +1028,7 @@ function TriggerCard({
                   {t("schedule")}
                 </label>
                 <Input
+                  aria-label={t("schedule")}
                   placeholder={t("schedulePlaceholder")}
                   value={(config.schedule as string) ?? ""}
                   onChange={(e) =>
@@ -1078,6 +1094,7 @@ function KeywordMatchConfig({
           {t("keywords")}
         </label>
         <Input
+          aria-label={t("keywords")}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={commit}
@@ -1151,6 +1168,7 @@ function InteractiveReplyConfig({
         {t("replyIds")}
       </label>
       <Input
+        aria-label={t("replyIds")}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
@@ -1476,7 +1494,10 @@ function ConditionEditor({
       {subject === "time_of_day" && (
         <FieldBlock label={t("config.timezoneLabel")}>
           <Select value={timezone} onValueChange={(v) => v && set({ timezone: v })}>
-            <SelectTrigger className="w-full bg-muted text-foreground">
+            <SelectTrigger
+              aria-label={t("config.timezoneLabel")}
+              className="w-full bg-muted text-foreground"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent className="max-h-72">
@@ -1723,10 +1744,25 @@ function FieldBlock({
   label: string
   children: React.ReactNode
 }) {
+  const id = useId()
+  // Tie the label to the control it names: native/Input/Textarea children
+  // and the custom selects below all accept an `id`. Composite controls
+  // (e.g. the timezone Select) label their trigger directly instead.
+  const acceptsId =
+    isValidElement(children) &&
+    (typeof children.type === "string" ||
+      children.type === Input ||
+      children.type === Textarea ||
+      children.type === TagSelect ||
+      children.type === AgentSelect ||
+      children.type === ContactFieldSelect)
+  const control = acceptsId
+    ? cloneElement(children as React.ReactElement<{ id?: string }>, { id })
+    : children
   return (
     <div className="mb-2 last:mb-0">
-      <label className="mb-1 block text-xs font-medium text-muted-foreground">{label}</label>
-      {children}
+      <label htmlFor={id} className="mb-1 block text-xs font-medium text-muted-foreground">{label}</label>
+      {control}
     </div>
   )
 }

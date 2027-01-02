@@ -449,7 +449,8 @@
       "uploadFailed": "Upload failed.",
       "sessionExpiredHintBaileys": "24-hour window ended. Send a template to reopen the chat (business guardrail).",
       "quickRepliesLoadFailed": "Could not load quick replies.",
-      "retry": "Retry"
+      "retry": "Retry",
+      "messageInputLabel": "Message"
     },
     "bubble": {
       "photo": "Photo",
@@ -556,7 +557,8 @@
       "unnamed": "Unnamed contact",
       "noPhone": "No phone number",
       "notesLoadFailed": "Could not load notes.",
-      "noteAddFailed": "Could not add note."
+      "noteAddFailed": "Could not add note.",
+      "addNote": "Add note"
     },
     "aiBanner": {
       "pausedTitle": "AI assistant is paused here",
@@ -619,7 +621,10 @@
       "toastBulkDeleted": "{count} contacts deleted",
       "filterByTag": "Filter by {name}",
       "removeTagFilter": "Remove {name} filter",
-      "selectContact": "Select {name}"
+      "selectContact": "Select {name}",
+      "rowActions": "Actions for {name}",
+      "previousPage": "Previous page",
+      "nextPage": "Next page"
     },
     "form": {
       "addTitle": "Add Contact",
@@ -681,7 +686,9 @@
       "notesTab": {
         "placeholder": "Write a note...",
         "save": "Add Note",
-        "noNotes": "No notes yet."
+        "noNotes": "No notes yet.",
+        "delete": "Delete note",
+        "loading": "Loading notes…"
       },
       "dealsTab": {
         "noDeals": "No deals yet"
@@ -802,7 +809,8 @@
         "proposalSent": "Proposal Sent",
         "negotiation": "Negotiation",
         "won": "Won"
-      }
+      },
+      "loading": "Loading…"
     },
     "board": {
       "dropDealHere": "Drop a deal here",
@@ -880,7 +888,9 @@
       "toastFailedDeleteStage": "Failed to delete stage",
       "toastFailedDeletePipeline": "Failed to delete pipeline",
       "toastDeleted": "Pipeline deleted",
-      "pickColor": "Pick color {color}"
+      "pickColor": "Pick color {color}",
+      "stageName": "Stage name",
+      "removeStage": "Remove stage"
     },
     "analytics": {
       "totalDeals": "Total Deals",
@@ -916,7 +926,8 @@
       },
       "errorLoad": "Failed to load broadcasts",
       "broadcastInProgress": "Broadcast in progress",
-      "retry": "Retry"
+      "retry": "Retry",
+      "loading": "Loading…"
     },
     "status": {
       "draft": "Draft",
@@ -994,7 +1005,8 @@
       "toastCancelled": "Broadcast cancelled. {count, plural, =1 {1 pending recipient was} other {# pending recipients were}} not sent.",
       "toastAlreadyCancelled": "This broadcast was already cancelled.",
       "toastCancelFailed": "Could not cancel: {error}",
-      "cancelledNotice": "This broadcast was cancelled. {count, plural, =1 {1 recipient was} other {# recipients were}} not sent."
+      "cancelledNotice": "This broadcast was cancelled. {count, plural, =1 {1 recipient was} other {# recipients were}} not sent.",
+      "loading": "Loading…"
     },
     "new": {
       "title": "New Broadcast",
@@ -1179,11 +1191,13 @@
         "duplicateError": "Failed to duplicate",
         "deleteError": "Failed to delete"
       },
-      "loadFailed": "Failed to load automations"
+      "loadFailed": "Failed to load automations",
+      "loading": "Loading…"
     },
     "edit": {
       "loadError": "Failed to load ({status})",
-      "back": "Back to Automations"
+      "back": "Back to Automations",
+      "loading": "Loading…"
     },
     "logs": {
       "title": "Execution logs",
@@ -1200,7 +1214,8 @@
         "failed": "failed"
       },
       "back": "Back",
-      "backAria": "Back"
+      "backAria": "Back",
+      "loading": "Loading…"
     },
     "relative": {
       "never": "never",
@@ -1430,12 +1445,15 @@
       "triggerKeyword": "Triggers on: {keywords}",
       "triggerFirstInbound": "Triggers on a contact's first-ever inbound message",
       "triggerManual": "Manual trigger",
-      "cloneFailedStatus": "Clone failed: {status}"
+      "cloneFailedStatus": "Clone failed: {status}",
+      "flowNameLabel": "Flow name",
+      "loading": "Loading…"
     },
     "edit": {
       "notFound": "Flow not found.",
       "backToFlows": "← Back to flows",
-      "loadError": "Couldn't load flow."
+      "loadError": "Couldn't load flow.",
+      "loading": "Loading…"
     },
     "logs": {
       "title": "Runs",
@@ -1455,7 +1473,8 @@
       "statusTimedOut": "Timed out",
       "statusPaused": "Paused by agent",
       "statusCancelled": "Cancelled",
-      "statusFailed": "Failed"
+      "statusFailed": "Failed",
+      "loading": "Loading…"
     },
     "builder": {
       "triggerTitle": "Trigger",
@@ -1548,7 +1567,14 @@
         "uploadFailed": "Upload failed.",
         "fileTooLarge": "File is {size} MB — limit is 16 MB.",
         "defaultOptionTitle": "Option",
-        "optionN": "Option {n}"
+        "optionN": "Option {n}",
+        "removeButton": "Remove button",
+        "removeRow": "Remove row",
+        "replyIdAria": "Option {n} reply ID",
+        "rowReplyIdAria": "Row {n} reply ID",
+        "optionTitleAria": "Option {n} title",
+        "rowTitleAria": "Row {n} title",
+        "sectionTitleAria": "Section {n} title"
       },
       "categories": {
         "messaging": "Messaging",
@@ -1787,7 +1813,8 @@
         "blue": "Blue",
         "violet": "Violet",
         "pink": "Pink"
-      }
+      },
+      "tagNameLabel": "Tag name"
     },
     "templates": {
       "title": "Message templates",
@@ -1879,7 +1906,13 @@
       "imageHintLocal": "Upload a JPEG/PNG (≤5 MB) or paste a public HTTPS link — sent as a normal image message with the rendered text as caption.",
       "mediaHintLocal": "Upload a file or paste a public HTTPS link — sent as a normal media message.",
       "nameFixedLocal": "Name is fixed once a template exists — create a new template to change it.",
-      "langFixedLocal": "Language is fixed once a template exists."
+      "langFixedLocal": "Language is fixed once a template exists.",
+      "removeButton": "Remove button",
+      "mediaUrlLabel": "Media URL",
+      "urlLabel": "Button URL",
+      "phoneLabel": "Phone number",
+      "codeLabel": "Example code",
+      "buttonTypeLabel": "Button type"
     },
     "roles": {
       "admin": "Admin",
@@ -2248,7 +2281,10 @@
       "cancel": "Cancel",
       "save": "Save",
       "loadError": "Could not load quick replies.",
-      "retry": "Retry"
+      "retry": "Retry",
+      "editAria": "Edit {title}",
+      "deleteAria": "Delete {title}",
+      "loading": "Loading quick replies…"
     }
   },
   "SignupPage": {
@@ -2353,7 +2389,8 @@
     "retry": "Retry",
     "emptyTitle": "No notifications yet",
     "emptyDesc": "You'll see an alert here when someone assigns you a conversation.",
-    "unread": "Unread"
+    "unread": "Unread",
+    "loading": "Loading…"
   },
   "Agents": {
     "title": "AI Agents",
@@ -2416,7 +2453,16 @@
     "rowDescriptionPlaceholder": "Description (optional)",
     "addRow": "Add row",
     "addSection": "Add section",
-    "defaultListButton": "Menu"
+    "defaultListButton": "Menu",
+    "removeButton": "Remove button",
+    "removeRow": "Remove row",
+    "removeSection": "Remove section",
+    "buttonIdAria": "Button {index} id",
+    "buttonLabelAria": "Button {index} label",
+    "rowIdAria": "Row {index} id",
+    "rowTitleAria": "Row {index} title",
+    "rowDescriptionAria": "Row {index} description",
+    "sectionTitleAria": "Section {index} title"
   },
   "DashboardShell": {
     "loading": "Loading..."

@@ -263,6 +263,7 @@ export function PipelineSettings({
               <div className="grid gap-2">
                 <Label className="text-muted-foreground">{t("pipelineName")}</Label>
                 <Input
+                  aria-label={t("pipelineName")}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   className="border-border bg-muted text-foreground"
@@ -325,6 +326,7 @@ export function PipelineSettings({
                 </div>
                 <div className="flex items-center gap-2">
                   <Input
+                    aria-label={t("newStageNamePlaceholder")}
                     value={newStageName}
                     onChange={(e) => setNewStageName(e.target.value)}
                     placeholder={t("newStageNamePlaceholder")}
@@ -427,6 +429,7 @@ function SortableStageRow({
       </button>
       <ColorSwatch value={stage.color} onChange={onColorChange} colors={colors} t={t} />
       <Input
+        aria-label={t("stageName")}
         value={stage.name}
         onChange={(e) => onNameChange(e.target.value)}
         className="h-7 flex-1 border-transparent bg-transparent text-sm text-foreground focus:border-border"
@@ -435,9 +438,10 @@ function SortableStageRow({
         variant="ghost"
         size="icon-xs"
         onClick={onRemove}
+        aria-label={t("removeStage")}
         className="text-muted-foreground hover:text-red-400"
       >
-        <Trash2 className="h-3 w-3" />
+        <Trash2 className="h-3 w-3" aria-hidden="true" />
       </Button>
     </div>
   );
@@ -457,17 +461,28 @@ function ColorSwatch({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="relative">
+    <div
+      className="relative"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") setOpen(false);
+      }}
+    >
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         className="h-4 w-4 rounded-full border border-border"
         style={{ backgroundColor: value }}
         aria-label={t("changeColor")}
+        aria-expanded={open}
+        aria-haspopup="true"
       />
       {open && (
         <>
-          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
+          <div
+            className="fixed inset-0 z-10"
+            aria-hidden="true"
+            onClick={() => setOpen(false)}
+          />
           <div className="absolute left-0 top-6 z-20 flex flex-wrap gap-1 rounded-lg border border-border bg-popover p-2 shadow-lg w-36">
             {colors.map((c) => (
               <button
@@ -477,6 +492,7 @@ function ColorSwatch({
                   onChange(c);
                   setOpen(false);
                 }}
+                aria-label={t("pickColor", { color: c })}
                 className="h-5 w-5 rounded-full border-2 transition-transform hover:scale-110"
                 style={{
                   backgroundColor: c,

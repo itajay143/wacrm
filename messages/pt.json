@@ -449,7 +449,8 @@
       "uploadFailed": "Falha ao enviar o arquivo.",
       "sessionExpiredHintBaileys": "A janela de 24 horas terminou. Envie um modelo para reabrir a conversa (regra de negócio).",
       "quickRepliesLoadFailed": "Não foi possível carregar as respostas rápidas.",
-      "retry": "Tentar novamente"
+      "retry": "Tentar novamente",
+      "messageInputLabel": "Mensagem"
     },
     "bubble": {
       "photo": "Foto",
@@ -556,7 +557,8 @@
       "unnamed": "Contato sem nome",
       "noPhone": "Sem número de telefone",
       "notesLoadFailed": "Não foi possível carregar as notas.",
-      "noteAddFailed": "Não foi possível adicionar a nota."
+      "noteAddFailed": "Não foi possível adicionar a nota.",
+      "addNote": "Adicionar nota"
     },
     "aiBanner": {
       "pausedTitle": "O assistente de IA está pausado aqui",
@@ -619,7 +621,10 @@
       "toastBulkDeleted": "{count, plural, =1 {# contato excluído} other {# contatos excluídos}}",
       "filterByTag": "Filtrar por {name}",
       "removeTagFilter": "Remover o filtro {name}",
-      "selectContact": "Selecionar {name}"
+      "selectContact": "Selecionar {name}",
+      "rowActions": "Ações para {name}",
+      "previousPage": "Página anterior",
+      "nextPage": "Próxima página"
     },
     "form": {
       "addTitle": "Adicionar contato",
@@ -681,7 +686,9 @@
       "notesTab": {
         "placeholder": "Escreva uma nota...",
         "save": "Adicionar nota",
-        "noNotes": "Nenhuma nota ainda."
+        "noNotes": "Nenhuma nota ainda.",
+        "delete": "Excluir nota",
+        "loading": "Carregando notas…"
       },
       "dealsTab": {
         "noDeals": "Nenhum negócio ainda"
@@ -802,7 +809,8 @@
         "proposalSent": "Proposta enviada",
         "negotiation": "Negociação",
         "won": "Ganho"
-      }
+      },
+      "loading": "Carregando…"
     },
     "board": {
       "dropDealHere": "Solte um negócio aqui",
@@ -880,7 +888,9 @@
       "toastFailedDeleteStage": "Falha ao excluir a etapa",
       "toastFailedDeletePipeline": "Falha ao excluir o pipeline",
       "toastDeleted": "Pipeline excluído",
-      "pickColor": "Escolher a cor {color}"
+      "pickColor": "Escolher a cor {color}",
+      "stageName": "Nome da etapa",
+      "removeStage": "Remover etapa"
     },
     "analytics": {
       "totalDeals": "Total de negócios",
@@ -916,7 +926,8 @@
       },
       "errorLoad": "Falha ao carregar os disparos",
       "broadcastInProgress": "Disparo em andamento",
-      "retry": "Tentar novamente"
+      "retry": "Tentar novamente",
+      "loading": "Carregando…"
     },
     "status": {
       "draft": "Rascunho",
@@ -994,7 +1005,8 @@
       "toastCancelled": "Transmissão cancelada. {count, plural, =1 {1 destinatário pendente não foi enviado.} other {# destinatários pendentes não foram enviados.}}",
       "toastAlreadyCancelled": "Esta transmissão já estava cancelada.",
       "toastCancelFailed": "Não foi possível cancelar: {error}",
-      "cancelledNotice": "Esta transmissão foi cancelada. {count, plural, =1 {1 destinatário não foi enviado.} other {# destinatários não foram enviados.}}"
+      "cancelledNotice": "Esta transmissão foi cancelada. {count, plural, =1 {1 destinatário não foi enviado.} other {# destinatários não foram enviados.}}",
+      "loading": "Carregando…"
     },
     "new": {
       "title": "Novo disparo",
@@ -1179,11 +1191,13 @@
         "duplicateError": "Falha ao duplicar",
         "deleteError": "Falha ao excluir"
       },
-      "loadFailed": "Falha ao carregar as automações"
+      "loadFailed": "Falha ao carregar as automações",
+      "loading": "Carregando…"
     },
     "edit": {
       "loadError": "Falha ao carregar ({status})",
-      "back": "Voltar às automações"
+      "back": "Voltar às automações",
+      "loading": "Carregando…"
     },
     "logs": {
       "title": "Logs de execução",
@@ -1200,7 +1214,8 @@
         "failed": "falhou"
       },
       "back": "Voltar",
-      "backAria": "Voltar"
+      "backAria": "Voltar",
+      "loading": "Carregando…"
     },
     "relative": {
       "never": "nunca",
@@ -1430,12 +1445,15 @@
       "triggerKeyword": "Acionado por: {keywords}",
       "triggerFirstInbound": "Acionado pela primeira mensagem recebida de um contato",
       "triggerManual": "Acionamento manual",
-      "cloneFailedStatus": "Falha ao clonar: {status}"
+      "cloneFailedStatus": "Falha ao clonar: {status}",
+      "flowNameLabel": "Nome do fluxo",
+      "loading": "Carregando…"
     },
     "edit": {
       "notFound": "Fluxo não encontrado.",
       "backToFlows": "← Voltar aos fluxos",
-      "loadError": "Não foi possível carregar o fluxo."
+      "loadError": "Não foi possível carregar o fluxo.",
+      "loading": "Carregando…"
     },
     "logs": {
       "title": "Execuções",
@@ -1455,7 +1473,8 @@
       "statusTimedOut": "Tempo esgotado",
       "statusPaused": "Pausada pelo agente",
       "statusCancelled": "Cancelada",
-      "statusFailed": "Falhou"
+      "statusFailed": "Falhou",
+      "loading": "Carregando…"
     },
     "builder": {
       "triggerTitle": "Gatilho",
@@ -1548,7 +1567,14 @@
         "uploadFailed": "Falha ao enviar o arquivo.",
         "fileTooLarge": "O arquivo tem {size} MB — o limite é 16 MB.",
         "defaultOptionTitle": "Opção",
-        "optionN": "Opção {n}"
+        "optionN": "Opção {n}",
+        "removeButton": "Remover botão",
+        "removeRow": "Remover linha",
+        "replyIdAria": "ID de resposta da opção {n}",
+        "rowReplyIdAria": "ID de resposta da linha {n}",
+        "optionTitleAria": "Título da opção {n}",
+        "rowTitleAria": "Título da linha {n}",
+        "sectionTitleAria": "Título da seção {n}"
       },
       "categories": {
         "messaging": "Mensagens",
@@ -1787,7 +1813,8 @@
         "blue": "Azul",
         "violet": "Violeta",
         "pink": "Rosa"
-      }
+      },
+      "tagNameLabel": "Nome da tag"
     },
     "templates": {
       "title": "Modelos de mensagem",
@@ -1879,7 +1906,13 @@
       "imageHintLocal": "Envie um JPEG/PNG (≤5 MB) ou cole um link HTTPS público — enviado como mensagem de imagem normal com o texto renderizado como legenda.",
       "mediaHintLocal": "Envie um arquivo ou cole um link HTTPS público — enviado como mensagem de mídia normal.",
       "nameFixedLocal": "O nome é fixo depois que o modelo existe — crie um novo modelo para alterá-lo.",
-      "langFixedLocal": "O idioma é fixo depois que o modelo existe."
+      "langFixedLocal": "O idioma é fixo depois que o modelo existe.",
+      "removeButton": "Remover botão",
+      "mediaUrlLabel": "URL da mídia",
+      "urlLabel": "URL do botão",
+      "phoneLabel": "Número de telefone",
+      "codeLabel": "Código de exemplo",
+      "buttonTypeLabel": "Tipo de botão"
     },
     "roles": {
       "admin": "Administrador",
@@ -2248,7 +2281,10 @@
       "cancel": "Cancelar",
       "save": "Salvar",
       "loadError": "Não foi possível carregar as respostas rápidas.",
-      "retry": "Tentar novamente"
+      "retry": "Tentar novamente",
+      "editAria": "Editar {title}",
+      "deleteAria": "Excluir {title}",
+      "loading": "Carregando respostas rápidas…"
     }
   },
   "SignupPage": {
@@ -2353,7 +2389,8 @@
     "retry": "Tentar novamente",
     "emptyTitle": "Nenhuma notificação ainda",
     "emptyDesc": "Você verá um alerta aqui quando alguém atribuir uma conversa a você.",
-    "unread": "Não lidas"
+    "unread": "Não lidas",
+    "loading": "Carregando…"
   },
   "Agents": {
     "title": "Agentes de IA",
@@ -2416,7 +2453,16 @@
     "rowDescriptionPlaceholder": "Descrição (opcional)",
     "addRow": "Adicionar linha",
     "addSection": "Adicionar seção",
-    "defaultListButton": "Menu"
+    "defaultListButton": "Menu",
+    "removeButton": "Remover botão",
+    "removeRow": "Remover linha",
+    "removeSection": "Remover seção",
+    "buttonIdAria": "ID do botão {index}",
+    "buttonLabelAria": "Rótulo do botão {index}",
+    "rowIdAria": "ID da linha {index}",
+    "rowTitleAria": "Título da linha {index}",
+    "rowDescriptionAria": "Descrição da linha {index}",
+    "sectionTitleAria": "Título da seção {index}"
   },
   "DashboardShell": {
     "loading": "Carregando..."

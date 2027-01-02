@@ -146,6 +146,16 @@ describe('TemplatePicker', () => {
     expect(screen.getByText('URL button "Track" — value for {{1}}')).toBeTruthy()
     expect(screen.getByText(/Fill in the placeholders to render this template/)).toBeTruthy()
 
+    expect(screen.getByLabelText('Header {{1}}')).toBe(
+      screen.getByPlaceholderText('Value for the header variable'),
+    )
+    expect(screen.getByLabelText('Body {{1}}')).toBe(
+      screen.getAllByPlaceholderText(/^Value for \{\{/)[0],
+    )
+    expect(screen.getByLabelText('URL button "Track" — value for {{1}}')).toBe(
+      screen.getByPlaceholderText('URL suffix value'),
+    )
+
     const send = screen.getByRole('button', { name: 'Send template' }) as HTMLButtonElement
     expect(send.disabled).toBe(true)
 

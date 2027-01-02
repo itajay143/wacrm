@@ -302,6 +302,7 @@ export function DealForm({
             <div className="grid gap-2">
               <Label className="text-muted-foreground">{t("title")}</Label>
               <Input
+                aria-label={t("title")}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder={t("titlePlaceholder")}
@@ -312,12 +313,14 @@ export function DealForm({
             <div className="grid gap-2">
               <Label className="text-muted-foreground">{t("contact")}</Label>
               <Input
+                aria-label={t("searchContacts")}
                 value={contactSearch}
                 onChange={(e) => setContactSearch(e.target.value)}
                 placeholder={t("searchContacts")}
                 className="border-border bg-muted text-foreground"
               />
               <select
+                aria-label={t("contact")}
                 value={contactId}
                 onChange={(e) => {
                   setContactId(e.target.value);
@@ -353,6 +356,7 @@ export function DealForm({
                   <DollarSign className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     type="number"
+                    aria-label={t("value")}
                     value={value}
                     onChange={(e) => setValue(e.target.value)}
                     placeholder="0"
@@ -363,6 +367,7 @@ export function DealForm({
               <div className="grid gap-2">
                 <Label className="text-muted-foreground">{t("currency")}</Label>
                 <select
+                  aria-label={t("currency")}
                   value={currency}
                   onChange={(e) => setCurrency(e.target.value)}
                   className="h-9 w-full rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary"
@@ -380,6 +385,7 @@ export function DealForm({
               <Label className="text-muted-foreground">{t("expectedCloseDate")}</Label>
               <Input
                 type="date"
+                aria-label={t("expectedCloseDate")}
                 value={expectedCloseDate}
                 onChange={(e) => setExpectedCloseDate(e.target.value)}
                 className="border-border bg-muted text-foreground"
@@ -389,6 +395,7 @@ export function DealForm({
             <div className="grid gap-2">
               <Label className="text-muted-foreground">{t("stage")}</Label>
               <select
+                aria-label={t("stage")}
                 value={stageId}
                 onChange={(e) => setStageId(e.target.value)}
                 className="h-9 w-full rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary"
@@ -404,6 +411,7 @@ export function DealForm({
             <div className="grid gap-2">
               <Label className="text-muted-foreground">{t("assignedTo")}</Label>
               <select
+                aria-label={t("assignedTo")}
                 value={assignedTo}
                 onChange={(e) => setAssignedTo(e.target.value)}
                 className="h-9 w-full rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary"
@@ -420,6 +428,7 @@ export function DealForm({
             <div className="grid gap-2">
               <Label className="text-muted-foreground">{t("notes")}</Label>
               <Textarea
+                aria-label={t("notes")}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder={t("notesPlaceholder")}

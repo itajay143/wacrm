@@ -139,7 +139,7 @@ function setup(options: SetupOptions = {}) {
               return haystack.includes(term)
             })
           : state.rows
-        return { data: rows, count: rows.length, error: null }
+        return { data: rows, count: pattern ? rows.length : state.count, error: null }
       }
       return undefined
     },
@@ -180,6 +180,26 @@ describe('ContactsPage', () => {
     ).toBeTruthy()
     expect(screen.getByRole('checkbox', { name: 'Select @sweta_wa' })).toBeTruthy()
     expect(screen.getByRole('checkbox', { name: 'Select +15550003333' })).toBeTruthy()
+  })
+
+  it('exposes accessible names for search, row actions and pagination', async () => {
+    setup({ count: 60 })
+    renderWithIntl(<ContactsPage />)
+    await screen.findByText('Ada Lovelace')
+
+    expect(screen.getByLabelText('Search by name, phone, or email...')).toBe(
+      screen.getByPlaceholderText('Search by name, phone, or email...'),
+    )
+    expect(screen.getByRole('button', { name: 'Actions for Ada Lovelace' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Actions for Grace Hopper' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Actions for Unnamed' })).toBeTruthy()
+
+    const prev = screen.getByRole('button', { name: 'Previous page' }) as HTMLButtonElement
+    const next = screen.getByRole('button', { name: 'Next page' }) as HTMLButtonElement
+    expect(prev.disabled).toBe(true)
+    expect(next.disabled).toBe(false)
+    fireEvent.click(next)
+    await waitFor(() => expect(screen.getByText('Page 2 of 3')).toBeTruthy())
   })
 
   it('searches contacts through the server-side filter and shows filtered empty state', async () => {

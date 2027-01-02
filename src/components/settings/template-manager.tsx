@@ -536,6 +536,7 @@ export function TemplateManager() {
             <div className="space-y-2">
               <Label className="text-muted-foreground">{t('templateName')}</Label>
               <Input
+                aria-label={t('templateName')}
                 placeholder={t('namePlaceholder')}
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
@@ -559,7 +560,10 @@ export function TemplateManager() {
                     })
                   }
                 >
-                  <SelectTrigger className="w-full bg-muted border-border text-foreground">
+                  <SelectTrigger
+                    aria-label={t('category')}
+                    className="w-full bg-muted border-border text-foreground"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="bg-popover border-border">
@@ -579,6 +583,7 @@ export function TemplateManager() {
               <div className="space-y-2">
                 <Label className="text-muted-foreground">{t('language')}</Label>
                 <Input
+                  aria-label={t('language')}
                   list="template-language-codes"
                   placeholder="en_US"
                   value={form.language}
@@ -616,7 +621,10 @@ export function TemplateManager() {
                   })
                 }
               >
-                <SelectTrigger className="w-full bg-muted border-border text-foreground">
+                <SelectTrigger
+                  aria-label={t('header')}
+                  className="w-full bg-muted border-border text-foreground"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent className="bg-popover border-border">
@@ -691,6 +699,7 @@ export function TemplateManager() {
                     </div>
                   )}
                   <Input
+                    aria-label={t('mediaUrlLabel')}
                     placeholder={t('mediaUrlPlaceholder', { format: form.header_format })}
                     value={form.header_media_url}
                     onChange={(e) =>
@@ -720,6 +729,7 @@ export function TemplateManager() {
             <div className="space-y-2">
               <Label className="text-muted-foreground">{t('bodyText')}</Label>
               <Textarea
+                aria-label={t('bodyText')}
                 placeholder={t.raw('bodyPlaceholder')}
                 value={form.body_text}
                 onChange={(e) =>
@@ -738,6 +748,7 @@ export function TemplateManager() {
             <div className="space-y-2">
               <Label className="text-muted-foreground">{t('footer')}</Label>
               <Input
+                aria-label={t('footer')}
                 placeholder={t('footerPlaceholder')}
                 value={form.footer_text}
                 onChange={(e) =>
@@ -785,7 +796,10 @@ export function TemplateManager() {
                             changeButtonType(i, val as TemplateButton['type']);
                           }}
                         >
-                          <SelectTrigger className="w-40 bg-muted border-border text-foreground h-8 text-xs">
+                          <SelectTrigger
+                            aria-label={t('buttonTypeLabel')}
+                            className="w-40 bg-muted border-border text-foreground h-8 text-xs"
+                          >
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent className="bg-popover border-border">
@@ -816,6 +830,7 @@ export function TemplateManager() {
                           </SelectContent>
                         </Select>
                         <Input
+                          aria-label={t('btnLabelPlaceholder')}
                           placeholder={t('btnLabelPlaceholder')}
                           value={btn.text}
                           maxLength={TEMPLATE_LIMITS.buttonTextMaxLength}
@@ -829,14 +844,16 @@ export function TemplateManager() {
                           variant="ghost"
                           size="icon"
                           onClick={() => removeButton(i)}
+                          aria-label={t('removeButton')}
                           className="text-muted-foreground hover:text-red-400 hover:bg-red-950/30 size-7"
                         >
-                          <X className="size-3.5" />
+                          <X className="size-3.5" aria-hidden="true" />
                         </Button>
                       </div>
                       {btn.type === 'URL' && (
                         <div className="space-y-1 pl-1">
                           <Input
+                            aria-label={t('urlLabel')}
                             placeholder={t.raw('urlPlaceholder')}
                             value={btn.url}
                             onChange={(e) =>
@@ -848,6 +865,7 @@ export function TemplateManager() {
                       )}
                       {btn.type === 'PHONE_NUMBER' && (
                         <Input
+                          aria-label={t('phoneLabel')}
                           placeholder={t('phonePlaceholder')}
                           value={btn.phone_number}
                           onChange={(e) =>
@@ -858,6 +876,7 @@ export function TemplateManager() {
                       )}
                       {btn.type === 'COPY_CODE' && (
                         <Input
+                          aria-label={t('codeLabel')}
                           placeholder={t('codePlaceholder')}
                           value={btn.example}
                           onChange={(e) =>

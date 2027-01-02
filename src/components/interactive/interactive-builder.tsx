@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { cloneElement, isValidElement, useId, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 
@@ -167,7 +167,7 @@ export function InteractiveBuilder({
           </label>
 
           {!validation.ok && (
-            <p className="text-xs text-red-400">{validation.error}</p>
+            <p role="alert" className="text-xs text-red-400">{validation.error}</p>
           )}
         </div>
 
@@ -226,9 +226,9 @@ function ButtonsEditor({
 
   return (
     <div>
-      <label className="mb-2 block text-xs text-muted-foreground">
+      <p className="mb-2 block text-xs text-muted-foreground">
         {t("buttonsCount", { count: buttons.length, max: INTERACTIVE_LIMITS.maxButtons })}
-      </label>
+      </p>
       <div className="flex flex-col gap-2">
         {buttons.map((b, i) => (
           <div
@@ -240,6 +240,7 @@ function ButtonsEditor({
                 value={b.id}
                 onChange={(e) => update(i, { id: slugify(e.target.value, `btn_${i + 1}`) })}
                 placeholder={t("idPlaceholder")}
+                aria-label={t("buttonIdAria", { index: i + 1 })}
                 className="w-28 bg-muted font-mono text-xs"
               />
             )}
@@ -248,6 +249,7 @@ function ButtonsEditor({
               maxLength={INTERACTIVE_LIMITS.buttonTitleMaxLength}
               onChange={(e) => update(i, { title: e.target.value })}
               placeholder={t("buttonLabelPlaceholder")}
+              aria-label={t("buttonLabelAria", { index: i + 1 })}
               className="flex-1 bg-muted"
             />
             <span className="w-10 shrink-0 text-right text-[10px] text-muted-foreground">
@@ -258,9 +260,10 @@ function ButtonsEditor({
                 variant="ghost"
                 size="sm"
                 onClick={() => remove(i)}
+                aria-label={t("removeButton")}
                 className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             )}
           </div>
@@ -350,9 +353,9 @@ function ListEditor({
         />
       </Field>
 
-      <label className="block text-xs text-muted-foreground">
+      <p className="block text-xs text-muted-foreground">
         {t("rowsCount", { count: totalRows, max: INTERACTIVE_LIMITS.maxListRowsTotal })}
-      </label>
+      </p>
 
       {sections.map((section, sIdx) => (
         <div key={sIdx} className="rounded-md border border-border bg-muted/40 p-2">
@@ -361,6 +364,7 @@ function ListEditor({
               value={section.title ?? ""}
               onChange={(e) => updateSection(sIdx, { title: e.target.value })}
               placeholder={t("sectionTitlePlaceholder")}
+              aria-label={t("sectionTitleAria", { index: sIdx + 1 })}
               className="flex-1 bg-muted text-xs"
             />
             {sections.length > 1 && (
@@ -368,9 +372,10 @@ function ListEditor({
                 variant="ghost"
                 size="sm"
                 onClick={() => removeSection(sIdx)}
+                aria-label={t("removeSection")}
                 className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             )}
           </div>
@@ -385,6 +390,7 @@ function ListEditor({
                         updateRow(sIdx, rIdx, { id: slugify(e.target.value, `row_${rIdx + 1}`) })
                       }
                       placeholder={t("idPlaceholder")}
+                      aria-label={t("rowIdAria", { index: rIdx + 1 })}
                       className="w-24 bg-muted font-mono text-xs"
                     />
                   )}
@@ -393,6 +399,7 @@ function ListEditor({
                     maxLength={INTERACTIVE_LIMITS.listRowTitleMaxLength}
                     onChange={(e) => updateRow(sIdx, rIdx, { title: e.target.value })}
                     placeholder={t("rowTitlePlaceholder")}
+                    aria-label={t("rowTitleAria", { index: rIdx + 1 })}
                     className="flex-1 bg-muted"
                   />
                   <span className="w-10 shrink-0 text-right text-[10px] text-muted-foreground">
@@ -403,9 +410,10 @@ function ListEditor({
                       variant="ghost"
                       size="sm"
                       onClick={() => removeRow(sIdx, rIdx)}
+                      aria-label={t("removeRow")}
                       className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </Button>
                   )}
                 </div>
@@ -414,6 +422,7 @@ function ListEditor({
                   maxLength={INTERACTIVE_LIMITS.listRowDescriptionMaxLength}
                   onChange={(e) => updateRow(sIdx, rIdx, { description: e.target.value })}
                   placeholder={t("rowDescriptionPlaceholder")}
+                  aria-label={t("rowDescriptionAria", { index: rIdx + 1 })}
                   className="mt-2 bg-muted text-xs"
                 />
               </div>
@@ -456,6 +465,7 @@ function KindButton({
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={active}
       className={cn(
         "flex-1 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors",
         active
@@ -477,13 +487,20 @@ function Field({
   counter?: string;
   children: React.ReactNode;
 }) {
+  const id = useId();
+  // Tie the label to the single form control it wraps so screen readers
+  // announce it and clicking the label focuses the field.
+  const control =
+    isValidElement(children) && children.type !== "div"
+      ? cloneElement(children as React.ReactElement<{ id?: string }>, { id })
+      : children;
   return (
     <div>
       <div className="mb-1 flex items-center justify-between">
-        <label className="text-xs text-muted-foreground">{label}</label>
+        <label htmlFor={id} className="text-xs text-muted-foreground">{label}</label>
         {counter && <span className="text-[10px] text-muted-foreground">{counter}</span>}
       </div>
-      {children}
+      {control}
     </div>
   );
 }

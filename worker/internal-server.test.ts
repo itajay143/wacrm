@@ -158,6 +158,8 @@ describe('internal server endpoints', () => {
       sessionSummaries: [],
       queue: null,
       eventSpool: null,
+      messageCache: null,
+      pendingReactions: null,
       uptimeSeconds: 60,
     })
     expect(res.headers.get('cache-control')).toBe('no-store')
@@ -261,6 +263,66 @@ describe('internal server endpoints', () => {
     })
     expect(res.status).toBe(200)
     expect(res.json).toMatchObject({ ok: true, eventSpool: null })
+  })
+
+  it('reports message-cache counters and the last pending-reaction sweep on /health', async () => {
+    const { base } = await startServer({
+      cacheStats: () => ({
+        memoryHits: 4,
+        memoryMisses: 2,
+        persistedHits: 1,
+        persistedMisses: 3,
+        prunedOnWrite: 5,
+        cleanupDeleted: 6,
+      }),
+      reactionStats: () => ({
+        reconciled: 1,
+        expired: 2,
+        remaining: 3,
+        sweptAt: '2027-01-02T00:00:00.000Z',
+      }),
+    })
+    const res = await call(base, '/health', {
+      headers: { authorization: `Bearer ${SECRET}` },
+    })
+    expect(res.status).toBe(200)
+    expect(res.json).toMatchObject({
+      ok: true,
+      messageCache: {
+        memoryHits: 4,
+        memoryMisses: 2,
+        persistedHits: 1,
+        persistedMisses: 3,
+        prunedOnWrite: 5,
+        cleanupDeleted: 6,
+      },
+      pendingReactions: {
+        reconciled: 1,
+        expired: 2,
+        remaining: 3,
+        sweptAt: '2027-01-02T00:00:00.000Z',
+      },
+    })
+  })
+
+  it('keeps /health answering when cache or reaction stats fail', async () => {
+    const { base } = await startServer({
+      cacheStats: () => {
+        throw new Error('cache stats down')
+      },
+      reactionStats: () => {
+        throw new Error('reaction stats down')
+      },
+    })
+    const res = await call(base, '/health', {
+      headers: { authorization: `Bearer ${SECRET}` },
+    })
+    expect(res.status).toBe(200)
+    expect(res.json).toMatchObject({
+      ok: true,
+      messageCache: null,
+      pendingReactions: null,
+    })
   })
 
   it('serves GET /internal/session/status', async () => {

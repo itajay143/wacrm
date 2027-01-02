@@ -258,6 +258,7 @@ export function makeTestConfig(overrides: Partial<WorkerConfig> = {}): WorkerCon
     messageCacheTtlMs: 7 * 24 * 60 * 60 * 1000,
     messageCacheMaxRows: 2000,
     messageCacheMaxBytes: 25 * 1024 * 1024,
+    messageCacheMemoryMax: 500,
     messageCacheCleanupIntervalMs: 300_000,
     mediaConcurrency: 3,
     pendingReactionSweepIntervalMs: 60_000,
@@ -356,6 +357,7 @@ export function createFakeSession(
       key: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-5', fromMe: true },
       timestamp: 1_700_000_204,
     })),
+    cacheStats: vi.fn(() => ({ memoryHits: 0, memoryMisses: 0 })),
   }
   return session
 }

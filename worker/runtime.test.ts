@@ -94,6 +94,14 @@ describe('createWorkerRuntime', () => {
       authStore: 'postgres',
       embedded: true,
       sessions: 0,
+      messageCache: {
+        memoryHits: 0,
+        memoryMisses: 0,
+        persistedHits: 0,
+        persistedMisses: 0,
+        prunedOnWrite: 0,
+        cleanupDeleted: 0,
+      },
     })
 
     const startedLine = lines.find((line) => line.includes('worker started'))
@@ -144,6 +152,21 @@ describe('createWorkerRuntime', () => {
     }
     expect(rpcCalls).toContain('claim_whatsapp_inbound_events')
     expect(rpcCalls).toContain('cleanup_whatsapp_message_cache')
+    for (let i = 0; i < 20; i++) {
+      const health = await fetch(`http://127.0.0.1:${address.port}/health`, {
+        headers: { authorization: `Bearer ${SECRET}` },
+      })
+      const body = (await health.json()) as {
+        messageCache?: { cleanupDeleted?: number } | null
+        pendingReactions?: { sweptAt?: string } | null
+      }
+      if (body.messageCache && body.pendingReactions) {
+        expect(body.messageCache.cleanupDeleted).toBeGreaterThanOrEqual(0)
+        expect(typeof body.pendingReactions.sweptAt).toBe('string')
+        break
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
     await runtime.stop()
   })
 

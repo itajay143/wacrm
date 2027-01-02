@@ -121,6 +121,18 @@ export type WorkerSendRequest =
 
 export type WorkerSendPartResult = ProviderSendPartResult
 
+/**
+ * Rendered content of a template send: the exact substituted content
+ * the session dispatched (body, resolved header, quick-reply payload),
+ * persisted on the outbound `messages` row without re-rendering.
+ */
+export interface TemplateSendContent {
+  contentText: string | null
+  headerText: string | null
+  mediaUrl: string | null
+  interactivePayload: InteractiveMessagePayload | null
+}
+
 export interface WorkerSendResult extends ProviderSendPartResult {
   /**
    * Every rendered part's result, in send order, when a template send
@@ -128,6 +140,8 @@ export interface WorkerSendResult extends ProviderSendPartResult {
    * and key keep the first part for single-part compatibility.
    */
   parts?: WorkerSendPartResult[]
+  /** Rendered template content (template sends only). */
+  content?: TemplateSendContent
 }
 
 export const WORKER_ERROR_CODES = [
@@ -203,6 +217,31 @@ export interface WorkerEventSpoolStats {
   spoolBytes: number
   spoolMaxEvents: number
   spoolMaxBytes: number
+}
+
+/** Message protocol-cache counters for worker /health (Phase 22.2). */
+export interface WorkerMessageCacheStats {
+  /** In-memory cache lookups (all live sessions) that returned a proto. */
+  memoryHits: number
+  /** In-memory cache lookups that missed (persisted fallback is tried). */
+  memoryMisses: number
+  /** Persistent cache lookups that returned a stored proto. */
+  persistedHits: number
+  /** Persistent cache lookups that missed (absent, expired, undecryptable, error). */
+  persistedMisses: number
+  /** Rows pruned while writing (write-time cap enforcement). */
+  prunedOnWrite: number
+  /** Rows deleted by the periodic cleanup RPC. */
+  cleanupDeleted: number
+}
+
+/** Pending-reaction sweep counters for worker /health (Phase 22.2). */
+export interface WorkerPendingReactionStats {
+  reconciled: number
+  expired: number
+  remaining: number
+  /** ISO timestamp of the last completed sweep. */
+  sweptAt: string
 }
 
 export interface WorkerSessionStatusResponse {

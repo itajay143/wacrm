@@ -92,7 +92,7 @@ replica only** (with a startup warning and a DB lease).
   `esbuild` (`npm run worker:build` → `dist/worker/index.mjs`, npm
   packages external).
 - **Schema** — final Baileys-only schema (migrations `001`–`089` plus
-  `092`–`095`, 91 files). The WhatsApp-specific migrations are:
+  `092`–`096`, 92 files). The WhatsApp-specific migrations are:
   - `075`–`081` — sessions, auth-state stores, command/outbound queues,
     local template guardrail, Baileys message keys and contact
     `wa_jid`/`wa_lid`.
@@ -117,6 +117,11 @@ replica only** (with a startup warning and a DB lease).
     that finds or creates the recipient's conversation, inserts the
     message row idempotently, updates the preview and applies parked
     status receipts. Idempotent.
+  - `096_message_cache_retention.sql` — protocol-cache retention:
+    `whatsapp_message_cache.from_me` / `participant` key metadata and
+    the `put_whatsapp_message_cache` security-definer RPC (service_role
+    only) that upserts one row and prunes that account's expired rows
+    and rows beyond the row/byte caps in the same call. Idempotent.
   All migrations are verified by replaying every file on a clean
   Postgres 16 database and by the `supabase/ci/*.sql` checks.
 - **Shared inbound pipeline** — `src/lib/whatsapp/inbound-pipeline.ts`
@@ -319,6 +324,7 @@ Environment variables (names only — never commit values):
 | `WHATSAPP_MESSAGE_CACHE_TTL_HOURS` | Persistent message-cache row TTL in hours (default 168, 1–8760) |
 | `WHATSAPP_MESSAGE_CACHE_MAX_ROWS` | Per-account message-cache row cap (default 2000, 10–100000) |
 | `WHATSAPP_MESSAGE_CACHE_MAX_BYTES` | Per-account message-cache byte cap (default 26214400 = 25 MiB) |
+| `WHATSAPP_MESSAGE_CACHE_MEMORY_MAX` | In-memory `getMessage` cache entries per session (default 500, 50–10000) |
 | `WHATSAPP_MESSAGE_CACHE_CLEANUP_MS` | Message-cache cleanup interval in ms (default 300000) |
 | `WHATSAPP_MEDIA_CONCURRENCY` | Bounded parallel inbound media downloads (default 3, 1–4) |
 | `WHATSAPP_PENDING_REACTION_SWEEP_MS` | Pending-reaction reconcile/cleanup sweep interval in ms (default 60000) |
@@ -576,21 +582,76 @@ The browser never drives broadcast batches:
   container re-creation), a crash between the WhatsApp socket frame and
   the session calling the sink is upstream of the spool, and a batch
   rejected after a full-spool wait is logged and not retried.
-- **Persistent message retrieval.** `whatsapp_message_cache`
-  stores encrypted Baileys protocol payloads (AES-256-GCM with the existing
-  `ENCRYPTION_KEY` keyring) keyed by `(account_id, message_id)`
-  so `getMessage`/quotes/reactions/retries still resolve after a worker
-  restart or cache eviction. TTL and per-account row/byte caps bound
-  storage; `cleanup_whatsapp_message_cache` prunes expired rows first,
-  then oldest rows beyond the caps; logout clears the account's rows.
+- **Persistent message retrieval and its bounded-retrieval contract.**
+  `whatsapp_message_cache` stores encrypted Baileys protocol payloads
+  (AES-256-GCM with the existing `ENCRYPTION_KEY` keyring) keyed by
+  `(account_id, message_id)` so `getMessage` (retry receipts, poll
+  decryption, message-secret/addon lookups) still resolves after a
+  worker restart or memory eviction. The contract:
+  - **Sliding TTL** — `WHATSAPP_MESSAGE_CACHE_TTL_HOURS` (default 168 =
+    7 days, 1–8760). A row read while less than half its TTL remains
+    gets `expires_at` extended by a full TTL, so a message still being
+    retried or decrypted is not evicted mid-use; rows past `expires_at`
+    return a miss. `created_at` stays the write time, so the caps below
+    still evict the oldest-written rows first under pressure.
+  - **Write-time caps** — `put_whatsapp_message_cache` (migration 096)
+    upserts the row and, in the same call, deletes that account's
+    expired rows and then its oldest rows beyond
+    `WHATSAPP_MESSAGE_CACHE_MAX_ROWS` (default 2000, 10–100000) /
+    `WHATSAPP_MESSAGE_CACHE_MAX_BYTES` (default 25 MiB). A burst cannot
+    exceed the caps until the next cleanup.
+    `cleanup_whatsapp_message_cache` (every
+    `WHATSAPP_MESSAGE_CACHE_CLEANUP_MS`, default 300 s, and at worker
+    start) remains the cross-account backstop. Logout clears the
+    account's rows.
+  - **Key metadata** — rows keep `remote_jid`, `from_me` and
+    `participant`, so a cache hit rebuilds the full Baileys key even
+    when the `getMessage` request only carries the message id (rows
+    written before migration 096 fall back to the request key).
+  - **Memory cache** — each session keeps a FIFO map of
+    `WHATSAPP_MESSAGE_CACHE_MEMORY_MAX` entries (default 500, range
+    50–10000) that is lost on stop, logout or restart; memory misses
+    fall through to the persistent store.
+  - **Encryption requirement** — persistent retrieval needs
+    `ENCRYPTION_KEY` (or the `ENCRYPTION_KEYS` keyring). Without it the
+    worker warns once and keeps protocol data in memory only, so a
+    restart loses it.
+  - **Misses are expected and safe** — `getMessage` returns `undefined`
+    when a message is expired, evicted, was never cached (for example
+    older history or messages received while the worker was down),
+    cannot be decrypted, or the store errors. A WhatsApp retry receipt
+    for a message past retention can then not be re-served; that is
+    unavoidable once retention expires. CRM-side quotes, reactions and
+    replies resolve from `messages` rows/keys, not this cache, so they
+    keep working regardless.
+  - **Metrics** — `/health` exposes `messageCache` counters
+    (`memoryHits`, `memoryMisses`, `persistedHits`, `persistedMisses`,
+    `prunedOnWrite`, `cleanupDeleted`).
 - **Pending reactions and bounded media.** Customer reactions whose
   target message is not stored yet are parked in
   `whatsapp_pending_reactions` (unique per
   account/conversation/target/contact) and reconciled inline when the
-  target arrives or by the worker's periodic sweep; expired rows are
-  deleted. Inbound media downloads run with bounded concurrency
-  (`WHATSAPP_MEDIA_CONCURRENCY`, 1–4), per-attempt timeout and retry,
-  merging results in original message order.
+  target arrives or by the worker's periodic sweep (every
+  `WHATSAPP_PENDING_REACTION_SWEEP_MS`, default 60 s). Parked rows
+  expire after 7 days (`PENDING_REACTION_TTL_MS`, matching the cache
+  TTL: a target that has not appeared in a week is treated as
+  unavailable); the sweep reconciles resolvable rows, deletes expired
+  ones and reports `{ reconciled, expired, remaining }`, and `/health`
+  exposes the last sweep as `pendingReactions`. Inbound media downloads
+  run with bounded concurrency (`WHATSAPP_MEDIA_CONCURRENCY`, 1–4),
+  per-attempt timeout and retry, merging results in original message
+  order.
+- **Numbered-reply prompt tracking.** When the CRM sends an interactive
+  prompt (buttons/list, or a template rendered as a numbered list),
+  the session remembers the prompt so a customer's bare numeric reply
+  ("2") maps back to the button id. Tracking is bounded in memory
+  (1,000 chats / 500 message ids, FIFO) with a 24-hour prompt window
+  (`promptTtlMs`), and is cleared on stop/logout. After a restart or
+  once the window has passed, an unquoted numeric reply falls back to
+  the latest outbound message in the conversation with a stored
+  `interactive_payload` within 24 hours — covering templates, flows,
+  automations, broadcasts and manual interactive sends — and a bare
+  number older than that stays plain text.
 - **All-part template persistence.** `sendTemplate` returns every
   rendered part in `parts`; `messages.whatsapp_message_parts` and
   `broadcast_recipients.whatsapp_message_ids` store the ordered part

@@ -376,6 +376,17 @@ export class SessionManager {
     return this.sessions.size
   }
 
+  /** In-memory message-cache hit/miss counters across live sessions. */
+  memoryCacheStats(): { memoryHits: number; memoryMisses: number } {
+    const total = { memoryHits: 0, memoryMisses: 0 }
+    for (const session of this.sessions.values()) {
+      const stats = session.cacheStats()
+      total.memoryHits += stats.memoryHits
+      total.memoryMisses += stats.memoryMisses
+    }
+    return total
+  }
+
   /** Per-account summaries of the sessions held in memory (for /health). */
   sessionSummaries(): WorkerSessionSummary[] {
     return [...this.sessions.values()]
@@ -772,6 +783,7 @@ export class SessionManager {
         this.messageCacheOverride !== undefined
           ? this.messageCacheOverride
           : this.defaultMessageCache,
+      messageCacheMemoryMax: this.config.messageCacheMemoryMax,
       mediaConcurrency:
         this.mediaConcurrencyOverride ?? this.config.mediaConcurrency,
       mediaDownloadAttempts: this.mediaDownloadAttemptsOverride,

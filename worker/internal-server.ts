@@ -26,6 +26,8 @@ import type {
   WorkerErrorCode,
   WorkerEventSpoolStats,
   WorkerMediaKind,
+  WorkerMessageCacheStats,
+  WorkerPendingReactionStats,
   WorkerQueueStats,
   WorkerSendRequest,
 } from '../src/lib/whatsapp/worker-protocol'
@@ -131,6 +133,10 @@ export interface InternalServerDeps {
   queueStats?: () => Promise<WorkerQueueStats | null>
   /** Inbound event spool depth for /health (null when unavailable). */
   eventStats?: () => WorkerEventSpoolStats | null
+  /** Message-cache counters for /health (null when unavailable). */
+  cacheStats?: () => WorkerMessageCacheStats | null
+  /** Last pending-reaction sweep summary for /health (null until the first sweep). */
+  reactionStats?: () => WorkerPendingReactionStats | null
 }
 
 export interface InternalServer {
@@ -153,6 +159,18 @@ export function createInternalServer(deps: InternalServerDeps): InternalServer {
   } = deps
   const now = deps.now ?? (() => Date.now())
   const startedAtMs = deps.startedAtMs ?? now()
+
+  function readStat<T>(label: string, read?: () => T | null): T | null {
+    if (!read) return null
+    try {
+      return read()
+    } catch (err) {
+      logger.warn(`reading ${label} failed`, {
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return null
+    }
+  }
 
   function isAuthorized(req: IncomingMessage): boolean {
     const bearer = readBearer(req.headers.authorization)
@@ -191,16 +209,6 @@ export function createInternalServer(deps: InternalServerDeps): InternalServer {
           typeof manager.sessionSummaries === 'function'
             ? manager.sessionSummaries()
             : []
-        let eventSpool: WorkerEventSpoolStats | null = null
-        if (deps.eventStats) {
-          try {
-            eventSpool = deps.eventStats()
-          } catch (err) {
-            logger.warn('reading worker event spool stats failed', {
-              error: err instanceof Error ? err.message : String(err),
-            })
-          }
-        }
         sendJson(res, 200, {
           ok: true,
           workerId,
@@ -209,7 +217,9 @@ export function createInternalServer(deps: InternalServerDeps): InternalServer {
           sessions: manager.sessionCount(),
           sessionSummaries,
           queue,
-          eventSpool,
+          eventSpool: readStat('worker event spool stats', deps.eventStats),
+          messageCache: readStat('message cache stats', deps.cacheStats),
+          pendingReactions: readStat('pending reaction stats', deps.reactionStats),
           uptimeSeconds: Math.max(0, Math.floor((now() - startedAtMs) / 1000)),
         })
         return

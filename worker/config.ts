@@ -41,6 +41,7 @@ export interface WorkerConfig {
   messageCacheTtlMs: number
   messageCacheMaxRows: number
   messageCacheMaxBytes: number
+  messageCacheMemoryMax: number
   messageCacheCleanupIntervalMs: number
   mediaConcurrency: number
   pendingReactionSweepIntervalMs: number
@@ -245,6 +246,13 @@ export function loadWorkerConfig(
       25 * 1024 * 1024,
       1024,
       1024 * 1024 * 1024
+    ),
+    messageCacheMemoryMax: parseInteger(
+      env.WHATSAPP_MESSAGE_CACHE_MEMORY_MAX,
+      'WHATSAPP_MESSAGE_CACHE_MEMORY_MAX',
+      500,
+      50,
+      10_000
     ),
     messageCacheCleanupIntervalMs: parseInteger(
       env.WHATSAPP_MESSAGE_CACHE_CLEANUP_MS,

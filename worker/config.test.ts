@@ -39,6 +39,17 @@ describe('loadWorkerConfig', () => {
     expect(config.workerId).toContain(':')
   })
 
+  it('parses the in-memory message-cache size with bounds', () => {
+    expect(loadWorkerConfig({ ...BASE }).messageCacheMemoryMax).toBe(500)
+    expect(
+      loadWorkerConfig({ ...BASE, WHATSAPP_MESSAGE_CACHE_MEMORY_MAX: '1200' })
+        .messageCacheMemoryMax
+    ).toBe(1200)
+    expect(() =>
+      loadWorkerConfig({ ...BASE, WHATSAPP_MESSAGE_CACHE_MEMORY_MAX: '10' })
+    ).toThrow(WorkerConfigError)
+  })
+
   it('accepts SUPABASE_URL as an alias for the Supabase project URL', () => {
     const config = loadWorkerConfig({
       ...without('NEXT_PUBLIC_SUPABASE_URL'),

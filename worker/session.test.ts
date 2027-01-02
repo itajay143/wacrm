@@ -7,7 +7,7 @@ import type {
 import { BaileysSession, resolveRecipientJid } from './session'
 import type { WorkerAuthStore } from './auth-store'
 import { createLogger } from './logger'
-import type { WorkerMessageCache } from './message-cache'
+import type { CachedProtocolMessage, WorkerMessageCache } from './message-cache'
 
 type Handler = (payload: unknown) => void
 
@@ -1516,6 +1516,37 @@ describe('BaileysSession numbered prompt tracking', () => {
     })
   })
 
+  it('returns the rendered template content on the send result for inbox persistence', async () => {
+    const ctx = await connectedSession()
+    const template = {
+      id: 'tpl-1',
+      name: 'promo',
+      language: 'en_US',
+      header_type: 'text',
+      header_content: 'Hi {{1}}',
+      body_text: 'Hello {{1}}',
+      buttons: [{ type: 'QUICK_REPLY', text: 'Yes' }],
+    }
+    const result = await ctx.session.sendTemplate({
+      to: '15551230000',
+      templateName: 'promo',
+      template: template as never,
+      params: ['Ada'],
+      messageParams: { headerText: 'Ada' },
+    })
+    expect(result.content).toEqual({
+      contentText: 'Hello Ada',
+      headerText: 'Hi Ada',
+      mediaUrl: null,
+      interactivePayload: {
+        kind: 'buttons',
+        body: 'Hello Ada',
+        header: 'Hi Ada',
+        buttons: [{ id: 'quick_reply_1', title: 'Yes' }],
+      },
+    })
+  })
+
   it('resolves a quoted template prompt from the session cache without a DB row', async () => {
     const ctx = await connectedSession()
     const template = {
@@ -1578,6 +1609,53 @@ describe('BaileysSession numbered prompt tracking', () => {
     })
   })
 
+  it('resolves an unquoted numbered template reply after a restart through the DB fallback', async () => {
+    // First process: the template prompt lives only in session memory.
+    const first = await connectedSession()
+    const template = {
+      id: 'tpl-1',
+      name: 'promo',
+      language: 'en_US',
+      body_text: 'Choose one',
+      buttons: [
+        { type: 'QUICK_REPLY', text: 'Yes' },
+        { type: 'QUICK_REPLY', text: 'No' },
+        { type: 'QUICK_REPLY', text: 'Maybe' },
+        { type: 'QUICK_REPLY', text: 'Later' },
+      ],
+    }
+    await first.session.sendTemplate({
+      to: '15551230000',
+      templateName: 'promo',
+      template: template as never,
+    })
+    await first.session.stop()
+
+    // Restart: a fresh session has no in-memory prompt, so the unquoted
+    // numeric reply resolves through the stored interactive_payload row.
+    const storedPrompt = {
+      kind: 'buttons' as const,
+      body: 'Choose one',
+      buttons: [
+        { id: 'quick_reply_1', title: 'Yes' },
+        { id: 'quick_reply_2', title: 'No' },
+        { id: 'quick_reply_3', title: 'Maybe' },
+        { id: 'quick_reply_4', title: 'Later' },
+      ],
+    }
+    const lookup = vi.fn(async () => storedPrompt)
+    const second = await connectedSession({ lookupLastInteractivePrompt: lookup })
+    publishBareReply(second, '2')
+    await flush()
+    expect(lookup).toHaveBeenCalledWith('acc-1', '15551230000@s.whatsapp.net')
+    const events = second.publishEvents.mock.calls[0][0] as Array<Record<string, unknown>>
+    expect(events[0]).toMatchObject({
+      contentType: 'interactive',
+      contentText: 'No',
+      interactiveReplyId: 'quick_reply_2',
+    })
+  })
+
   it('keeps bare numeric replies as text once the prompt window expires', async () => {
     const ctx = await connectedSession({ promptTtlMs: 1000 })
     await ctx.session.sendInteractive({ to: '15551230000', payload: BUTTONS })
@@ -1603,19 +1681,51 @@ async function waitUntil(predicate: () => boolean, timeoutMs = 500): Promise<voi
   }
 }
 
+function cachedEntry(
+  message: unknown,
+  overrides: Partial<CachedProtocolMessage> = {}
+): CachedProtocolMessage {
+  return {
+    message,
+    remoteJid: '15551230000@s.whatsapp.net',
+    fromMe: false,
+    participant: null,
+    ...overrides,
+  }
+}
+
 function fakePersistentCache(initial: Record<string, unknown> = {}) {
-  const rows = new Map<string, unknown>(Object.entries(initial))
+  const rows = new Map<string, CachedProtocolMessage>(
+    Object.entries(initial).map(([id, message]) => [id, cachedEntry(message)])
+  )
   const cache = {
     rows,
-    get: vi.fn(async (_accountId: string, id: string) => rows.get(id) ?? null),
+    get: vi.fn(async (_accountId: string, id: string): Promise<CachedProtocolMessage | null> =>
+      rows.get(id) ?? null
+    ),
     put: vi.fn(async (_accountId: string, message: WAMessage) => {
       const id = message?.key?.id
-      if (id) rows.set(id, message.message)
+      if (id) {
+        rows.set(
+          id,
+          cachedEntry(message.message, {
+            remoteJid: message.key.remoteJid ?? null,
+            fromMe: Boolean(message.key.fromMe),
+            participant: message.key.participant ?? null,
+          })
+        )
+      }
     }),
     clearAccount: vi.fn(async () => {
       rows.clear()
     }),
     cleanup: vi.fn(async () => 0),
+    stats: vi.fn(() => ({
+      persistedHits: 0,
+      persistedMisses: 0,
+      prunedOnWrite: 0,
+      cleanupDeleted: 0,
+    })),
   }
   return cache as typeof cache & WorkerMessageCache
 }
@@ -1732,6 +1842,77 @@ describe('BaileysSession persistent message retrieval', () => {
       id?: string
     }) => Promise<unknown>
     expect(await getMessage({ id: 'NOPE' })).toBeUndefined()
+  })
+
+  it('returns undefined when the persisted row has expired (cache miss)', async () => {
+    const cache = fakePersistentCache()
+    cache.get.mockResolvedValueOnce(null)
+    const ctx = setup({ messageCache: cache })
+    await ctx.session.start()
+    ctx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    const getMessage = ctx.createdConfigs[0].getMessage as (key: {
+      id?: string
+    }) => Promise<unknown>
+    expect(await getMessage({ id: 'EXPIRED-1' })).toBeUndefined()
+    expect(cache.get).toHaveBeenCalledWith('acc-1', 'EXPIRED-1')
+  })
+
+  it('rebuilds the cached message from the stored key metadata and counts hits/misses', async () => {
+    const cache = fakePersistentCache()
+    cache.rows.set(
+      'DB-KEY',
+      cachedEntry(
+        { conversation: 'stored with key' },
+        { remoteJid: '15551230000@s.whatsapp.net', fromMe: true, participant: '200@lid' }
+      )
+    )
+    const ctx = setup({ messageCache: cache })
+    await ctx.session.start()
+    ctx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    const getMessage = ctx.createdConfigs[0].getMessage as (key: {
+      id?: string
+    }) => Promise<unknown>
+
+    // The request carries only the id; the stored key metadata is used.
+    expect(await getMessage({ id: 'DB-KEY' })).toEqual({
+      conversation: 'stored with key',
+    })
+    expect(ctx.session.cacheStats()).toEqual({ memoryHits: 0, memoryMisses: 1 })
+
+    // Second lookup is served from memory (the persisted entry was cached).
+    expect(await getMessage({ id: 'DB-KEY' })).toEqual({
+      conversation: 'stored with key',
+    })
+    expect(cache.get).toHaveBeenCalledTimes(1)
+    expect(ctx.session.cacheStats()).toEqual({ memoryHits: 1, memoryMisses: 1 })
+
+    // A miss with no stored row counts as a memory + persisted miss.
+    expect(await getMessage({ id: 'NOPE' })).toBeUndefined()
+    expect(ctx.session.cacheStats()).toEqual({ memoryHits: 1, memoryMisses: 2 })
+  })
+
+  it('evicts the oldest in-memory entry once the configured size is reached', async () => {
+    const ctx = setup({ messageCacheMemoryMax: 2 })
+    await ctx.session.start()
+    ctx.sock.ev.emit('connection.update', { connection: 'open' })
+    await flush()
+    ctx.sock.ev.emit('messages.upsert', {
+      type: 'notify',
+      messages: ['M-1', 'M-2', 'M-3'].map((id) => ({
+        key: { remoteJid: '15551230000@s.whatsapp.net', fromMe: false, id },
+        message: { conversation: `text ${id}` },
+        messageTimestamp: 1_700_000_010,
+      })),
+    })
+    await flush()
+    const getMessage = ctx.createdConfigs[0].getMessage as (key: {
+      id?: string
+    }) => Promise<unknown>
+    expect(await getMessage({ id: 'M-1' })).toBeUndefined()
+    expect(await getMessage({ id: 'M-2' })).toEqual({ conversation: 'text M-2' })
+    expect(await getMessage({ id: 'M-3' })).toEqual({ conversation: 'text M-3' })
   })
 })
 

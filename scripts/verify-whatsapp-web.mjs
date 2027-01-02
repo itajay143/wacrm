@@ -9,8 +9,9 @@
 //      health, config/guardrail, internal events, API v1)
 //   4. Database schema facts for the WhatsApp Web migrations (guardrail
 //      + message-key columns, final 094 removal of Meta/provider/source
-//      columns, session/command/queue tables, auth-state store, feature
-//      schema/RPCs/constraints, migration history, recovery state) when
+//      columns, 097 removal of BSUID columns, session/command/queue
+//      tables, auth-state store, feature schema/RPCs/constraints/indexes
+//      through migration 098, migration history, recovery state) when
 //      a direct Postgres/REST connection exists
 //   5. Per-account session status
 //   6. Optional, guarded API v1 smoke test: send ONE clearly tagged
@@ -165,6 +166,30 @@ export const MIGRATION_EXPECTATIONS = [
     file: '094_whatsapp_cloud_api_removal.sql',
     requirement: 'required',
     description: 'final Baileys-only schema (Meta/provider/source columns removed)',
+  },
+  {
+    version: '095',
+    file: '095_broadcast_inbox_messages.sql',
+    requirement: 'required',
+    description: 'broadcast inbox message rows + record_broadcast_message RPC',
+  },
+  {
+    version: '096',
+    file: '096_message_cache_retention.sql',
+    requirement: 'required',
+    description: 'protocol-cache key metadata + write-time retention RPC',
+  },
+  {
+    version: '097',
+    file: '097_remove_legacy_bsuid.sql',
+    requirement: 'required',
+    description: 'obsolete Meta BSUID columns/alias kind removed',
+  },
+  {
+    version: '098',
+    file: '098_performance_indexes.sql',
+    requirement: 'required',
+    description: 'ordered-pagination composite indexes',
   },
 ];
 
@@ -388,6 +413,80 @@ export const FEATURE_SCHEMA_PROBES = [
     column: 'template_header_text',
     migration: '093_message_template_header_text.sql',
     description: 'resolved template text header on message rows',
+  },
+  {
+    key: 'column.messages.broadcast_id',
+    kind: 'column',
+    table: 'messages',
+    column: 'broadcast_id',
+    migration: '095_broadcast_inbox_messages.sql',
+    description: 'broadcast message rows linked to their broadcast',
+  },
+  {
+    key: 'column.messages.broadcast_recipient_id',
+    kind: 'column',
+    table: 'messages',
+    column: 'broadcast_recipient_id',
+    migration: '095_broadcast_inbox_messages.sql',
+    description: 'broadcast message rows linked to their recipient',
+  },
+  {
+    key: 'rpc.record_broadcast_message',
+    kind: 'rpc',
+    name: 'record_broadcast_message',
+    migration: '095_broadcast_inbox_messages.sql',
+    description: 'idempotent broadcast message row recorder',
+  },
+  {
+    key: 'column.whatsapp_message_cache.from_me',
+    kind: 'column',
+    table: 'whatsapp_message_cache',
+    column: 'from_me',
+    migration: '096_message_cache_retention.sql',
+    description: 'stored protocol-cache key metadata (from_me)',
+  },
+  {
+    key: 'column.whatsapp_message_cache.participant',
+    kind: 'column',
+    table: 'whatsapp_message_cache',
+    column: 'participant',
+    migration: '096_message_cache_retention.sql',
+    description: 'stored protocol-cache key metadata (participant)',
+  },
+  {
+    key: 'rpc.put_whatsapp_message_cache',
+    kind: 'rpc',
+    name: 'put_whatsapp_message_cache',
+    migration: '096_message_cache_retention.sql',
+    description: 'upsert one cache row and prune expired/oversized rows',
+  },
+  {
+    key: 'index.idx_messages_conversation_created_id',
+    kind: 'index',
+    name: 'idx_messages_conversation_created_id',
+    migration: '098_performance_indexes.sql',
+    description: 'ordered message pagination index',
+  },
+  {
+    key: 'index.idx_conversations_account_created_id',
+    kind: 'index',
+    name: 'idx_conversations_account_created_id',
+    migration: '098_performance_indexes.sql',
+    description: 'ordered conversation pagination index',
+  },
+  {
+    key: 'index.idx_contacts_account_created_id',
+    kind: 'index',
+    name: 'idx_contacts_account_created_id',
+    migration: '098_performance_indexes.sql',
+    description: 'ordered contact pagination index',
+  },
+  {
+    key: 'index.idx_broadcasts_account_created_id',
+    kind: 'index',
+    name: 'idx_broadcasts_account_created_id',
+    migration: '098_performance_indexes.sql',
+    description: 'ordered broadcast pagination index',
   },
 ];
 
@@ -1094,6 +1193,7 @@ async function createPgProbe(connectionString, timeoutMs) {
                 OR (table_name = 'messages' AND column_name IN ('provider', 'whatsapp_message_key'))
                 OR (table_name = 'whatsapp_sessions' AND column_name = 'provider')
                 OR (table_name = 'message_templates' AND column_name IN ('source', 'status'))
+                OR (table_name = 'contacts' AND column_name IN ('wa_user_id', 'wa_parent_user_id'))
               )`
         );
         const find = (table, column) =>
@@ -1110,6 +1210,8 @@ async function createPgProbe(connectionString, timeoutMs) {
             sessionProvider: mapPgColumn(find('whatsapp_sessions', 'provider')),
             templateSource: mapPgColumn(find('message_templates', 'source')),
             templateStatus: mapPgColumn(find('message_templates', 'status')),
+            contactWaUserId: mapPgColumn(find('contacts', 'wa_user_id')),
+            contactWaParentUserId: mapPgColumn(find('contacts', 'wa_parent_user_id')),
           },
         };
       } catch (err) {
@@ -1123,6 +1225,7 @@ async function createPgProbe(connectionString, timeoutMs) {
         const tableProbes = probes.filter((p) => p.kind === 'table');
         const rpcProbes = probes.filter((p) => p.kind === 'rpc');
         const constraintProbes = probes.filter((p) => p.kind === 'constraint');
+        const indexProbes = probes.filter((p) => p.kind === 'index');
         if (columnProbes.length > 0) {
           const { rows } = await query(
             `SELECT table_name, column_name
@@ -1176,6 +1279,18 @@ async function createPgProbe(connectionString, timeoutMs) {
             results[probe.key] = present;
           }
         }
+        if (indexProbes.length > 0) {
+          const { rows } = await query(
+            `SELECT indexname FROM pg_indexes
+              WHERE schemaname = 'public'
+                AND indexname = ANY($1)`,
+            [indexProbes.map((p) => p.name)]
+          );
+          const found = new Set(rows.map((r) => r.indexname));
+          for (const probe of indexProbes) {
+            results[probe.key] = found.has(probe.name);
+          }
+        }
         return {
           ok: true,
           probed: {
@@ -1183,6 +1298,7 @@ async function createPgProbe(connectionString, timeoutMs) {
             tables: true,
             rpcs: true,
             constraints: true,
+            indexes: true,
           },
           results,
         };
@@ -1433,6 +1549,8 @@ function createRestProbe(supabaseUrl, serviceKey, fetchImpl, timeoutMs) {
         sessionProvider,
         templateSource,
         templateStatus,
+        contactWaUserId,
+        contactWaParentUserId,
       ] = await Promise.all([
         probeColumn('whatsapp_config', 'provider'),
         probeColumn('whatsapp_config', 'enforce_24h_window'),
@@ -1441,6 +1559,8 @@ function createRestProbe(supabaseUrl, serviceKey, fetchImpl, timeoutMs) {
         probeColumn('whatsapp_sessions', 'provider'),
         probeColumn('message_templates', 'source'),
         probeColumn('message_templates', 'status'),
+        probeColumn('contacts', 'wa_user_id'),
+        probeColumn('contacts', 'wa_parent_user_id'),
       ]);
       const probes = {
         configProvider,
@@ -1450,6 +1570,8 @@ function createRestProbe(supabaseUrl, serviceKey, fetchImpl, timeoutMs) {
         sessionProvider,
         templateSource,
         templateStatus,
+        contactWaUserId,
+        contactWaParentUserId,
       };
       const errored = Object.entries(probes).filter(
         ([, probe]) => probe.state === 'error'
@@ -1472,6 +1594,8 @@ function createRestProbe(supabaseUrl, serviceKey, fetchImpl, timeoutMs) {
           sessionProvider: { exists: sessionProvider.state === 'present' },
           templateSource: { exists: templateSource.state === 'present' },
           templateStatus: { exists: templateStatus.state === 'present' },
+          contactWaUserId: { exists: contactWaUserId.state === 'present' },
+          contactWaParentUserId: { exists: contactWaParentUserId.state === 'present' },
         },
       };
     },
@@ -1503,6 +1627,7 @@ function createRestProbe(supabaseUrl, serviceKey, fetchImpl, timeoutMs) {
             tables: true,
             rpcs: false,
             constraints: false,
+            indexes: false,
           },
           skipped,
           results,
@@ -1872,7 +1997,7 @@ export async function runVerification(input = {}) {
         : 'Set SUPABASE_DB_URL (direct Postgres) or NEXT_PUBLIC_SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY for schema checks.';
       push(
         'db.schema_columns',
-        'WhatsApp schema columns (migrations 079/080/094)',
+        'WhatsApp schema columns (migrations 079/080/094/097)',
         status,
         detail,
         hint
@@ -1887,7 +2012,7 @@ export async function runVerification(input = {}) {
       push('db.migrations', migrationTitle, status, detail, hint);
       push(
         'db.feature_schema',
-        'Feature schema (guardrails, identity, reliability, cancellation)',
+        'Feature schema (guardrails, identity, reliability, broadcast inbox, cache, indexes)',
         status,
         detail,
         hint
@@ -1906,7 +2031,7 @@ export async function runVerification(input = {}) {
         if (!result.ok) {
           push(
             'db.schema_columns',
-            'WhatsApp schema columns (migrations 079/080/094)',
+            'WhatsApp schema columns (migrations 079/080/094/097)',
             'fail',
             `could not inspect columns: ${result.error}`,
             'Check the database credentials / connection.'
@@ -1920,6 +2045,8 @@ export async function runVerification(input = {}) {
             sessionProvider,
             templateSource,
             templateStatus,
+            contactWaUserId,
+            contactWaParentUserId,
           } = result.columns;
           const cleanDefault = (value) =>
             String(value)
@@ -1935,10 +2062,28 @@ export async function runVerification(input = {}) {
           if (messagesProvider?.exists) stale.push('messages.provider');
           if (sessionProvider?.exists) stale.push('whatsapp_sessions.provider');
           if (templateSource?.exists) stale.push('message_templates.source');
+          const staleRemoval = [];
+          if (
+            configProvider?.exists ||
+            messagesProvider?.exists ||
+            sessionProvider?.exists ||
+            templateSource?.exists
+          ) {
+            staleRemoval.push(
+              '094_whatsapp_cloud_api_removal.sql (drops Meta/provider/source columns)'
+            );
+          }
+          if (contactWaUserId?.exists) stale.push('contacts.wa_user_id');
+          if (contactWaParentUserId?.exists) stale.push('contacts.wa_parent_user_id');
+          if (contactWaUserId?.exists || contactWaParentUserId?.exists) {
+            staleRemoval.push(
+              '097_remove_legacy_bsuid.sql (drops contacts.wa_user_id/wa_parent_user_id)'
+            );
+          }
           if (missing.length > 0) {
             push(
               'db.schema_columns',
-              'WhatsApp schema columns (migrations 079/080/094)',
+              'WhatsApp schema columns (migrations 079/080/094/097)',
               'fail',
               `missing column(s): ${missing.join(', ')}`,
               'Apply migrations 079_whatsapp_templates_local.sql and 080_messages_provider_key.sql.'
@@ -1946,10 +2091,10 @@ export async function runVerification(input = {}) {
           } else if (stale.length > 0) {
             push(
               'db.schema_columns',
-              'WhatsApp schema columns (migrations 079/080/094)',
+              'WhatsApp schema columns (migrations 079/080/094/097)',
               'fail',
               `stale column(s) still present: ${stale.join(', ')}`,
-              'Apply 094_whatsapp_cloud_api_removal.sql (drops Meta/provider/source columns).'
+              `Apply ${staleRemoval.join(' and ')}.`
             );
           } else {
             const guardrailDefault = enforce24hWindow?.defaultValue
@@ -1961,9 +2106,9 @@ export async function runVerification(input = {}) {
             const statusBad = statusDefault && statusDefault !== 'APPROVED';
             push(
               'db.schema_columns',
-              'WhatsApp schema columns (migrations 079/080/094)',
+              'WhatsApp schema columns (migrations 079/080/094/097)',
               statusBad ? 'fail' : 'pass',
-              `whatsapp_config.enforce_24h_window${guardrailDefault}, messages.whatsapp_message_key present; Meta/provider/source columns absent${
+              `whatsapp_config.enforce_24h_window${guardrailDefault}, messages.whatsapp_message_key present; Meta/provider/source/BSUID columns absent${
                 statusBad
                   ? `; message_templates.status default ${statusDefault} (expected APPROVED)`
                   : ''
@@ -1977,7 +2122,7 @@ export async function runVerification(input = {}) {
       } catch (err) {
         push(
           'db.schema_columns',
-          'WhatsApp schema columns (migrations 079/080/094)',
+          'WhatsApp schema columns (migrations 079/080/094/097)',
           'fail',
           `could not inspect columns: ${errorMessage(err)}`
         );
@@ -2155,7 +2300,7 @@ export async function runVerification(input = {}) {
         if (!result.ok) {
           push(
             'db.feature_schema',
-            'Feature schema (guardrails, identity, reliability, cancellation)',
+            'Feature schema (guardrails, identity, reliability, broadcast inbox, cache, indexes)',
             'fail',
             `could not inspect feature schema: ${result.error}`,
             'Check the database credentials / connection.'
@@ -2179,10 +2324,17 @@ export async function runVerification(input = {}) {
             if (skippedConstraints > 0)
               notes.push(`${skippedConstraints} constraint probe(s) need direct Postgres`);
           }
+          if (!result.probed.indexes) {
+            const skippedIndexes = FEATURE_SCHEMA_PROBES.filter(
+              (p) => p.kind === 'index' && !(p.key in result.results)
+            ).length;
+            if (skippedIndexes > 0)
+              notes.push(`${skippedIndexes} index probe(s) need direct Postgres`);
+          }
           if (missing.length > 0) {
             push(
               'db.feature_schema',
-              'Feature schema (guardrails, identity, reliability, cancellation)',
+              'Feature schema (guardrails, identity, reliability, broadcast inbox, cache, indexes)',
               'fail',
               `missing: ${missing
                 .map(
@@ -2196,7 +2348,7 @@ export async function runVerification(input = {}) {
             const checked = Object.keys(result.results).length;
             push(
               'db.feature_schema',
-              'Feature schema (guardrails, identity, reliability, cancellation)',
+              'Feature schema (guardrails, identity, reliability, broadcast inbox, cache, indexes)',
               'pass',
               `${checked}/${FEATURE_SCHEMA_PROBES.length} feature schema probe(s) present${
                 notes.length ? `; ${notes.join('; ')}` : ''
@@ -2207,7 +2359,7 @@ export async function runVerification(input = {}) {
       } catch (err) {
         push(
           'db.feature_schema',
-          'Feature schema (guardrails, identity, reliability, cancellation)',
+          'Feature schema (guardrails, identity, reliability, broadcast inbox, cache, indexes)',
           'fail',
           `could not inspect feature schema: ${errorMessage(err)}`
         );

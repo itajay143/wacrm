@@ -793,7 +793,9 @@ above.
 ## Manual verification checklist (live deployment)
 
 These require a deployed worker, a Supabase project with migrations
-applied and a real WhatsApp number; they are not covered by CI.
+applied and a real WhatsApp number; they are not covered by CI. The
+[verification guide](whatsapp-web-baileys-verification.md#4-exact-manual-steps-for-a-live-deployment)
+lists the exact prerequisites, commands and expected harness output.
 
 1. **Boot** — `docker compose --env-file .env.local up --build -d app
    worker` (the worker is in the opt-in `whatsapp-web` profile; plain
@@ -875,7 +877,9 @@ applied and a real WhatsApp number; they are not covered by CI.
   with `npm run bench` / `npm run bench:db`.
 - **Live verification harness:** `npm run verify:whatsapp-web` checks
   app/worker health, endpoint guards, final schema facts for migrations
-  `075`–`094`, recovery state, per-account session status and an
+  `075`–`098` (39 feature schema probes, including the `095` broadcast
+  inbox links, `096` cache metadata/caps, `097` BSUID removal and `098`
+  pagination indexes), recovery state, per-account session status and an
   optional guarded API v1 smoke send. See
   [docs/whatsapp-web-baileys-verification.md](./whatsapp-web-baileys-verification.md)
   for the harness options and coverage. The project-wide feature

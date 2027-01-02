@@ -87,8 +87,11 @@ commands and current results.
 1. Back up the database (and treat `whatsapp_auth*` backups as
    secrets).
 2. Apply pending migrations in numeric order; the final schema is
-   migrations `001`–`089` plus `092`–`094` (90 files). Migration `094`
-   is idempotent and consolidates the Cloud API removal.
+   migrations `001`–`089` plus `092`–`098` (94 files). Migration `094`
+   is idempotent and consolidates the Cloud API removal; `095` adds
+   broadcast inbox message rows, `096` protocol-cache retention, `097`
+   removes the legacy BSUID columns/alias kind and `098` the ordered
+   pagination indexes.
 3. Configure `WHATSAPP_WORKER_SECRET`, `SUPABASE_DB_URL` (or
    `ENCRYPTION_KEY` fallback), `WHATSAPP_WORKER_URL` /
    `WHATSAPP_APP_URL`, and bring up `app` + `worker` (Compose profile
@@ -112,56 +115,58 @@ states during the first sends/broadcasts.
 ## 3. Soak checklist
 
 Run these against the test number before switching customer accounts.
-Items marked Auto are covered by tests or `verify:whatsapp-web`;
-Manual items need a real phone and deployed worker.
+**Auto** items are covered by the automated suite (`npm test`), the CI
+SQL checks (`supabase/ci/*.sql`), the build or `verify:whatsapp-web`;
+**Manual** items need a real phone and a deployed worker (see the
+[exact manual steps](whatsapp-web-baileys-verification.md#4-exact-manual-steps-for-a-live-deployment)).
 
 | # | Check | How |
 | --- | --- | --- |
-| S1 | Worker boots with valid auth store and no secrets/QR in logs | Manual + `worker.health` |
-| S2 | Internal worker auth rejects missing/bad secret | Auto (`app.guards`) + Manual |
-| S3 | QR pairing reaches `connected` without persisting QR | Manual + `db.schema_columns` |
-| S4 | Inbound text resolves contact/conversation and unread | Manual + tests |
-| S5 | Outbound text stores `whatsapp_message_key` | Auto + Manual |
-| S6 | Quoted reply uses stored key | Auto + Manual |
-| S7 | Inbound image/document/audio persists to `chat-media` | Auto + Manual |
-| S8 | Outbound media send | Auto + Manual |
-| S9 | Local template create/edit/delete (no approval step) | Auto + Manual |
-| S10 | Template send renders header/body/footer/buttons | Auto + Manual |
-| S11 | Native reply buttons/list and numbered fallback | Auto + Manual |
-| S12 | Broadcast enqueue (`202`), worker dispatch, recipient counts | Auto + Manual |
-| S13 | Broadcast cancel and resume scopes (`pending`/`failed`/`all`) | Auto + Manual |
-| S14 | 24-hour guardrail enforced and per-account toggle works | Auto + Manual |
-| S15 | Reactions inbound/outbound and pending-reaction sweep | Auto + Manual |
-| S16 | Status receipts advance sending → sent → delivered → read | Auto + Manual |
-| S17 | Contact identity merge (phone ↔ LID) preserves threads | Auto + DB drill |
-| S18 | Restart resumes session without new QR | Manual |
-| S19 | Graceful stop releases lease; crash recovers after TTL | Auto + Manual |
-| S20 | Conflict (440) stops duplicate socket | Auto + Manual |
-| S21 | Logout clears auth state and prompts new QR | Auto + Manual |
-| S22 | Embedded worker mode (single replica) | Auto + Manual |
-| S23 | Public API text/template/interactive sends | Auto + Manual |
-| S24 | MCP tools (send_message, send_broadcast, cancel_broadcast) | Auto + Manual |
-| S25 | Outbound webhooks deliver and retry | Auto + Manual |
-| S26 | Flows collect_input/interactive replies | Auto + Manual |
-| S27 | Automations wait_for_reply and template sends | Auto + Manual |
-| S28 | AI auto-reply and handoff | Auto + Manual |
-| S29 | Durable inbound events retry/dead-letter | Auto + DB drill |
-| S30 | Message cache resolves quotes after worker restart | Auto + DB drill |
-| S31 | Pending reactions reconcile on target arrival | Auto + DB drill |
-| S32 | Multi-part template ids resolve status/reactions | Auto + Manual |
-| S33 | Worker pacer honours rate/burst and retries backoff | Auto |
-| S34 | Queue lease renewal and defer on not-connected | Auto + DB drill |
-| S35 | App/worker build and bundle (`worker:build`) | Auto |
-| S36 | Migration replay 001→094 + CI SQL checks | Auto |
-| S37 | `verify:whatsapp-web` read-only pass | Auto |
-| S38 | `verify:whatsapp-web --smoke` send + receipt + reply | Manual |
+| S1 | Worker boots with a valid auth store and no secret/QR in logs | Auto (`worker/logger.test.ts`, `runtime.test.ts`, `config.test.ts`) + Manual `worker.health` |
+| S2 | Internal worker auth rejects missing/bad secret | Auto (`worker/internal-server.test.ts`, `internal/whatsapp/events/route.test.ts`, harness `app.guards`) |
+| S3 | QR pairing reaches `connected` without persisting the QR | Manual + harness `accounts.sessions`; Auto (`qr.test.ts`, `session.test.ts`) |
+| S4 | Inbound text resolves contact/conversation and bumps unread | Auto (`inbound-pipeline.test.ts`, `worker/integration.test.ts`) + Manual |
+| S5 | Outbound text stores `whatsapp_message_key` | Auto (`send-message.baileys.test.ts`) + Manual/harness `smoke.persistence` |
+| S6 | Quoted reply uses the stored key | Auto (`send-message.baileys.test.ts`, `message-keys.test.ts`) + Manual |
+| S7 | Inbound image/document/audio persists to `chat-media` | Auto (`worker/media.test.ts`, `baileys-media.test.ts`) + Manual |
+| S8 | Outbound media send (image/video/audio/document) | Auto (`transport-baileys.test.ts`, `session.test.ts`) + Manual |
+| S9 | Local template create/edit/delete (no approval step) | Auto (`templates/local-mode.test.ts`, `templates/submit/route.test.ts`, `templates/[id]/route.test.ts`) + Manual |
+| S10 | Template send renders header/body/footer/buttons | Auto (`template-render.test.ts`, `template-body.test.ts`) + Manual |
+| S11 | Native reply buttons/list and numbered-text fallback | Auto (`baileys-interactive.test.ts`, `session.test.ts`) + Manual |
+| S12 | Broadcast enqueue (`202`), worker dispatch, recipient counts and inbox message rows | Auto (`broadcast-queue.test.ts`, `broadcast-message.test.ts`, `outbound-queue.test.ts`) + Manual |
+| S13 | Broadcast cancel and resume scopes (`pending`/`failed`/`all`) | Auto (`broadcast-cancel.test.ts`, `broadcast-resume.test.ts`, `broadcast/**/route.test.ts`) + Manual |
+| S14 | 24-hour guardrail enforced and per-account toggle works | Auto (`session-window.test.ts`, `send-message.test.ts`, `config/route.test.ts`, `use-window-guardrail.test.tsx`) + Manual |
+| S15 | Reactions inbound/outbound and pending-reaction sweep | Auto (`reactions.test.ts`, `session.test.ts`, `react/route.test.ts`) + Manual |
+| S16 | Status receipts advance sending → sent → delivered → read | Auto (`baileys-status.test.ts`, `message-status-sync.test.ts`, `broadcast-recipient-webhook.test.ts`) + Manual |
+| S17 | Contact identity merge (phone ↔ LID) preserves threads; BSUID columns/alias kind removed | Auto (`inbound-pipeline-identity*.test.ts`, `identity.test.ts`) + CI SQL (`verify-schema.sql`, `cross-account-links-checks.sql`) |
+| S18 | Restart resumes the session without a new QR | Manual + Auto (`session-manager.test.ts`, `session.test.ts`) |
+| S19 | Graceful stop releases the lease; crash recovers after TTL; spool replays | Auto (`durable-event-sink.test.ts`, `event-spool.test.ts`, `session-manager.test.ts`) + Manual |
+| S20 | Conflict (440) stops the duplicate socket | Auto (`session.test.ts`, `session-manager.test.ts`) + Manual |
+| S21 | Logout clears auth state and prompts a new QR | Auto (`session.test.ts`, `session-routes.test.ts`) + Manual |
+| S22 | Embedded worker mode (single replica) | Auto (`embedded.test.ts`, `runtime.test.ts`) + Manual |
+| S23 | Public API text/template/interactive sends | Auto (`baileys-send.test.ts`, `v1/messages/route.test.ts`, `malformed-ids.test.ts`) + Manual |
+| S24 | MCP tools (`send_message`, `send_broadcast`, `cancel_broadcast`) | Auto (`mcp-server-contract.test.ts`, `mcp-server` typecheck) + Manual |
+| S25 | Outbound webhooks deliver and retry (SSRF-guarded) | Auto (`src/lib/webhooks/*.test.ts`) + Manual |
+| S26 | Flows collect_input/interactive replies; handoff pauses AI | Auto (`flows/engine.test.ts`, `flow-editor-state.test.ts`, `inbound-pipeline.test.ts`) + Manual |
+| S27 | Automations wait_for_reply and template sends | Auto (`automations/engine.test.ts`, `engine-send.baileys.test.ts`) + Manual |
+| S28 | AI auto-reply and handoff | Auto (`ai/auto-reply.test.ts`, `ai/auto-reply.baileys.test.ts`, `ai/autoreply/[conversationId]/route.test.ts`) + Manual |
+| S29 | Durable inbound events retry/dead-letter and spool backpressure | Auto (`durable-event-sink.test.ts`, `event-spool.test.ts`, CI SQL `automation-loops-checks.sql`, `verify-schema.sql`) |
+| S30 | Message cache resolves quotes after worker restart (sliding TTL, write-time caps) | Auto (`message-cache.test.ts`, `session.test.ts`, CI SQL `message-cache-checks.sql`) |
+| S31 | Pending reactions reconcile on target arrival | Auto (`reactions.test.ts`, `runtime.test.ts`, `session.test.ts`) |
+| S32 | Multi-part template ids resolve status/reactions (including broadcast rows) | Auto (`broadcast-message.test.ts`, `broadcast-recipient-webhook.test.ts`, `message-keys.test.ts`) + Manual |
+| S33 | Worker pacer honours rate/burst and retries backoff | Auto (`pacer.test.ts`, `outbound-queue.test.ts`) |
+| S34 | Queue lease renewal and defer on not-connected (stalled-row warning) | Auto (`outbound-queue.test.ts`, CI SQL `automation-loops-checks.sql`) |
+| S35 | App/worker build and bundle (`worker:build`, < 250,000 B) | Auto (`scripts/build-worker.test.ts`, `scripts/deploy-config.test.ts`) |
+| S36 | Migration replay 001→098 (94 files) + CI SQL checks | Auto (clean PostgreSQL 16 replay + `supabase/ci/*.sql` + `094`–`098` idempotent rerun) |
+| S37 | `verify:whatsapp-web` read-only pass | Auto (`scripts/verify-whatsapp-web.test.ts`); the live run needs a deployed stack |
+| S38 | `verify:whatsapp-web --smoke` send + receipt + reply | Manual (live test phone, API key, open 24-hour window) |
 | S39 | Backup/restore drill with auth state | Manual |
-| S40 | Session status polling rate limit | Auto |
-| S41 | Admin-only session/config actions | Auto |
-| S42 | Removed Cloud API routes return 404/401 as expected | Auto (`app.guards`) |
-| S43 | Health payload includes session/queue info, no provider/secret | Auto |
-| S44 | Dashboard setup connectivity reads `whatsapp_sessions` | Auto + DB drill |
-| S45 | Broadcast cancellation dashboard/API/MCP consistency | Auto + Manual |
+| S40 | Session status polling rate limit | Auto (`session/status/route.test.ts`, `rate-limit.test.ts`, `use-whatsapp-session.test.tsx`) |
+| S41 | Admin-only session/config actions | Auto (`session-routes.test.ts`, `config/route.test.ts`) |
+| S42 | Removed Cloud API routes are gone and unauthenticated endpoints are rejected | Auto (harness `app.guards`, build route manifest check, integration-audit static checks) |
+| S43 | Health payload includes session/queue/cache/spool info and no secret | Auto (`health/route.test.ts`, `worker/internal-server.test.ts`, `worker/logger.test.ts`) |
+| S44 | Dashboard setup connectivity reads `whatsapp_sessions` | Auto (`migration-092.test.ts`, `dashboard/page.test.tsx`, CI SQL `verify-schema.sql`) |
+| S45 | Broadcast cancellation consistency across dashboard, API and MCP | Auto (`broadcast-cancel.test.ts`, `v1/broadcasts/[id]/cancel/route.test.ts`, `mcp-server-contract.test.ts`) + Manual |
 
 ## 4. Monitoring queries
 

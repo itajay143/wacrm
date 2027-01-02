@@ -971,6 +971,41 @@ describe('SessionManager heartbeat and shutdown', () => {
     await ctx.manager.stopAll()
   })
 
+  it('does not overlap lease renewals while a previous renewal is in flight', async () => {
+    vi.useFakeTimers()
+    const pending: Array<() => void> = []
+    let renewCalls = 0
+    const ctx = setup({
+      rpc: (name) => {
+        if (name === 'claim_whatsapp_session') return { data: true }
+        if (name === 'renew_whatsapp_session_lease') {
+          renewCalls += 1
+          if (renewCalls === 1) {
+            return new Promise((resolve) => {
+              pending.push(() => resolve({ data: true }))
+            })
+          }
+          return { data: true }
+        }
+        return { data: null }
+      },
+    })
+    await ctx.manager.connect('acc-1')
+    ctx.manager.startHeartbeat()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(renewCalls).toBe(1)
+    // Two more heartbeat ticks while the first renewal is still pending:
+    // no stacked renewal calls.
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(renewCalls).toBe(1)
+    pending[0]()
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(renewCalls).toBe(2)
+    expect(ctx.manager.sessionCount()).toBe(1)
+    await ctx.manager.stopAll()
+  })
+
   it('keeps sessions alive while the lease renews', async () => {
     vi.useFakeTimers()
     let renewals = 0

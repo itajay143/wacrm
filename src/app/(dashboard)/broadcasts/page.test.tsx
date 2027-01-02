@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { act, fireEvent, renderWithIntl, screen, waitFor } from '@/test/dom'
-import { createSupabaseMock, type QueryCall } from '@/test/supabase-mock'
+import { createSupabaseMock, hasOp, type QueryCall } from '@/test/supabase-mock'
 import type { Broadcast } from '@/types'
 import BroadcastsPage from './page'
 
@@ -16,6 +16,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: mocks.push }),
 }))
 vi.mock('@/hooks/use-can', () => ({ useCan: () => true }))
+vi.mock('@/hooks/use-auth', () => ({ useAuth: () => ({ accountId: 'acct-1' }) }))
 
 function broadcast(overrides: Partial<Broadcast> = {}): Broadcast {
   return {
@@ -67,7 +68,7 @@ afterEach(() => {
 
 describe('BroadcastsPage', () => {
   it('loads broadcasts and renders name, template, recipients, status and rates', async () => {
-    setup({
+    const { supabase } = setup({
       rows: [
         broadcast(),
         broadcast({
@@ -92,6 +93,12 @@ describe('BroadcastsPage', () => {
     expect(screen.getByText('Draft')).toBeTruthy()
     // Zero recipients never divides by zero.
     expect(screen.getAllByText('0%')).toHaveLength(2)
+    // Explicit account filter keeps the list query sargable under RLS.
+    expect(
+      supabase.calls.some(
+        (call) => call.table === 'broadcasts' && hasOp(call, 'eq', 'account_id', 'acct-1'),
+      ),
+    ).toBe(true)
   })
 
   it('navigates to a broadcast detail when its row is clicked', async () => {
@@ -252,6 +259,7 @@ describe('BroadcastsPage polling', () => {
       if (calls === 2) {
         const chain: Record<string, unknown> = {}
         chain.select = () => chain
+        chain.eq = () => chain
         chain.order = () => chain
         chain.then = (onFulfilled: (value: unknown) => unknown) =>
           new Promise<void>((resolve) => {

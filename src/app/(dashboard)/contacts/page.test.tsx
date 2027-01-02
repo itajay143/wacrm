@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/supabase/client', () => ({ createClient: mocks.createClient }))
 vi.mock('@/hooks/use-can', () => ({ useCan: () => true }))
+vi.mock('@/hooks/use-auth', () => ({ useAuth: () => ({ accountId: 'acct-1' }) }))
 vi.mock('sonner', () => ({
   toast: { success: mocks.toastSuccess, error: mocks.toastError },
 }))
@@ -160,7 +161,7 @@ afterEach(() => {
 
 describe('ContactsPage', () => {
   it('renders rows with display-safe names, handles and unnamed fallbacks', async () => {
-    setup()
+    const { supabase } = setup()
     renderWithIntl(<ContactsPage />)
 
     expect(await screen.findByText('Ada Lovelace')).toBeTruthy()
@@ -180,6 +181,11 @@ describe('ContactsPage', () => {
     ).toBeTruthy()
     expect(screen.getByRole('checkbox', { name: 'Select @sweta_wa' })).toBeTruthy()
     expect(screen.getByRole('checkbox', { name: 'Select +15550003333' })).toBeTruthy()
+
+    // The list query carries the explicit account filter so Postgres can
+    // use the ordered (account_id, created_at DESC, id DESC) index.
+    const listCall = supabase.calls.find((call) => call.table === 'contacts')
+    expect(hasOp(listCall!, 'eq', 'account_id', 'acct-1')).toBe(true)
   })
 
   it('exposes accessible names for search, row actions and pagination', async () => {

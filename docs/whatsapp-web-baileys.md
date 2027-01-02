@@ -122,6 +122,13 @@ replica only** (with a startup warning and a DB lease).
     the `put_whatsapp_message_cache` security-definer RPC (service_role
     only) that upserts one row and prunes that account's expired rows
     and rows beyond the row/byte caps in the same call. Idempotent.
+  - `097_remove_legacy_bsuid.sql` — Phase 22.3 contact identity: drops
+    the obsolete Meta BSUID columns/index, alias kind and helper
+    branches. Idempotent.
+  - `098_performance_indexes.sql` — Phase 23.4: ordered-pagination
+    composite indexes for messages, conversations, contacts and
+    broadcasts, and drops three superseded indexes. Idempotent; see
+    [performance.md](./performance.md).
   All migrations are verified by replaying every file on a clean
   Postgres 16 database and by the `supabase/ci/*.sql` checks.
 - **Shared inbound pipeline** — `src/lib/whatsapp/inbound-pipeline.ts`
@@ -862,7 +869,10 @@ applied and a real WhatsApp number; they are not covered by CI.
   typecheck`, `npm run lint`, `npm run build`, `npm run worker:build`
   (the esbuild worker bundle), the CI **Dependency audit (production)**
   job (root app + `mcp-server`), and the `supabase/ci/*.sql` checks run
-  by the Migrations workflow.
+  by the Migrations workflow. Local performance benchmarks (worker
+  bundle/startup/memory, worker microbenchmarks, Postgres plans, route
+  payloads) are documented in [performance.md](./performance.md) and run
+  with `npm run bench` / `npm run bench:db`.
 - **Live verification harness:** `npm run verify:whatsapp-web` checks
   app/worker health, endpoint guards, final schema facts for migrations
   `075`–`094`, recovery state, per-account session status and an

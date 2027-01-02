@@ -183,6 +183,10 @@ export default function ContactsPage() {
         .select('*', { count: 'exact' })
         .order('created_at', { ascending: false })
         .range(from, to);
+      // Explicit account filter lets Postgres use the ordered
+      // (account_id, created_at DESC, id DESC) index instead of scanning
+      // every tenant's rows through the RLS predicate and sorting.
+      if (accountId) query = query.eq('account_id', accountId);
 
       const searchFilter = contactSearchFilter(term, { includeEmail: true });
       const aliasIds =

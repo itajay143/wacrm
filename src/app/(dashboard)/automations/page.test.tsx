@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { fireEvent, renderWithIntl, screen, waitFor } from '@/test/dom'
-import { createSupabaseMock, type QueryCall } from '@/test/supabase-mock'
+import { createSupabaseMock, hasOp, type QueryCall } from '@/test/supabase-mock'
 import type { Automation } from '@/types'
 import AutomationsPage from './page'
 
@@ -18,6 +18,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: mocks.push }),
 }))
 vi.mock('@/hooks/use-can', () => ({ useCan: () => true }))
+vi.mock('@/hooks/use-auth', () => ({ useAuth: () => ({ accountId: 'acct-1' }) }))
 vi.mock('sonner', () => ({
   toast: { success: mocks.toastSuccess, error: mocks.toastError },
 }))
@@ -87,7 +88,7 @@ afterEach(() => {
 
 describe('AutomationsPage', () => {
   it('loads automations with trigger labels, run counts and last-run text', async () => {
-    setup({
+    const { supabase } = setup({
       rows: [
         automation(),
         automation({
@@ -106,6 +107,9 @@ describe('AutomationsPage', () => {
     expect(screen.getByText('Greets new contacts')).toBeTruthy()
     expect(screen.getByText('New Message Received')).toBeTruthy()
     expect(screen.getByText('1 run')).toBeTruthy()
+    expect(
+      supabase.calls.some((call) => call.table === 'automations' && hasOp(call, 'eq', 'account_id', 'acct-1'))
+    ).toBe(true)
     expect(screen.getAllByText('last never')).toHaveLength(2)
     expect(screen.getByText('Tag follow-up')).toBeTruthy()
     expect(screen.getByText('Tag Added')).toBeTruthy()

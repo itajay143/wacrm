@@ -182,9 +182,25 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps): WorkerRuntime {
   let stopped = false
   let cacheCleanupTimer: ReturnType<typeof setInterval> | null = null
   let reactionSweepTimer: ReturnType<typeof setInterval> | null = null
+  let cacheCleanupInFlight = false
+  let reactionSweepInFlight = false
   let lastReactionSweep: WorkerPendingReactionStats | null = null
 
+  async function runCacheCleanup(): Promise<void> {
+    // The cleanup RPC can take longer than the sweep interval on a large
+    // cache; never stack a second pass on top of an in-flight one.
+    if (cacheCleanupInFlight) return
+    cacheCleanupInFlight = true
+    try {
+      await messageCache.cleanup()
+    } finally {
+      cacheCleanupInFlight = false
+    }
+  }
+
   async function runReactionSweep(): Promise<void> {
+    if (reactionSweepInFlight) return
+    reactionSweepInFlight = true
     try {
       const result = await sweepPendingReactions(supabase, { now: deps.now })
       lastReactionSweep = {
@@ -202,6 +218,8 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps): WorkerRuntime {
       logger.warn('pending reaction sweep failed', {
         error: err instanceof Error ? err.message : String(err),
       })
+    } finally {
+      reactionSweepInFlight = false
     }
   }
 
@@ -229,14 +247,14 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps): WorkerRuntime {
       outboundQueue.start()
       manager.startHeartbeat()
       cacheCleanupTimer = setInterval(() => {
-        void messageCache.cleanup()
+        void runCacheCleanup()
       }, config.messageCacheCleanupIntervalMs)
       unrefTimer(cacheCleanupTimer)
       reactionSweepTimer = setInterval(() => {
         void runReactionSweep()
       }, config.pendingReactionSweepIntervalMs)
       unrefTimer(reactionSweepTimer)
-      void messageCache.cleanup()
+      void runCacheCleanup()
       void runReactionSweep()
       logger.info('worker started', {
         workerId: config.workerId,

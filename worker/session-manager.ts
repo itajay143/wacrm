@@ -174,6 +174,7 @@ export class SessionManager {
   private heartbeat: ReturnType<typeof setInterval> | null = null
   private reconcileTimer: ReturnType<typeof setInterval> | null = null
   private reconciling = false
+  private renewing = false
   private shuttingDown = false
 
   constructor(deps: SessionManagerDeps) {
@@ -1294,48 +1295,57 @@ export class SessionManager {
   }
 
   private async renewLeases(): Promise<void> {
-    for (const accountId of [...this.ownedLeases]) {
-      try {
-        const session = this.sessions.get(accountId)
-        if (session && isTerminalSessionStatus(session.getStatus())) {
-          this.logger.info('releasing lease for terminal session', {
-            accountId,
-            status: session.getStatus(),
-          })
-          this.sessions.delete(accountId)
-          await session.stop().catch(() => undefined)
-          await this.releaseLease(accountId)
-          continue
-        }
-        const { data, error } = await this.supabase.rpc(
-          'renew_whatsapp_session_lease',
-          {
-            p_account_id: accountId,
-            p_owner: this.config.workerId,
-            p_lease_seconds: this.leaseSeconds,
-          }
-        )
-        if (error) {
-          this.logger.warn('renewing session lease failed', {
-            accountId,
-            error: error.message,
-          })
-          continue
-        }
-        if (data === false) {
-          this.logger.warn('session lease lost to another worker; stopping local session', {
-            accountId,
-          })
-          this.ownedLeases.delete(accountId)
-          const lostSession = this.sessions.get(accountId)
-          if (lostSession) {
+    // A slow renewal RPC must never stack behind the heartbeat interval:
+    // two concurrent passes would race the same lease rows and double the
+    // per-account query load.
+    if (this.renewing || this.shuttingDown) return
+    this.renewing = true
+    try {
+      for (const accountId of [...this.ownedLeases]) {
+        try {
+          const session = this.sessions.get(accountId)
+          if (session && isTerminalSessionStatus(session.getStatus())) {
+            this.logger.info('releasing lease for terminal session', {
+              accountId,
+              status: session.getStatus(),
+            })
             this.sessions.delete(accountId)
-            await lostSession.stop().catch(() => undefined)
+            await session.stop().catch(() => undefined)
+            await this.releaseLease(accountId)
+            continue
           }
+          const { data, error } = await this.supabase.rpc(
+            'renew_whatsapp_session_lease',
+            {
+              p_account_id: accountId,
+              p_owner: this.config.workerId,
+              p_lease_seconds: this.leaseSeconds,
+            }
+          )
+          if (error) {
+            this.logger.warn('renewing session lease failed', {
+              accountId,
+              error: error.message,
+            })
+            continue
+          }
+          if (data === false) {
+            this.logger.warn('session lease lost to another worker; stopping local session', {
+              accountId,
+            })
+            this.ownedLeases.delete(accountId)
+            const lostSession = this.sessions.get(accountId)
+            if (lostSession) {
+              this.sessions.delete(accountId)
+              await lostSession.stop().catch(() => undefined)
+            }
+          }
+        } catch (err) {
+          this.logger.warn('renewing session lease threw', { accountId, error: err })
         }
-      } catch (err) {
-        this.logger.warn('renewing session lease threw', { accountId, error: err })
       }
+    } finally {
+      this.renewing = false
     }
   }
 

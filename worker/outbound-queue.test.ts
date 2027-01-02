@@ -475,6 +475,53 @@ describe('OutboundQueueConsumer lease and tenant safety', () => {
     vi.useRealTimers()
   })
 
+  it('does not overlap lease renewals for the same row when a renewal is slow', async () => {
+    vi.useFakeTimers()
+    const pendingRenewals: Array<() => void> = []
+    let renewCalls = 0
+    const ctx = setup({
+      rows: [queueRow()],
+      leaseSeconds: 60,
+      rpc: (name) => {
+        if (name === 'claim_whatsapp_outbound_queue') return { data: [queueRow()] }
+        if (name === 'renew_whatsapp_outbound_queue_lease') {
+          renewCalls += 1
+          if (renewCalls === 1) {
+            return new Promise((resolve) => {
+              pendingRenewals.push(() => resolve({ data: true }))
+            })
+          }
+          return { data: true }
+        }
+        return { data: null }
+      },
+    })
+    let resolveSend!: (value: WorkerSendResult) => void
+    ctx.manager.send.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSend = resolve
+        })
+    )
+    const poll = ctx.consumer.pollOnce()
+    // Renewal interval is leaseSeconds / 3 = 20 s.
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(renewCalls).toBe(1)
+    await vi.advanceTimersByTimeAsync(40_000)
+    expect(renewCalls).toBe(1)
+    pendingRenewals[0]()
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(renewCalls).toBe(2)
+    resolveSend({
+      providerMessageId: 'OUT-1',
+      key: { remoteJid: '15551230000@s.whatsapp.net', id: 'OUT-1', fromMe: true },
+      timestamp: 1_700_000_200,
+    })
+    await poll
+    vi.useRealTimers()
+  })
+
   it('renews leases for every claimed row while an earlier row is still in flight', async () => {
     vi.useFakeTimers()
     const rows = [

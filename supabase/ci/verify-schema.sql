@@ -1174,6 +1174,22 @@ BEGIN
       'put_whatsapp_message_cache definer/grant settings are wrong — migration 096';
   END IF;
 
+  -- 098: ordered-pagination composite indexes exist; superseded ones are gone.
+  IF to_regclass('public.idx_messages_conversation_created_id') IS NULL
+     OR to_regclass('public.idx_conversations_account_created_id') IS NULL
+     OR to_regclass('public.idx_contacts_account_created_id') IS NULL
+     OR to_regclass('public.idx_broadcasts_account_created_id') IS NULL THEN
+    RAISE EXCEPTION
+      'performance indexes missing — migration 098 did not apply';
+  END IF;
+  IF to_regclass('public.idx_messages_conversation') IS NOT NULL
+     OR to_regclass('public.idx_messages_conversation_created') IS NOT NULL
+     OR to_regclass('public.idx_conversations_account_created') IS NOT NULL
+     OR to_regclass('public.idx_conversations_account_last_message') IS NOT NULL THEN
+    RAISE EXCEPTION
+      'superseded indexes still exist — migration 098 did not apply';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

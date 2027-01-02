@@ -170,6 +170,81 @@ describe('createWorkerRuntime', () => {
     await runtime.stop()
   })
 
+  it('does not overlap cache cleanup or reaction sweeps when a pass is slow', async () => {
+    vi.useFakeTimers()
+    let cleanupCalls = 0
+    let sweepCalls = 0
+    const pendingCleanups: Array<() => void> = []
+    const pendingSweeps: Array<() => void> = []
+    const db = createFakeSupabase({
+      rpc: (name) => {
+        if (name === 'cleanup_whatsapp_message_cache') {
+          cleanupCalls += 1
+          return new Promise((resolve) => {
+            pendingCleanups.push(() => resolve({ data: 0 }))
+          })
+        }
+        return { data: null }
+      },
+    })
+    const originalFrom = db.client.from.bind(db.client)
+    ;(db.client as unknown as { from: (table: string) => unknown }).from = (
+      table: string,
+    ) => {
+      if (table !== 'whatsapp_pending_reactions') return originalFrom(table)
+      sweepCalls += 1
+      let release!: () => void
+      const wait = new Promise((resolve) => {
+        release = () => resolve({ data: [], error: null })
+      })
+      pendingSweeps.push(() => release())
+      const chain = {
+        select: () => chain,
+        lte: () => chain,
+        order: () => chain,
+        limit: () => chain,
+        then: (resolve: (value: unknown) => unknown) => wait.then(resolve),
+      }
+      return chain
+    }
+    const { logger } = testLogger('runtime-test')
+    const runtime = createWorkerRuntime({
+      config: makeTestConfig({
+        port: 0,
+        embedded: true,
+        appUrl: null,
+        messageCacheCleanupIntervalMs: 1000,
+        pendingReactionSweepIntervalMs: 1000,
+      }),
+      logger,
+      supabase: db.client,
+      authStore: fakeAuthStore(),
+      eventSink: fakeSink(),
+    })
+    runtimes.push(runtime)
+    vi.spyOn(runtime.manager, 'resumeAll').mockResolvedValue(0)
+    await runtime.start()
+    expect(cleanupCalls).toBe(1)
+    expect(sweepCalls).toBe(1)
+
+    // Several ticks while both passes are still running: no overlap.
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(cleanupCalls).toBe(1)
+    expect(sweepCalls).toBe(1)
+
+    pendingCleanups[0]()
+    pendingSweeps[0]()
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(cleanupCalls).toBe(2)
+    expect(sweepCalls).toBe(2)
+
+    pendingCleanups[1]?.()
+    pendingSweeps[1]?.()
+    await runtime.stop()
+    vi.useRealTimers()
+  })
+
   it('publishes inbound events through the configured sink', async () => {
     const db = createFakeSupabase()
     const sink = fakeSink()

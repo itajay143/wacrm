@@ -20,6 +20,7 @@ import {
 
 import { createClient } from "@/lib/supabase/client"
 import { useCan } from "@/hooks/use-can"
+import { useAuth } from "@/hooks/use-auth"
 import { useTranslations } from "next-intl"
 import type { Automation } from "@/types"
 import { Button } from "@/components/ui/button"
@@ -59,6 +60,7 @@ const TEMPLATE_ICON: Record<TemplateSlug, typeof Zap> = {
 }
 
 export default function AutomationsPage() {
+  const { accountId } = useAuth()
   const router = useRouter()
   const canCreate = useCan("send-messages")
   const t = useTranslations("Automations.list")
@@ -71,10 +73,13 @@ export default function AutomationsPage() {
   async function load() {
     try {
       const supabase = createClient()
-      const { data, error: fetchErr } = await supabase
+      let query = supabase
         .from("automations")
         .select("*")
         .order("created_at", { ascending: false })
+      // Explicit account filter keeps the query sargable under RLS.
+      if (accountId) query = query.eq("account_id", accountId)
+      const { data, error: fetchErr } = await query
       if (fetchErr) throw fetchErr
       setAutomations((data ?? []) as Automation[])
     } catch (err) {

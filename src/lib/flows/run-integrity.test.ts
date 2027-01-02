@@ -112,10 +112,10 @@ const tap = (id: string): ParsedInbound => ({
   kind: "interactive_reply",
   reply_id: "a",
   reply_title: "A",
-  meta_message_id: id,
+  provider_message_id: id,
 });
 
-const hi: ParsedInbound = { kind: "text", text: "hi", meta_message_id: "m-hi" };
+const hi: ParsedInbound = { kind: "text", text: "hi", provider_message_id: "m-hi" };
 
 function run(id: string) {
   return h.tables.flow_runs.find((r) => r.id === id)!;
@@ -223,7 +223,7 @@ describe("dispatchInboundToFlows run integrity", () => {
   });
   it("does not re-send the menu when a tap advanced the run first", async () => {
     setup("active");
-    const typed: ParsedInbound = { kind: "text", text: "what?", meta_message_id: "m-typed" };
+    const typed: ParsedInbound = { kind: "text", text: "what?", provider_message_id: "m-typed" };
     const results = await Promise.all([dispatch(tap("m-1")), dispatch(typed)]);
     expect(h.sendButtons).not.toHaveBeenCalled();
     expect(h.sendText).toHaveBeenCalledTimes(1);
@@ -234,14 +234,14 @@ describe("dispatchInboundToFlows run integrity", () => {
   it("does not end a run that advanced while an exhausted fallback was deciding", async () => {
     setup("active", { reprompt_count: 5 });
     h.tables.flows[0].fallback_policy = { on_unknown_reply: "reprompt", max_reprompts: 1, on_exhaust: "end" };
-    const typed: ParsedInbound = { kind: "text", text: "what?", meta_message_id: "m-typed" };
+    const typed: ParsedInbound = { kind: "text", text: "what?", provider_message_id: "m-typed" };
     await Promise.all([dispatch(tap("m-1")), dispatch(typed)]);
     expect(run("run-1")).toMatchObject({ status: "completed", end_reason: "end_node" });
   });
 
   it("claims the fallback reprompt so a later stale tap loses", async () => {
     setup("active");
-    const typed: ParsedInbound = { kind: "text", text: "what?", meta_message_id: "m-typed" };
+    const typed: ParsedInbound = { kind: "text", text: "what?", provider_message_id: "m-typed" };
     const results = await Promise.all([dispatch(typed), dispatch(tap("m-1"))]);
     expect(h.sendButtons).toHaveBeenCalledTimes(1);
     expect(h.sendText).not.toHaveBeenCalled();

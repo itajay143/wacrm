@@ -131,7 +131,7 @@ async function sendViaTransport(input: SendInput): Promise<{ whatsapp_message_id
 
   const { data: config, error: configErr } = await db
     .from('whatsapp_config')
-    .select('provider, enforce_24h_window')
+    .select('enforce_24h_window')
     .eq('account_id', input.accountId)
     .single()
   if (configErr || !config) {
@@ -150,13 +150,12 @@ async function sendViaTransport(input: SendInput): Promise<{ whatsapp_message_id
       .eq('account_id', input.accountId)
       .maybeSingle()
     const guardrail = checkFreeFormSendGuardrail({
-      provider: transport.provider,
       enforce24hWindow: config.enforce_24h_window,
       messageType: input.kind,
       lastInboundAt: conversation?.last_inbound_at ?? null,
     })
     if (!guardrail.allowed) {
-      throw new Error(windowExpiredMessage(transport.provider))
+      throw new Error(windowExpiredMessage())
     }
   }
 
@@ -273,7 +272,6 @@ async function sendViaTransport(input: SendInput): Promise<{ whatsapp_message_id
       template_name,
       message_id: waMessageId,
       status: 'sent',
-      provider: transport.provider,
       ...(interactivePayload ? { interactive_payload: interactivePayload } : {}),
       ...(outcome.key ? { whatsapp_message_key: outcome.key } : {}),
       ...(messageParts ? { whatsapp_message_parts: messageParts } : {}),

@@ -51,7 +51,7 @@ async function engineSendBase(
 
   const { data: config, error: configErr } = await db
     .from('whatsapp_config')
-    .select('provider, enforce_24h_window')
+    .select('enforce_24h_window')
     .eq('account_id', args.accountId)
     .single()
   if (configErr || !config) {
@@ -68,13 +68,12 @@ async function engineSendBase(
     .eq('account_id', args.accountId)
     .maybeSingle()
   const guardrail = checkFreeFormSendGuardrail({
-    provider: transport.provider,
     enforce24hWindow: config.enforce_24h_window ?? null,
     messageType: 'text',
     lastInboundAt: conversation?.last_inbound_at ?? null,
   })
   if (!guardrail.allowed) {
-    throw new Error(windowExpiredMessage(transport.provider))
+    throw new Error(windowExpiredMessage())
   }
 
   const outcome = await sendToRecipient(recipient, (target) =>
@@ -90,7 +89,6 @@ async function engineSendBase(
     conversationId: args.conversationId,
     row: {
       ...persisted.row,
-      provider: transport.provider,
       // Rows keep their provider key so later quotes/reactions address
       // the exact chat (PN vs LID) the message went out on.
       ...(outcome.key ? { whatsapp_message_key: outcome.key } : {}),

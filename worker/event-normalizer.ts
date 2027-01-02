@@ -8,8 +8,8 @@
  * every inbound kind — text, media, location, interactive/numbered
  * replies, quotes, reactions (add/remove), status receipts and
  * placeholders for unsupported types — reaches the app's shared inbound
- * pipeline (`/api/internal/whatsapp/events`) in the same provider-neutral
- * shape the Cloud API webhook produces.
+ * pipeline (`/api/internal/whatsapp/events`) in the provider-neutral
+ * normalized event shape.
  *
  * Media is persisted first by `worker/media.ts`; its result is passed as
  * `mediaByMessageId` (batches mix text and media). Quoted interactive

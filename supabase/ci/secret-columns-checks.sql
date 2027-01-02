@@ -5,9 +5,6 @@ DECLARE
 BEGIN
   FOR secret IN
     SELECT * FROM (VALUES
-      ('whatsapp_config', 'access_token'),
-      ('whatsapp_config', 'verify_token'),
-      ('whatsapp_config', 'app_secret_binding'),
       ('ai_configs', 'api_key'),
       ('ai_configs', 'embeddings_api_key'),
       ('webhook_endpoints', 'secret'),
@@ -24,7 +21,6 @@ BEGIN
   FOR sample IN
     SELECT * FROM (VALUES
       ('whatsapp_config', 'status'),
-      ('whatsapp_config', 'provider'),
       ('whatsapp_config', 'enforce_24h_window'),
       ('ai_configs', 'is_active'),
       ('webhook_endpoints', 'url'),
@@ -37,10 +33,6 @@ BEGIN
       RAISE EXCEPTION 'authenticated lost read access to the non-secret column %.%', sample.tbl, sample.col;
     END IF;
   END LOOP;
-
-  IF has_column_privilege('authenticated', 'public.whatsapp_config', 'provider', 'UPDATE') THEN
-    RAISE EXCEPTION 'authenticated can write whatsapp_config.provider';
-  END IF;
 
   IF has_column_privilege('authenticated', 'public.whatsapp_config', 'enforce_24h_window', 'UPDATE') THEN
     RAISE EXCEPTION 'authenticated can write whatsapp_config.enforce_24h_window';
@@ -75,28 +67,27 @@ SELECT set_config(
   true
 );
 
-INSERT INTO public.whatsapp_config (account_id, user_id, phone_number_id, waba_id, access_token, verify_token, status)
+INSERT INTO public.whatsapp_config (account_id, user_id, status)
 VALUES (
   current_setting('ci.account')::UUID,
   'c0000000-0000-4000-8000-000000000031',
-  '100000000000001', '200000000000001',
-  'v1:aa:bb:cc', 'v1:dd:ee:ff', 'connected'
+  'connected'
 );
 
--- 075: a Baileys row carries no Meta phone_number_id or access_token.
-INSERT INTO public.whatsapp_config (account_id, user_id, provider, status)
+-- 094: a Baileys row needs only status (Meta and provider columns dropped).
+INSERT INTO public.whatsapp_config (account_id, user_id, status)
 VALUES (
   current_setting('ci.baileys_account')::UUID,
   'c0000000-0000-4000-8000-000000000032',
-  'baileys', 'disconnected'
+  'disconnected'
 );
 
--- 079: a local template needs no Meta id and is marked source='local'.
-INSERT INTO public.message_templates (account_id, user_id, name, language, body_text, status, source)
+-- 094: a local template is active by default and carries no Meta/source columns.
+INSERT INTO public.message_templates (account_id, user_id, name, language, body_text)
 VALUES (
   current_setting('ci.baileys_account')::UUID,
   'c0000000-0000-4000-8000-000000000032',
-  'local_promo', 'en_US', 'Hello {{1}}', 'APPROVED', 'local'
+  'local_promo', 'en_US', 'Hello {{1}}'
 );
 
 INSERT INTO public.ai_configs (account_id, created_by, provider, model, api_key)
@@ -119,37 +110,12 @@ DECLARE
   v_owner UUID := 'c0000000-0000-4000-8000-000000000031';
   v_leak TEXT;
 BEGIN
-  -- 075: the provider CHECK rejects values outside the two providers.
-  BEGIN
-    UPDATE public.whatsapp_config SET provider = 'bogus' WHERE account_id = v_account;
-    RAISE EXCEPTION 'whatsapp_config.provider accepted an unknown value';
-  EXCEPTION WHEN check_violation THEN NULL;
-  END;
-
-  -- 079: the template source CHECK rejects values outside meta/local.
-  BEGIN
-    INSERT INTO public.message_templates (account_id, user_id, name, language, body_text, source)
-    VALUES (
-      current_setting('ci.baileys_account')::UUID,
-      'c0000000-0000-4000-8000-000000000032',
-      'bad_source', 'en_US', 'x', 'bogus'
-    );
-    RAISE EXCEPTION 'message_templates.source accepted an unknown value';
-  EXCEPTION WHEN check_violation THEN NULL;
-  END;
-
   -- 079: the 24h guardrail defaults to enforced.
   IF (SELECT enforce_24h_window FROM public.whatsapp_config WHERE account_id = v_account) IS DISTINCT FROM TRUE THEN
     RAISE EXCEPTION 'whatsapp_config.enforce_24h_window did not default to true';
   END IF;
 
   PERFORM pg_temp.act_as(v_owner::TEXT);
-
-  BEGIN
-    SELECT access_token INTO v_leak FROM public.whatsapp_config WHERE account_id = v_account;
-    RAISE EXCEPTION 'a member read the WhatsApp access token';
-  EXCEPTION WHEN insufficient_privilege THEN NULL;
-  END;
 
   BEGIN
     SELECT api_key INTO v_leak FROM public.ai_configs WHERE account_id = v_account;
@@ -181,16 +147,6 @@ BEGIN
     RAISE EXCEPTION 'a member can no longer read the non-secret WhatsApp status';
   END IF;
 
-  IF (SELECT provider FROM public.whatsapp_config WHERE account_id = v_account) <> 'baileys' THEN
-    RAISE EXCEPTION 'whatsapp_config.provider did not default to baileys';
-  END IF;
-
-  BEGIN
-    UPDATE public.whatsapp_config SET provider = 'baileys' WHERE account_id = v_account;
-    RAISE EXCEPTION 'a member changed whatsapp_config.provider';
-  EXCEPTION WHEN insufficient_privilege THEN NULL;
-  END;
-
   BEGIN
     UPDATE public.whatsapp_config SET enforce_24h_window = false WHERE account_id = v_account;
     RAISE EXCEPTION 'a member changed whatsapp_config.enforce_24h_window';
@@ -218,27 +174,25 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
 
-  -- 075: the Baileys row's own member can read its provider (no Meta
-  -- secrets exist on that row).
+  -- 079/094: the Baileys row's own member can read the non-secret
+  -- guardrail setting and the local template defaults to APPROVED.
   PERFORM set_config(
     'request.jwt.claims',
     json_build_object('sub', 'c0000000-0000-4000-8000-000000000032', 'role', 'authenticated')::TEXT,
     true
   );
   IF (
-    SELECT provider FROM public.whatsapp_config
+    SELECT enforce_24h_window FROM public.whatsapp_config
     WHERE account_id = current_setting('ci.baileys_account')::UUID
-  ) <> 'baileys' THEN
-    RAISE EXCEPTION 'a Baileys member cannot read the provider of their own row';
+  ) IS DISTINCT FROM TRUE THEN
+    RAISE EXCEPTION 'a Baileys member cannot read their 24h guardrail setting';
   END IF;
-
-  -- 079: the Baileys member can read their local template and its source.
   IF (
-    SELECT source FROM public.message_templates
+    SELECT status FROM public.message_templates
     WHERE account_id = current_setting('ci.baileys_account')::UUID
       AND name = 'local_promo'
-  ) IS DISTINCT FROM 'local' THEN
-    RAISE EXCEPTION 'a Baileys member cannot read a local template row';
+  ) IS DISTINCT FROM 'APPROVED' THEN
+    RAISE EXCEPTION 'a local template did not default to APPROVED';
   END IF;
 END;
 $$;

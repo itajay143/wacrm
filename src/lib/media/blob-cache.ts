@@ -3,17 +3,15 @@
  *
  * A `messages.media_url` is one of two very different things:
  *
- *   1. INBOUND — `/api/whatsapp/media/<mediaId>`, our own auth-gated proxy
- *      (`src/app/api/whatsapp/media/[mediaId]/route.ts`). Meta only hands
- *      the bytes to a request carrying the account's access token, so the
- *      browser can't reach them on its own.
+ *   1. AUTH-GATED MEDIA — `/api/media/<bucket>/<path>`, served by our own
+ *      route from the private `chat-media` bucket.
  *
- *   2. OUTBOUND — a `chat-media` bucket URL (migration 023). Plain
- *      https that the browser fetches and caches like any other image.
+ *   2. PUBLIC BUCKET URL — a `chat-media` bucket URL (migration 023).
+ *      Plain https that the browser fetches and caches like any other
+ *      image.
  *
- * The thumbnail, the lightbox and a download all want the same bytes. For
- * (1) that would otherwise be three separate multi-MB round trips through
- * Meta, so proxy responses are memoised here.
+ * The thumbnail, the lightbox and a download all want the same bytes, so
+ * auth-gated responses are memoised here instead of repeating the request.
  *
  * `Blob`s are cached, NOT object URLs: every consumer mints its own object
  * URL from the cached blob and revokes it on unmount. That way an LRU
@@ -22,9 +20,8 @@
  */
 
 /** Prefixes of auth-gated media routes — these need a credentialed fetch.
- *  `/api/whatsapp/media/` proxies Cloud API media through Meta; `/api/media/`
- *  serves mirrored/Baileys media stored in our own bucket. */
-const PROXY_PREFIXES = ["/api/whatsapp/media/", "/api/media/"];
+ *  `/api/media/` serves mirrored/Baileys media stored in our own bucket. */
+const PROXY_PREFIXES = ["/api/media/"];
 
 /**
  * How many blobs to hold. Worst case is a thread that's nothing but

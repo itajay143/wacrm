@@ -88,7 +88,6 @@ const defaultRecipients: BroadcastRecipient[] = [
 ]
 
 const idleQueue = {
-  provider: 'baileys',
   queue: { queued: 0, processing: 0, sent: 0, failed: 0, cancelled: 0, total: 0 },
   pending_recipients: 0,
   done: true,
@@ -288,7 +287,6 @@ describe('BroadcastDetailPage', () => {
     setup({
       broadcast: broadcast({ status: 'sending' }),
       queue: {
-        provider: 'baileys',
         queue: { queued: 2, processing: 1, sent: 5, failed: 0, cancelled: 0, total: 8 },
         pending_recipients: 2,
         done: false,
@@ -310,7 +308,6 @@ describe('BroadcastDetailPage', () => {
     const { state } = setup({
       broadcast: broadcast({ status: 'sending' }),
       queue: {
-        provider: 'baileys',
         queue: { queued: 2, processing: 1, sent: 5, failed: 0, cancelled: 0, total: 8 },
         pending_recipients: 2,
         done: false,
@@ -545,7 +542,6 @@ describe('BroadcastDetailPage', () => {
         recipient({ id: 'r2', status: 'sent', contact_id: 'c2' }),
       ],
       queue: {
-        provider: 'baileys',
         queue: { queued: 2, processing: 1, sent: 5, failed: 0, cancelled: 1, total: 8 },
         pending_recipients: 0,
         done: false,

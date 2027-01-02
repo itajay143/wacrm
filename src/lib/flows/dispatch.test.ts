@@ -166,7 +166,7 @@ describe("entryTriggerTexts", () => {
       entryTriggerTexts({
         kind: "text",
         text: "order status",
-        meta_message_id: "m1",
+        provider_message_id: "m1",
       }),
     ).toEqual(["order status"]);
   });
@@ -177,7 +177,7 @@ describe("entryTriggerTexts", () => {
         kind: "interactive_reply",
         reply_id: "btn_1",
         reply_title: "Order status",
-        meta_message_id: "m1",
+        provider_message_id: "m1",
       }),
     ).toEqual(["Order status", "btn_1"]);
   });
@@ -188,7 +188,7 @@ describe("entryTriggerTexts", () => {
         kind: "interactive_reply",
         reply_id: "btn_1",
         reply_title: "btn_1",
-        meta_message_id: "m1",
+        provider_message_id: "m1",
       }),
     ).toEqual(["btn_1"]);
     expect(
@@ -196,7 +196,7 @@ describe("entryTriggerTexts", () => {
         kind: "interactive_reply",
         reply_id: "btn_1",
         reply_title: "   ",
-        meta_message_id: "m1",
+        provider_message_id: "m1",
       }),
     ).toEqual(["btn_1"]);
   });
@@ -210,7 +210,7 @@ describe("dispatchInboundToFlows — entry triggers (#490)", () => {
       kind: "interactive_reply",
       reply_id: "btn_1",
       reply_title: "Order status",
-      meta_message_id: "m1",
+      provider_message_id: "m1",
     });
 
     // Before the fix this returned {consumed: false, outcome: "no_match"}
@@ -234,7 +234,7 @@ describe("dispatchInboundToFlows — entry triggers (#490)", () => {
       kind: "interactive_reply",
       reply_id: "order_status",
       reply_title: "Where is my parcel?",
-      meta_message_id: "m1",
+      provider_message_id: "m1",
     });
 
     expect(result.consumed).toBe(true);
@@ -248,7 +248,7 @@ describe("dispatchInboundToFlows — entry triggers (#490)", () => {
     const result = await dispatch({
       kind: "text",
       text: "order status please",
-      meta_message_id: "m1",
+      provider_message_id: "m1",
     });
 
     expect(result.consumed).toBe(true);
@@ -263,7 +263,7 @@ describe("dispatchInboundToFlows — entry triggers (#490)", () => {
       kind: "interactive_reply",
       reply_id: "btn_9",
       reply_title: "Talk to a human",
-      meta_message_id: "m1",
+      provider_message_id: "m1",
     });
 
     // consumed:false is what lets the webhook fire the
@@ -280,7 +280,7 @@ describe("dispatchInboundToFlows — entry triggers (#490)", () => {
       kind: "interactive_reply",
       reply_id: "btn_1",
       reply_title: "Order status",
-      meta_message_id: "m1",
+      provider_message_id: "m1",
     });
 
     expect(result.consumed).toBe(false);
@@ -304,7 +304,7 @@ describe("dispatchInboundToFlows — entry triggers (#490)", () => {
         kind: "interactive_reply",
         reply_id: "btn_1",
         reply_title: "Yes, tell me more",
-        meta_message_id: "m1",
+        provider_message_id: "m1",
       },
       isFirstInboundMessage: true,
     });

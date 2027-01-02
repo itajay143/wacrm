@@ -3,18 +3,18 @@
 import { useEffect, useState } from 'react'
 
 export interface WindowGuardrailState {
-  /** True once the provider view has answered (or failed). */
+  /** True once the config view has answered (or failed). */
   loaded: boolean
   /** Resolved 24-hour guardrail for the account; fail-safe true. */
   enforced: boolean
 }
 
 /**
- * Account 24-hour guardrail from GET /api/whatsapp/provider.
+ * Account 24-hour guardrail from GET /api/whatsapp/config.
  *
- * The API already resolves provider + per-account switch + env kill
- * switch. If the fetch fails we fail safe to enforced (the default for
- * both providers) rather than silently dropping the window UI.
+ * The API already resolves the per-account switch + env kill switch. If
+ * the fetch fails we fail safe to enforced (the default) rather than
+ * silently dropping the window UI.
  */
 export function useWindowGuardrail(): WindowGuardrailState {
   const [state, setState] = useState<WindowGuardrailState>({
@@ -24,7 +24,7 @@ export function useWindowGuardrail(): WindowGuardrailState {
 
   useEffect(() => {
     let cancelled = false
-    fetch('/api/whatsapp/provider', { cache: 'no-store' })
+    fetch('/api/whatsapp/config', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((view) => {
         if (cancelled) return

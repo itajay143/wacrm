@@ -11,7 +11,7 @@ import { WhatsAppConnect } from './whatsapp-connect';
 /**
  * Settings → WhatsApp.
  *
- * WhatsApp Web (Baileys) is the only provider: the QR/session panel
+ * WhatsApp Web (Baileys) is the only integration: the QR/session panel
  * (`WhatsAppConnect`) owns connection management, plus the account's
  * 24-hour guardrail toggle.
  */
@@ -23,7 +23,7 @@ export function WhatsAppConfig() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/whatsapp/provider', { cache: 'no-store' })
+    fetch('/api/whatsapp/config', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((view) => {
         if (!cancelled && typeof view?.enforce_24h_window === 'boolean') {
@@ -42,7 +42,7 @@ export function WhatsAppConfig() {
     setGuardrailEnforced(next);
     setSavingGuardrail(true);
     try {
-      const res = await fetch('/api/whatsapp/provider', {
+      const res = await fetch('/api/whatsapp/config', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enforce_24h_window: next }),
@@ -86,7 +86,7 @@ export function WhatsAppConfig() {
       )}
       {!canEditSettings && (
         <p className="mt-2 text-xs text-amber-600 dark:text-amber-500">
-          {t('providerAdminOnly')}
+          {t('adminOnly')}
         </p>
       )}
     </section>

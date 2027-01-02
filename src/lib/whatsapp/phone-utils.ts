@@ -147,7 +147,7 @@ export function phoneVariants(sanitized: string): string[] {
  * legacy `@c.us`) or by LID (`123456789012345@lid`). Device suffixes
  * (`15551230000:12@s.whatsapp.net`) are stripped. A LID is deliberately
  * NOT treated as a phone number: its digits are an opaque identifier,
- * not something that can be dialled or sent to via the Cloud API.
+ * not something that can be dialled or sent to as a phone number.
  */
 export function phoneFromJid(jid: string | null | undefined): string {
   if (!jid) return ''

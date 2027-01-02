@@ -6,7 +6,7 @@ describe('resolveWhatsAppTileState', () => {
     expect(resolveWhatsAppTileState({ configRowExists: false })).toBe('notSetup');
   });
 
-  it('treats a config row as configured without a phone_number_id', () => {
+  it('treats a config row as configured when the session is connected', () => {
     expect(
       resolveWhatsAppTileState({
         configRowExists: true,

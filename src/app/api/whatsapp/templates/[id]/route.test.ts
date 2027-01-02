@@ -9,7 +9,6 @@ const TEMPLATE = {
   status: 'APPROVED',
   category: 'Marketing',
   language: 'en_US',
-  source: 'local',
 }
 
 let templateRow: Record<string, unknown> | null = TEMPLATE
@@ -154,7 +153,6 @@ describe('PATCH local template', () => {
     expect(templateUpdates[0]).toMatchObject({
       category: 'Utility',
       status: 'APPROVED',
-      source: 'local',
     })
   })
 

@@ -15,7 +15,7 @@ export const TEMPLATE_LIMITS = {
   maxUrlButtons: 2,
   maxPhoneButtons: 1,
   maxCopyCodeButtons: 1,
-  /** Meta: lowercase a-z, digits, underscore. Up to 512 chars. */
+  /** Lowercase a-z, digits, underscore. Up to 512 chars. */
   nameRegex: /^[a-z0-9_]{1,512}$/,
 } as const
 
@@ -40,13 +40,12 @@ export function isNamedVariable(key: string): boolean {
 
 /**
  * Variable keys a template text needs values for, in the order send-time
- * values are matched to them. Handles both of Meta's parameter formats:
+ * values are matched to them. Handles both parameter formats:
  *
  *   - POSITIONAL `{{1}}`, `{{2}}` → `["1", "2"]` (numeric order)
- *   - NAMED `{{customer_name}}` → `["customer_name"]`. Meta's template
- *     editor creates these by default now. Sorted by name, matching how
- *     broadcasts and automations order their per-key values; Meta pairs
- *     named values by `parameter_name`, not position.
+ *   - NAMED `{{customer_name}}` → `["customer_name"]`. Sorted by name,
+ *     matching how broadcasts and automations order their per-key
+ *     values; named values pair by name, not position.
  *
  * A template uses one format or the other, never both.
  */

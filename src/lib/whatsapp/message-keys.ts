@@ -1,9 +1,9 @@
 /**
  * Provider message keys for replies/quotes and reactions.
  *
- * Cloud API messages are addressed by their wamid; WhatsApp Web
- * (Baileys) messages are addressed by a key `{ remoteJid, id, fromMe,
- * participant? }` (migration 080 stores it in `messages.whatsapp_message_key`,
+ * WhatsApp Web (Baileys) messages are addressed by a key
+ * `{ remoteJid, id, fromMe, participant? }` (migration 080 stores it in
+ * `messages.whatsapp_message_key`,
  * with `messages.message_id` still holding the key's id so every
  * existing lookup and the public API contract are unchanged).
  *
@@ -179,8 +179,8 @@ export interface ProviderKeyMessageRow {
  * Key to quote/reply to a stored message row.
  *
  * Uses the stored `whatsapp_message_key` when present; for a row with
- * only a provider id (legacy Cloud API row, or a Baileys row persisted
- * before the key was returned) it synthesizes the key from the chat JID
+ * only a provider id (a Baileys row persisted before the key was
+ * returned) it synthesizes the key from the chat JID
  * and `sender_type` (`fromMe` true for agent/bot messages).
  */
 export function buildQuotedProviderKey(

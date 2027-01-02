@@ -1,11 +1,10 @@
 /**
  * Accepted formats and size ceilings for template media headers (IMAGE /
- * VIDEO / DOCUMENT), mirroring Meta's Cloud API "Supported Media Types"
- * table: https://developers.facebook.com/docs/whatsapp/cloud-api/reference/media
+ * VIDEO / DOCUMENT).
  *
  * Pure constants with no imports so both the server-side handle helper
  * (`template-header-handle.ts`) and the client-side template form can
- * share one source of truth for "what does Meta accept here".
+ * share one source of truth for "what media is accepted here".
  */
 
 export type MediaHeaderKind = 'image' | 'video' | 'document'

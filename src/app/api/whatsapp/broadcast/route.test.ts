@@ -130,14 +130,13 @@ const LOCAL_TEMPLATE = {
   language: 'en_US',
   body_text: 'Hello {{1}}',
   status: 'APPROVED',
-  source: 'local',
   created_at: '2027-01-01T00:00:00Z',
 };
 
 beforeEach(() => {
   __resetRateLimitForTests();
   callerRole = 'agent';
-  configRow = { account_id: 'acct-1', provider: 'baileys' };
+  configRow = { account_id: 'acct-1' };
   templateRows = [LOCAL_TEMPLATE];
   ownedBroadcast = { id: 'bc-1', account_id: 'acct-1' };
   ownedRecipientIds = ['r-1', 'r-2'];
@@ -268,7 +267,7 @@ describe('POST /api/whatsapp/broadcast — Baileys queue path', () => {
   });
 
   it('uses local wording for a malformed template row', async () => {
-    templateRows = [{ id: 'broken', language: 'en_US', source: 'local' }];
+    templateRows = [{ id: 'broken', language: 'en_US' }];
     const res = await post({
       template_name: 'promo',
       recipients: [{ phone: '+14155550123', params: [] }],
@@ -286,26 +285,5 @@ describe('POST /api/whatsapp/broadcast — Baileys queue path', () => {
     });
     expect(res.status).toBe(403);
     expect(h.enqueueBroadcastRecipients).not.toHaveBeenCalled();
-  });
-});
-
-describe('POST /api/whatsapp/broadcast — legacy Cloud API accounts', () => {
-  it('rejects provider=cloud_api with the removal error before touching the queue', async () => {
-    configRow = {
-      account_id: 'acct-1',
-      provider: 'cloud_api',
-    };
-    const res = await post({
-      template_name: 'promo',
-      template_language: 'en_US',
-      recipients: [{ phone: '+14155550123', params: ['Ann'] }],
-    });
-    const body = await res.json();
-
-    expect(res.status).toBe(400);
-    expect(body.error).toContain('Cloud API is no longer supported');
-    expect(h.enqueueBroadcastRecipients).not.toHaveBeenCalled();
-    expect(h.getTransport).not.toHaveBeenCalled();
-    expect(h.sendTemplate).not.toHaveBeenCalled();
   });
 });

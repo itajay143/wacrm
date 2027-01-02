@@ -9,7 +9,7 @@ type Write = {
 
 const writes: Write[] = [];
 let existingTemplate: Record<string, unknown> | null = null;
-let configRow: Record<string, unknown> = { provider: 'baileys' };
+let configRow: Record<string, unknown> = { account_id: 'acct-1' };
 
 function makeSupabaseMock() {
   function builder(table: string) {
@@ -130,7 +130,7 @@ beforeEach(() => {
   __resetRateLimitForTests();
   writes.length = 0;
   existingTemplate = null;
-  configRow = { provider: 'baileys' };
+  configRow = { account_id: 'acct-1' };
   supabaseMock = makeSupabaseMock();
 });
 
@@ -140,7 +140,7 @@ afterEach(() => {
 });
 
 describe('POST /api/whatsapp/templates/submit — local (Baileys) mode', () => {
-  it('saves a local template as active without calling Meta', async () => {
+  it('saves a local template as active locally', async () => {
     const res = await submit();
     const body = await res.json();
 
@@ -153,7 +153,6 @@ describe('POST /api/whatsapp/templates/submit — local (Baileys) mode', () => {
       user_id: 'user-1',
       name: 'promo_local',
       status: 'APPROVED',
-      source: 'local',
     });
   });
 
@@ -163,7 +162,7 @@ describe('POST /api/whatsapp/templates/submit — local (Baileys) mode', () => {
     expect(writes[0].row).toMatchObject({ category: 'Authentication' });
   });
 
-  it('drops Meta-review-only requirements (sample values, URL example)', async () => {
+  it('drops review-only requirements (sample values, URL example)', async () => {
     const res = await submit({
       body_text: 'Hello {{1}}',
       header_type: 'image',
@@ -176,10 +175,9 @@ describe('POST /api/whatsapp/templates/submit — local (Baileys) mode', () => {
     expect(writes).toHaveLength(1);
   });
 
-  it('requires a media URL (not a Meta upload handle) for local media headers', async () => {
+  it('requires a media URL for local media headers', async () => {
     const res = await submit({
       header_type: 'image',
-      header_handle: '4::handle',
     });
     const body = await res.json();
     expect(res.status).toBe(400);
@@ -205,7 +203,6 @@ describe('POST /api/whatsapp/templates/submit — local (Baileys) mode', () => {
     existingTemplate = {
       id: 'tpl-existing',
       status: 'APPROVED',
-      source: 'local',
     };
     const res = await submit();
     expect(res.status).toBe(409);
@@ -222,11 +219,10 @@ describe('PATCH/DELETE /api/whatsapp/templates/[id] — local (Baileys) mode', (
       status: 'APPROVED',
       category: 'Marketing',
       language: 'en_US',
-      source: 'local',
     };
   });
 
-  it('edits a local template in place without Meta and keeps it active', async () => {
+  it('edits a local template in place and keeps it active', async () => {
     const res = await patch({ category: 'Utility', body_text: 'Updated {{1}}' });
     const body = await res.json();
 
@@ -237,11 +233,10 @@ describe('PATCH/DELETE /api/whatsapp/templates/[id] — local (Baileys) mode', (
     expect(writes[0].row).toMatchObject({
       category: 'Utility',
       status: 'APPROVED',
-      source: 'local',
     });
   });
 
-  it('deletes a local template locally without calling Meta', async () => {
+  it('deletes a local template locally', async () => {
     const res = await del();
     const body = await res.json();
 

@@ -2,8 +2,8 @@
  * Map WhatsApp Web (Baileys) send, disconnect and rate-limit failures
  * onto the CRM's existing error shape.
  *
- * The Cloud API path stores Meta's `code` / `title` / `error_data.details`
- * in `messages.error_code` / `error_title` / `error_details` (migration
+ * Failed messages store `code` / `title` / `details` in
+ * `messages.error_code` / `error_title` / `error_details` (migration
  * 042), and the failed-messages UI renders `title — details`. Baileys
  * throws Boom errors (`output.statusCode`), disconnect codes
  * (`DisconnectReason`) and WhatsApp server codes (463 reachout timelock,

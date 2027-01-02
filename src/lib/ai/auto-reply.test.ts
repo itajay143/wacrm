@@ -137,7 +137,6 @@ beforeEach(() => {
   h.engineSendText.mockResolvedValue({ whatsapp_message_id: 'm1' })
   h.getTransport.mockReset()
   h.getTransport.mockResolvedValue({
-    provider: 'baileys',
     sendTyping: h.sendTypingIndicator,
   })
   h.sendTypingIndicator.mockReset()

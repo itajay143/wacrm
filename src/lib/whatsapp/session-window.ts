@@ -12,8 +12,6 @@
 // Pure module — shared by the inbox UI and route handlers.
 // ============================================================
 
-import type { WhatsAppProvider } from './events';
-
 export const CUSTOMER_SERVICE_WINDOW_HOURS = 24;
 export const CUSTOMER_SERVICE_WINDOW_MS =
   CUSTOMER_SERVICE_WINDOW_HOURS * 60 * 60 * 1000;
@@ -53,7 +51,6 @@ export function customerServiceWindowState(
 }
 
 export interface WindowGuardrailConfig {
-  provider: WhatsAppProvider;
   /** Per-account setting (`whatsapp_config.enforce_24h_window`). */
   enforce24hWindow?: boolean | null;
 }
@@ -62,7 +59,6 @@ export interface WindowGuardrailResolution {
   /** True when the UI should enforce the 24h window gate. */
   enforced: boolean;
   windowMs: number;
-  provider: WhatsAppProvider;
 }
 
 export function isWindowGuardrailDisabledByEnv(
@@ -86,7 +82,6 @@ export function resolveWindowGuardrail(
   return {
     enforced: !envDisabled && !accountDisabled,
     windowMs: CUSTOMER_SERVICE_WINDOW_MS,
-    provider: config.provider,
   };
 }
 
@@ -115,7 +110,7 @@ export function checkFreeFormSendGuardrail(
 ): FreeFormSendGuardrailDecision {
   if (input.messageType === 'template') return { allowed: true };
   const guardrail = resolveWindowGuardrail(
-    { provider: input.provider, enforce24hWindow: input.enforce24hWindow },
+    { enforce24hWindow: input.enforce24hWindow },
     input.env,
   );
   if (!guardrail.enforced) return { allowed: true };
@@ -129,6 +124,6 @@ export function checkFreeFormSendGuardrail(
 }
 
 /** Copy for a server-rejected out-of-window send. */
-export function windowExpiredMessage(_provider?: WhatsAppProvider): string {
+export function windowExpiredMessage(): string {
   return 'The 24-hour customer service window has expired — send a template to reopen the conversation.';
 }

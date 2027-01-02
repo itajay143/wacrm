@@ -4,15 +4,14 @@ import { ForbiddenError, UnauthorizedError } from '@/lib/auth/account'
 import type { WorkerSessionSnapshot } from '@/lib/whatsapp/worker-protocol'
 
 const requireRoleMock = vi.hoisted(() => vi.fn())
-const configRow = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }))
 const sessionRow = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }))
 const adminDb = vi.hoisted(() => ({
-  from(table: string) {
+  from() {
     const b = {
       select: () => b,
       eq: () => b,
       maybeSingle: async () => ({
-        data: table === 'whatsapp_config' ? configRow.current : sessionRow.current,
+        data: sessionRow.current,
         error: null,
       }),
     }
@@ -40,7 +39,6 @@ import { GET } from './route'
 
 const WORKER_SNAPSHOT: WorkerSessionSnapshot = {
   accountId: 'acct-1',
-  provider: 'baileys',
   status: 'pairing',
   qr: { value: '2@live-qr', expiresAt: '2027-01-01T00:01:00.000Z' },
   meJid: null,
@@ -63,7 +61,6 @@ beforeEach(() => {
     userId: 'user-1',
     role: 'admin',
   })
-  configRow.current = { provider: 'baileys', user_id: 'user-1' }
   sessionRow.current = null
   workerClient.isWorkerConfigured.mockReset()
   workerClient.isWorkerConfigured.mockReturnValue(true)
@@ -84,41 +81,13 @@ describe('GET /api/whatsapp/session/status', () => {
     expect(res.status).toBe(401)
   })
 
-  it('returns no session for cloud_api accounts without calling the worker', async () => {
-    configRow.current = { provider: 'cloud_api', user_id: 'user-1' }
-    const res = await GET()
-    expect(res.status).toBe(200)
-    const body = await res.json()
-    expect(body).toMatchObject({
-      provider: 'cloud_api',
-      session: null,
-      worker: { configured: true, reachable: false, error: null },
-      reason: 'cloud_api_removed',
-    })
-    expect(body.message).toMatch(/Cloud API/i)
-    expect(workerClient.workerSessionStatus).not.toHaveBeenCalled()
-  })
-
-  it('defaults to baileys when no config exists', async () => {
-    configRow.current = null
-    workerClient.workerSessionStatus.mockResolvedValue(WORKER_SNAPSHOT)
-    const res = await GET()
-    expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({
-      provider: 'baileys',
-      session: WORKER_SNAPSHOT,
-    })
-    expect(workerClient.workerSessionStatus).toHaveBeenCalledWith('acct-1')
-  })
-
   it('returns the live worker snapshot while pairing', async () => {
     workerClient.workerSessionStatus.mockResolvedValue(WORKER_SNAPSHOT)
     const res = await GET()
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body).toEqual({
-      provider: 'baileys',
-      session: WORKER_SNAPSHOT,
+          session: WORKER_SNAPSHOT,
       worker: { configured: true, reachable: true, error: null },
     })
     expect(workerClient.workerSessionStatus).toHaveBeenCalledWith('acct-1')
@@ -146,11 +115,9 @@ describe('GET /api/whatsapp/session/status', () => {
     const res = await GET()
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
-      provider: 'baileys',
-      session: {
+          session: {
         accountId: 'acct-1',
-        provider: 'baileys',
-        status: 'connected',
+              status: 'connected',
         qr: null,
         meJid: '15551230000:12@s.whatsapp.net',
         meLid: '998877665544@lid',
@@ -178,8 +145,7 @@ describe('GET /api/whatsapp/session/status', () => {
     const body = await res.json()
     expect(body.session).toMatchObject({
       accountId: 'acct-1',
-      provider: 'baileys',
-      status: 'disconnected',
+          status: 'disconnected',
       qr: null,
       meJid: null,
       phoneE164: null,

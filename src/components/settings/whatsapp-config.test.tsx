@@ -41,16 +41,16 @@ function setup(options: HarnessOptions = {}) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = (init?.method ?? 'GET').toUpperCase()
-    if (url === '/api/whatsapp/provider' && method === 'GET') {
+    if (url === '/api/whatsapp/config' && method === 'GET') {
       return (
         (await options.providerGet?.()) ??
-        jsonResponse({ provider: 'baileys', local_templates: true, enforce_24h_window: true })
+        jsonResponse({ enforce_24h_window: true })
       )
     }
-    if (url === '/api/whatsapp/provider' && method === 'PATCH') {
+    if (url === '/api/whatsapp/config' && method === 'PATCH') {
       return (
         options.providerPatch?.(init) ??
-        jsonResponse({ provider: 'baileys', local_templates: true, enforce_24h_window: false })
+        jsonResponse({ enforce_24h_window: false })
       )
     }
     return jsonResponse({})
@@ -75,7 +75,6 @@ describe('WhatsAppConfig', () => {
     await waitFor(() => expect(screen.getByTestId('whatsapp-connect')).toBeTruthy())
     expect(screen.getByTestId('whatsapp-connect').textContent).toBe('connect-admin:true')
     expect(screen.queryByText('WhatsApp provider')).toBeNull()
-    expect(screen.queryByText('Cloud API (Meta)')).toBeNull()
     expect(screen.queryByText('Save Configuration')).toBeNull()
 
     const guardrail = await screen.findByRole('switch', {
@@ -85,7 +84,7 @@ describe('WhatsAppConfig', () => {
     expect(
       fetchMock.mock.calls.some(
         ([url, init]) =>
-          String(url) === '/api/whatsapp/provider' && (init?.method ?? 'GET') === 'GET',
+          String(url) === '/api/whatsapp/config' && (init?.method ?? 'GET') === 'GET',
       ),
     ).toBe(true)
   })
@@ -103,7 +102,7 @@ describe('WhatsAppConfig', () => {
       expect(toast.success).toHaveBeenCalledWith('Reply window setting updated'),
     )
     const patchCall = first.fetchMock.mock.calls.find(
-      ([url, init]) => String(url) === '/api/whatsapp/provider' && init?.method === 'PATCH',
+      ([url, init]) => String(url) === '/api/whatsapp/config' && init?.method === 'PATCH',
     )
     expect(patchCall?.[1]?.body).toBe(JSON.stringify({ enforce_24h_window: false }))
     await waitFor(() => expect(guardrail.getAttribute('aria-checked')).toBe('false'))
@@ -154,7 +153,7 @@ describe('WhatsAppConfig', () => {
       vi
         .mocked(fetch)
         .mock.calls.some(
-          ([url, init]) => String(url) === '/api/whatsapp/provider' && init?.method === 'PATCH',
+          ([url, init]) => String(url) === '/api/whatsapp/config' && init?.method === 'PATCH',
         ),
     ).toBe(false)
   })

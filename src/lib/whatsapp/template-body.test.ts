@@ -19,7 +19,6 @@ function row(over: Partial<MessageTemplate>): MessageTemplate {
     category: 'Utility',
     language: 'en_US',
     body_text: 'Your order {{1}} ships on {{2}}',
-    source: 'local',
     created_at: '2026-01-01T00:00:00Z',
     ...over,
   } as MessageTemplate;
@@ -179,7 +178,7 @@ describe('resolveTemplateRow', () => {
   it('reports a row that matched by name but fails the shape guard', async () => {
     const resolved = await resolveTemplateRow(
       dbReturning([
-        { id: 'tpl-1', language: 'en_US', source: 'local' /* no body_text */ },
+        { id: 'tpl-1', language: 'en_US' /* no body_text */ },
       ]),
       'acct-1',
       'order_update',
@@ -290,17 +289,12 @@ describe('templateHeaderText', () => {
   });
 });
 
-describe('resolveTemplateRow — local-only templates', () => {
-  const localRow = row({ id: 'tpl-local', name: 'promo', source: 'local' });
-  const metaRow = row({
-    id: 'tpl-meta',
-    name: 'promo',
-    source: 'meta',
-  });
+describe('resolveTemplateRow — local templates', () => {
+  const promoRow = row({ id: 'tpl-local', name: 'promo' });
 
-  it('returns only local rows, ignoring archived legacy Meta rows', async () => {
+  it('resolves a local template row by name and language', async () => {
     const resolved = await resolveTemplateRow(
-      dbReturning([metaRow, localRow]),
+      dbReturning([promoRow]),
       'acct-1',
       'promo',
       'en_US'
@@ -308,9 +302,9 @@ describe('resolveTemplateRow — local-only templates', () => {
     expect(resolved.row?.id).toBe('tpl-local');
   });
 
-  it('treats a Meta-only template as missing', async () => {
+  it('returns null when the account has no matching template', async () => {
     const resolved = await resolveTemplateRow(
-      dbReturning([metaRow]),
+      dbReturning([]),
       'acct-1',
       'promo',
       'en_US'

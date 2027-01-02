@@ -43,11 +43,9 @@ function stubProvider(options: { enforce?: boolean; fail?: boolean } = {}) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === '/api/whatsapp/provider') {
+      if (String(input) === '/api/whatsapp/config') {
         if (options.fail) throw new Error('offline')
         return jsonResponse({
-          provider: 'baileys',
-          local_templates: true,
           enforce_24h_window: options.enforce ?? true,
         })
       }
@@ -131,7 +129,7 @@ describe('AttentionRow', () => {
     renderWithIntl(<AttentionRow data={overview()} now={Date.now()} onlineCount={2} />)
 
     await waitFor(() =>
-      expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/whatsapp/provider', {
+      expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/whatsapp/config', {
         cache: 'no-store',
       }),
     )

@@ -1,14 +1,12 @@
 /**
  * Provider-neutral inbound WhatsApp pipeline.
  *
- * Everything the Meta webhook used to do after signature verification
- * and payload parsing lives here: identity → contact → conversation
- * resolution, reactions, idempotent message insert, unread bump,
- * broadcast-reply flagging, flows, automations, AI auto-reply and
- * public-webhook delivery. The Meta webhook route maps its payload into
+ * Identity → contact → conversation resolution, reactions, idempotent
+ * message insert, unread bump, broadcast-reply flagging, flows,
+ * automations, AI auto-reply and public-webhook delivery live here.
+ * The worker's internal events route maps Baileys events into
  * `NormalizedInboundEvent`s (`events.ts`) and hands them to
- * `processInboundEvent`; the WhatsApp Web worker will feed the same
- * shapes from Baileys events.
+ * `processInboundEvent`.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -174,7 +172,7 @@ async function resolveThread(
     timestamp: number
   }
 ): Promise<ResolvedThread | null> {
-  // Phone number OR business-scoped user ID — Meta sends only the
+  // Phone number OR business-scoped user ID — WhatsApp sends only the
   // latter for a sender who has adopted a WhatsApp username (#519).
   if (!hasUsableIdentity(args.identity)) {
     // Neither key present. Creating a row anyway would mean an
@@ -350,8 +348,8 @@ export async function processInboundMessage(
   //   created_at
   const receivedAt = timestampToIso(event.timestamp) ?? new Date().toISOString()
 
-  // Idempotent insert. Meta retries webhook deliveries (a slow ack, a
-  // transient 5xx), and each retry replays the exact same message.id. The
+  // Idempotent insert. Provider retries deliver the same event again (a
+  // slow ack, a transient 5xx), replaying the exact same message.id. The
   // unique index on (conversation_id, message_id) added in migration 037
   // makes a replay conflict; `ignoreDuplicates` turns that into an ON
   // CONFLICT DO NOTHING, and the `.select()` then returns the inserted row
@@ -385,10 +383,8 @@ export async function processInboundMessage(
         error_code: event.errorCode,
         error_title: event.errorTitle,
         error_details: event.errorDetails,
-        // Provider + Baileys message key (migration 080). Cloud API rows
-        // carry provider='cloud_api' and a null key; Baileys rows keep the
-        // remoteJid/id/fromMe key for reactions, quotes and edits.
-        provider: event.provider,
+        // Baileys message key (migration 080) for reactions, quotes and
+        // edits.
         whatsapp_message_key: event.providerMessageKey ?? null,
       },
       { onConflict: 'conversation_id,message_id', ignoreDuplicates: true }
@@ -506,13 +502,11 @@ export async function processInboundMessage(
           kind: 'interactive_reply',
           reply_id: interactiveReplyId,
           reply_title: contentText ?? '',
-          meta_message_id: providerMessageId,
           provider_message_id: providerMessageId,
         }
       : {
           kind: 'text',
           text: contentText ?? '',
-          meta_message_id: providerMessageId,
           provider_message_id: providerMessageId,
         },
     isFirstInboundMessage,
@@ -523,7 +517,7 @@ export async function processInboundMessage(
   // run here (not earlier) so the contact, conversation, and inbound
   // message all exist before any step — including send_message — runs.
   // Fire-and-forget: a slow or failing automation must not block the
-  // webhook's 200 OK response to Meta.
+  // events route's response.
   const inboundText = contentText ?? ''
 
   // An automation parked at a "wait for reply" Send Buttons / Send List
@@ -661,7 +655,7 @@ async function lookupInternalIdByProviderId(
 ): Promise<string | null> {
   // Matches on `message_id` first, then on the Baileys key column
   // (`whatsapp_message_key->>id`) so quote/reaction targets resolve for
-  // both Cloud API wamids and WhatsApp Web message keys.
+  // stored messages.
   const row = await lookupMessageByProviderId(db, {
     conversationId,
     providerMessageId: providerId,
@@ -685,7 +679,7 @@ function contactIdentityPatch(
 ): Record<string, unknown> | null {
   const patch: Record<string, unknown> = {}
 
-  // Only ever from a label Meta actually supplied. `identityDisplayName`
+  // Only ever from a label WhatsApp actually supplied. `identityDisplayName`
   // falls back to the phone number / BSUID, which is the right choice
   // for a brand-new row but would clobber an agent's hand-edited name
   // on every inbound message from a contact with no WhatsApp profile
@@ -708,16 +702,15 @@ function contactIdentityPatch(
     patch.wa_username = identity.waUsername
   }
   // Only ever fills a blank. An existing number is left alone — the
-  // send path's variant retry already owns correcting it, and Meta's
+  // send path's variant retry already owns correcting it, and provider
   // formatting differences are not a reason to rewrite it.
   if (identity.phone && !normalizePhone(existing.phone ?? '')) {
     patch.phone = identity.phone
   }
 
   // WhatsApp Web JID/LID (migration 081). Only set by Baileys identities
-  // (`identity.jid` / `identity.lid`), so a Cloud API delivery never
-  // writes them — existing Meta behaviour is unchanged. A Baileys
-  // delivery backfills whichever address was missing.
+  // (`identity.jid` / `identity.lid`). A delivery backfills whichever
+  // address was missing.
   if (identity.jid && !String(existing.wa_jid ?? '').trim()) {
     patch.wa_jid = identity.jid
   }
@@ -774,7 +767,7 @@ async function findOrCreateContact(
   rawIdentity: WaIdentity
 ): Promise<ContactOutcome | null> {
   // Fill in the other side of a known LID ↔ PN pairing before matching,
-  // so a LID-only Baileys delivery can still find the legacy Meta contact
+  // so a LID-only Baileys delivery can still find the existing contact
   // that owns the same phone number.
   const identity = await enrichIdentityWithLidMapping(db, accountId, rawIdentity)
   const deliveryIdentities = identitiesFromWaIdentity(identity)
@@ -786,8 +779,8 @@ async function findOrCreateContact(
 
   // Gather every contact that matches any identifier on this delivery
   // (alias table first, then the legacy columns). Two matches mean one
-  // delivery tied two rows to the same person (e.g. a Meta phone contact
-  // and a Baileys LID contact) — merge them without losing history.
+  // delivery tied two rows to the same person (e.g. a phone contact and a
+  // LID contact) — merge them without losing history.
   const matches = await findMatchingContacts(db, accountId, deliveryIdentities)
 
   if (matches.length > 0) {
@@ -885,8 +878,8 @@ async function findOrCreateConversation(
   // We deliberately do NOT use `.single()` here. `.single()` errors on
   // *both* 0 rows and ≥2 rows, and the old code treated any error as
   // "none found" and inserted a new row. So once two conversations
-  // existed for a contact (from a race — Meta retries a delivery, or a
-  // batch fans out to concurrent runs), every subsequent inbound
+  // existed for a contact (from a race — a provider retry, or a batch
+  // fans out to concurrent runs), every subsequent inbound
   // message errored on the lookup and created yet another conversation,
   // snowballing into a wall of duplicate chats (issue #363).
   //

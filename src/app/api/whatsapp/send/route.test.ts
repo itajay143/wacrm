@@ -38,7 +38,6 @@ const TEMPLATE_ROW = {
   category: 'Utility',
   body_text: 'Hi {{1}}',
   status: 'APPROVED',
-  source: 'local',
   created_at: '2027-01-01T00:00:00.000Z',
 }
 
@@ -69,7 +68,6 @@ function makeSupabaseMock() {
             data: {
               id: 'cfg-1',
               account_id: 'acct-1',
-              provider: 'baileys',
             },
             error: null,
           }
@@ -173,7 +171,6 @@ vi.mock('@/lib/whatsapp/transport', () => {
   return {
     WhatsAppNotConfiguredError,
     getTransport: vi.fn(async () => ({
-      provider: 'baileys',
       sendTemplate: sendTemplateMessage,
       sendText: vi.fn(),
       sendMedia: vi.fn(),

@@ -392,7 +392,6 @@ export class BaileysSession {
     const qrSnapshot = this.status === 'pairing' ? this.qr.snapshot() : null
     return {
       accountId: this.accountId,
-      provider: 'baileys',
       status: this.status,
       qr: qrSnapshot,
       meJid: this.meJid,

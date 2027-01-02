@@ -493,13 +493,11 @@ describe('enqueuePendingBroadcastRecipients', () => {
     ...TEMPLATE,
     account_id: 'acct-1',
     status: 'APPROVED',
-    source: 'local',
-    meta_template_id: null,
   };
 
   function fixture(overrides: Record<string, Row[]> = {}) {
     return makeDb({
-      whatsapp_config: [{ account_id: 'acct-1', provider: 'baileys' }],
+      whatsapp_config: [{ account_id: 'acct-1' }],
       broadcasts: [
         {
           id: 'bc-1',
@@ -627,18 +625,6 @@ describe('enqueuePendingBroadcastRecipients', () => {
     expect(state.tables[OUTBOUND_QUEUE_TABLE]).toHaveLength(2);
   });
 
-  it('rejects non-Baileys accounts', async () => {
-    const { db } = fixture({
-      whatsapp_config: [{ account_id: 'acct-1', provider: 'cloud_api' }],
-    });
-    await expect(
-      enqueuePendingBroadcastRecipients(db, {
-        accountId: 'acct-1',
-        broadcastId: 'bc-1',
-      }),
-    ).rejects.toMatchObject({ code: 'not_baileys', status: 400 });
-  });
-
   it('rejects a broadcast that does not belong to the account', async () => {
     const { db } = fixture({ broadcasts: [] });
     await expect(
@@ -739,7 +725,7 @@ describe('enqueuePendingBroadcastRecipients', () => {
 describe('getBroadcastQueueStatus', () => {
   it('reports queue depth, recipient counts and done state', async () => {
     const { db } = makeDb({
-      whatsapp_config: [{ account_id: 'acct-1', provider: 'baileys' }],
+      whatsapp_config: [{ account_id: 'acct-1' }],
       broadcasts: [
         {
           id: 'bc-1',
@@ -766,7 +752,6 @@ describe('getBroadcastQueueStatus', () => {
     });
 
     const status = await getBroadcastQueueStatus(db, 'acct-1', 'bc-1');
-    expect(status.provider).toBe('baileys');
     expect(status.broadcast).toMatchObject({
       id: 'bc-1',
       status: 'sending',
@@ -806,7 +791,6 @@ describe('getBroadcastQueueStatus', () => {
     });
     const status = await getBroadcastQueueStatus(db, 'acct-1', 'bc-1');
     expect(status.done).toBe(true);
-    expect(status.provider).toBe('baileys');
   });
 
   it('throws not_found for another account', async () => {
@@ -849,7 +833,7 @@ describe('getBroadcastQueueStatus', () => {
 
   it('flags stale active rows when a processing lease expired or a queued row is overdue', async () => {
     const base = {
-      whatsapp_config: [{ account_id: 'acct-1', provider: 'baileys' }],
+      whatsapp_config: [{ account_id: 'acct-1' }],
       broadcasts: [
         {
           id: 'bc-1',

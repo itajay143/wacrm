@@ -49,7 +49,6 @@ export interface WorkerQrSnapshot {
  *  Never contains credentials, Signal keys, tokens or auth state. */
 export interface WorkerSessionSnapshot {
   accountId: string
-  provider: 'baileys'
   status: SessionStatus
   qr: WorkerQrSnapshot | null
   meJid: string | null

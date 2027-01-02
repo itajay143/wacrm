@@ -4,9 +4,9 @@
 // `dispatchWebhookEvent` finds the account's active endpoints
 // subscribed to an event, signs one JSON payload, and POSTs it to
 // each in parallel. It is best-effort and never throws — callers fire
-// it from the shared inbound pipeline (Meta webhook `after()` or the
-// worker event callback), where a failed delivery must not affect
-// message processing or the response.
+// it from the shared inbound pipeline (the worker event callback),
+// where a failed delivery must not affect message processing or the
+// response.
 //
 // Delivery semantics (documented in docs/public-api.md):
 //   - At-most-once per event, single attempt with a short timeout.

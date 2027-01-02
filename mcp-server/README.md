@@ -17,16 +17,16 @@ The tools drive accounts connected through **WhatsApp Web (Baileys)**
 via the worker (see
 [docs/whatsapp-web-baileys.md](../docs/whatsapp-web-baileys.md)). The
 Meta Cloud API provider has been removed. `whatsapp_message_id` values
-are opaque provider ids (a WhatsApp Web key id; historical rows may
-carry a Meta `wamid.…`) — pass them back verbatim. Templates resolve
-from the account's local template library (stored locally, no Meta
-approval, rendered by the worker). The 24-hour customer-service window
-is a product guardrail. Broadcasts are queued and paced by the worker,
-so poll `get_broadcast` for progress. Text, template and media sends all
-work over WhatsApp Web; `media_url` accepts a public `https://` URL or
-an `/api/media/...` URL from one of your own messages, and
-`send_message` template `params` accepts either positional body values
-or a structured object (body/header/button values) for local templates.
+are opaque provider ids (a WhatsApp Web key id) — pass them back
+verbatim. Templates resolve from the account's local template library
+(stored locally, no approval step, rendered by the worker). The 24-hour
+customer-service window is a product guardrail. Broadcasts are queued
+and paced by the worker, so poll `get_broadcast` for progress. Text,
+template and media sends all work over WhatsApp Web; `media_url` accepts
+a public `https://` URL or an `/api/media/...` URL from one of your own
+messages, and `send_message` template `params` accepts either positional
+body values or a structured object (body/header/button values) for
+local templates.
 
 ## Prerequisites
 

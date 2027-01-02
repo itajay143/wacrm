@@ -11,7 +11,6 @@ const h = vi.hoisted(() => ({
   sendTemplate: vi.fn(async () => ({ providerMessageId: 'wamid.1' })),
   getTransport: vi.fn(),
   adminConfig: null as Record<string, unknown> | null,
-  decryptThrows: false,
 }));
 
 vi.mock('@/lib/whatsapp/broadcast-queue', async (importOriginal) => {
@@ -21,13 +20,6 @@ vi.mock('@/lib/whatsapp/broadcast-queue', async (importOriginal) => {
     enqueueBroadcastRecipients: h.enqueueBroadcastRecipients,
   };
 });
-
-vi.mock('@/lib/whatsapp/encryption', () => ({
-  decrypt: (v: string) => {
-    if (h.decryptThrows) throw new Error('keyring unavailable');
-    return `dec:${v}`;
-  },
-}));
 
 vi.mock('@/lib/api/v1/contacts', () => ({
   findOrCreateContact: vi.fn(async () => ({ id: 'c1' })),
@@ -137,13 +129,12 @@ beforeEach(() => {
   h.sendTemplate.mockClear();
   h.getTransport.mockReset();
   h.adminConfig = null;
-  h.decryptThrows = false;
 });
 
-describe('createBroadcast — Baileys provider', () => {
+describe('createBroadcast — WhatsApp Web', () => {
   it('fails fast when the local template row is missing', async () => {
     const { db, rpcCalls } = createDb({
-      config: { provider: 'baileys', phone_number_id: null, access_token: null },
+      config: { account_id: 'acct-1' },
       templates: [],
       rpcResult: [{ broadcast_id: 'b-1', recipient_id: 'r-1', contact_id: 'c1' }],
     });
@@ -162,8 +153,8 @@ describe('createBroadcast — Baileys provider', () => {
 
   it('plans a Baileys broadcast with the local template row', async () => {
     const { db } = createDb({
-      config: { provider: 'baileys', phone_number_id: null, access_token: null },
-      templates: [{ ...TEMPLATE, account_id: 'acct-1', source: 'local' }],
+      config: { account_id: 'acct-1' },
+      templates: [{ ...TEMPLATE, account_id: 'acct-1' }],
       rpcResult: [{ broadcast_id: 'b-1', recipient_id: 'r-1', contact_id: 'c1' }],
     });
 
@@ -171,38 +162,18 @@ describe('createBroadcast — Baileys provider', () => {
       templateName: 'promo',
       recipients: [{ to: '+14155550123', params: ['Ann'] }],
     });
-    expect(plan.provider).toBe('baileys');
     expect(plan.templateRow?.name).toBe('promo');
     expect(plan.planned).toEqual([
       { recipientRowId: 'r-1', phone: '14155550123', params: ['Ann'] },
     ]);
   });
 
-  it('never decrypts a retained Meta token for a Baileys account', async () => {
-    h.decryptThrows = true;
-    const { db } = createDb({
-      config: {
-        provider: 'baileys',
-        phone_number_id: null,
-        access_token: 'retained-meta-token',
-      },
-      templates: [{ ...TEMPLATE, account_id: 'acct-1', source: 'local' }],
-      rpcResult: [{ broadcast_id: 'b-1', recipient_id: 'r-1', contact_id: 'c1' }],
-    });
-
-    const plan = await createBroadcast(db, 'acct-1', 'user-1', {
-      templateName: 'promo',
-      recipients: [{ to: '+14155550123', params: ['Ann'] }],
-    });
-    expect(plan.provider).toBe('baileys');
-  });
 });
 
-describe('deliverBroadcast — Baileys provider', () => {
+describe('deliverBroadcast — WhatsApp Web', () => {
   const plan = {
     broadcastId: 'b-1',
     accountId: 'acct-1',
-    provider: 'baileys' as const,
     templateName: 'promo',
     templateLanguage: 'en_US',
     templateRow: TEMPLATE,
@@ -239,7 +210,7 @@ describe('deliverBroadcast — Baileys provider', () => {
 
 });
 
-describe('planBroadcastResume — Baileys provider', () => {
+describe('planBroadcastResume — WhatsApp Web', () => {
   function resumeDb(opts: {
     config: Record<string, unknown>;
     templates: Record<string, unknown>[];
@@ -285,11 +256,11 @@ describe('planBroadcastResume — Baileys provider', () => {
     } as unknown as SupabaseClient;
   }
 
-  it('plans with provider=baileys and the local template row', async () => {
+  it('plans with the local template row', async () => {
     const { plan } = await planBroadcastResume(
       resumeDb({
-        config: { provider: 'baileys', phone_number_id: null, access_token: null },
-        templates: [{ ...TEMPLATE, account_id: 'acct-1', source: 'local' }],
+        config: { account_id: 'acct-1' },
+        templates: [{ ...TEMPLATE, account_id: 'acct-1' }],
         recipients: [
           {
             id: 'r-1',
@@ -302,43 +273,17 @@ describe('planBroadcastResume — Baileys provider', () => {
       'bc-1',
       'pending',
     );
-    expect(plan.provider).toBe('baileys');
     expect(plan.templateRow?.name).toBe('promo');
     expect(plan.planned).toEqual([
       { recipientRowId: 'r-1', phone: '14155550123', params: ['Ann'] },
     ]);
   });
 
-  it('never decrypts a retained Meta token when resuming a Baileys broadcast', async () => {
-    h.decryptThrows = true;
-    const { plan } = await planBroadcastResume(
-      resumeDb({
-        config: {
-          provider: 'baileys',
-          phone_number_id: null,
-          access_token: 'retained-meta-token',
-        },
-        templates: [{ ...TEMPLATE, account_id: 'acct-1', source: 'local' }],
-        recipients: [
-          {
-            id: 'r-1',
-            template_params: ['Ann'],
-            contact: { phone: '+14155550123' },
-          },
-        ],
-      }),
-      'acct-1',
-      'bc-1',
-      'pending',
-    );
-    expect(plan.provider).toBe('baileys');
-  });
-
   it('refuses to resume a Baileys broadcast whose template row is gone', async () => {
     await expect(
       planBroadcastResume(
         resumeDb({
-          config: { provider: 'baileys', phone_number_id: null, access_token: null },
+          config: { account_id: 'acct-1' },
           templates: [],
           recipients: [
             {
@@ -362,8 +307,8 @@ describe('planBroadcastResume — Baileys provider', () => {
     await expect(
       planBroadcastResume(
         resumeDb({
-          config: { provider: 'baileys', phone_number_id: null, access_token: null },
-          templates: [{ id: 'broken-row', language: 'en_US', source: 'local' }],
+          config: { account_id: 'acct-1' },
+          templates: [{ id: 'broken-row', language: 'en_US' }],
           recipients: [
             {
               id: 'r-1',
@@ -383,28 +328,4 @@ describe('planBroadcastResume — Baileys provider', () => {
     });
   });
 
-  it('rejects legacy Cloud API accounts with the removal error', async () => {
-    await expect(
-      planBroadcastResume(
-        resumeDb({
-          config: { provider: 'cloud_api' },
-          templates: [],
-          recipients: [
-            {
-              id: 'r-1',
-              template_params: [],
-              contact: { phone: '+14155550123' },
-            },
-          ],
-        }),
-        'acct-1',
-        'bc-1',
-        'pending',
-      ),
-    ).rejects.toMatchObject({
-      code: 'whatsapp_not_configured',
-      status: 400,
-      message: expect.stringContaining('Cloud API is no longer supported'),
-    });
-  });
 });

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
-  config: { provider: 'baileys' } as Record<string, unknown> | null,
+  config: { account_id: 'acct-1' } as Record<string, unknown> | null,
   templateRows: [] as unknown[],
   insertedMessage: null as Record<string, unknown> | null,
   sendTemplate: vi.fn(),
@@ -58,24 +58,12 @@ vi.mock('./admin-client', () => ({
   }),
 }))
 
-vi.mock('@/lib/whatsapp/transport', () => {
-  class WhatsAppNotConfiguredError extends Error {}
-  return {
-    WhatsAppNotConfiguredError,
-    getTransport: vi.fn(async (_accountId: string, opts?: { config?: { provider?: string } }) => {
-      if (opts?.config?.provider === 'cloud_api') {
-        throw new WhatsAppNotConfiguredError(
-          'WhatsApp Cloud API is no longer supported. Connect your WhatsApp number via WhatsApp Web in Settings → WhatsApp.',
-        )
-      }
-      return {
-        provider: 'baileys',
-        sendTemplate: state.sendTemplate,
-        sendText: state.sendText,
-      }
-    }),
-  }
-})
+vi.mock('@/lib/whatsapp/transport', () => ({
+  getTransport: vi.fn(async () => ({
+    sendTemplate: state.sendTemplate,
+    sendText: state.sendText,
+  })),
+}))
 
 import { engineSendTemplate, engineSendText } from './engine-send'
 
@@ -86,7 +74,6 @@ const BASE_ROW = {
   category: 'Utility',
   language: 'en_US',
   body_text: 'Your order {{1}} ships on {{2}}',
-  source: 'local',
   created_at: '2026-01-01T00:00:00Z',
 }
 
@@ -101,7 +88,7 @@ const SEND_ARGS = {
 }
 
 beforeEach(() => {
-  state.config = { provider: 'baileys' }
+  state.config = { account_id: 'acct-1' }
   state.templateRows = []
   state.insertedMessage = null
   state.sendTemplate.mockReset()
@@ -137,7 +124,6 @@ describe('engineSendTemplate — Baileys transport dispatch', () => {
         content_type: 'template',
         template_name: 'order_update',
         message_id: 'wamid.auto',
-        provider: 'baileys',
         media_url: `https://cdn.example.com/header.${headerType}`,
       })
     },
@@ -226,15 +212,6 @@ describe('engineSendTemplate — Baileys transport dispatch', () => {
     await expect(engineSendTemplate(SEND_ARGS)).rejects.toThrow(/Settings → Templates/)
     expect(state.sendTemplate).not.toHaveBeenCalled()
   })
-
-  it('rejects legacy Cloud API accounts with the removal error', async () => {
-    state.config = { provider: 'cloud_api' }
-
-    await expect(engineSendTemplate(SEND_ARGS)).rejects.toThrow(
-      /Cloud API is no longer supported/,
-    )
-    expect(state.sendTemplate).not.toHaveBeenCalled()
-  })
 })
 
 describe('engineSendText — Baileys transport dispatch', () => {
@@ -253,7 +230,6 @@ describe('engineSendText — Baileys transport dispatch', () => {
       content_type: 'text',
       content_text: 'Hello there',
       message_id: 'wamid.text',
-      provider: 'baileys',
     })
   })
 })

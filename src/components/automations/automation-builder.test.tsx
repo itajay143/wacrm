@@ -45,17 +45,10 @@ function template(overrides: Partial<MessageTemplate> = {}): MessageTemplate {
     header_type: 'text',
     header_content: 'Hello {{1}}',
     header_media_url: null,
-    header_handle: null,
     body_text: 'Hi {{1}}, welcome!',
     footer_text: null,
     buttons: [{ type: 'URL', text: 'Shop', url: 'https://shop.test/{{1}}' }],
-    sample_values: null,
     status: 'APPROVED',
-    source: 'local',
-    meta_template_id: null,
-    rejection_reason: null,
-    submission_error: null,
-    quality_score: null,
     created_at: '2027-01-01T10:00:00.000Z',
     updated_at: '2027-01-01T10:00:00.000Z',
     user_id: 'user-1',
@@ -84,7 +77,6 @@ const resources = {
 }
 
 interface SetupOptions {
-  localTemplates?: boolean
   templates?: MessageTemplate[]
   saveResponse?: { status?: number; body?: unknown }
 }
@@ -115,13 +107,6 @@ function setup(options: SetupOptions = {}) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = (init?.method ?? 'GET').toUpperCase()
-    if (url === '/api/whatsapp/provider') {
-      return jsonResponse({
-        provider: options.localTemplates === false ? 'cloud_api' : 'baileys',
-        local_templates: options.localTemplates !== false,
-        enforce_24h_window: true,
-      })
-    }
     if (url === '/api/account/members') {
       return jsonResponse({ members: resources.members })
     }
@@ -254,8 +239,8 @@ describe('automation builder serialization helpers', () => {
 })
 
 describe('AutomationBuilder', () => {
-  it('renders the create header, navigates back, and loads provider-scoped templates', async () => {
-    const { supabase } = setup({ localTemplates: true })
+  it('renders the create header, navigates back, and loads approved local templates', async () => {
+    const { supabase } = setup()
     await renderBuilder()
 
     expect(screen.getByPlaceholderText('Untitled automation')).toBeTruthy()
@@ -267,7 +252,6 @@ describe('AutomationBuilder', () => {
 
     const templateQuery = supabase.calls.find((call) => call.table === 'message_templates')
     expect(hasOp(templateQuery!, 'eq', 'status', 'APPROVED')).toBe(true)
-    expect(hasOp(templateQuery!, 'eq', 'source', 'local')).toBe(true)
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to automations' }))
     expect(mocks.push).toHaveBeenCalledWith('/automations')

@@ -4,7 +4,7 @@ import {
   type DocumentClickInput,
 } from "./document-click";
 
-const PROXY_URL = "/api/whatsapp/media/123456";
+const PROXY_URL = "/api/media/chat-media/a/inbound/123456";
 const BUCKET_URL =
   "https://x.supabase.co/storage/v1/object/public/chat-media/a/1700000000000-report.pdf";
 

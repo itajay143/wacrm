@@ -66,7 +66,7 @@ function makeDb(rpcResult: { data: unknown; error: unknown }) {
             eq: () => ({
               single: () =>
                 Promise.resolve({
-                  data: { provider: 'baileys' },
+                  data: { account_id: 'acct-1' },
                   error: null,
                 }),
             }),
@@ -88,7 +88,6 @@ function makeDb(rpcResult: { data: unknown; error: unknown }) {
                   language: 'en_US',
                   body_text: 'Hi {{1}}',
                   status: 'APPROVED',
-                  source: 'local',
                 },
               ],
               error: null,
@@ -419,10 +418,10 @@ describe('finalizeBroadcastStatus', () => {
   });
 });
 
-describe('createBroadcast legacy provider guard', () => {
-  it('rejects an unmigrated cloud_api config before persisting', async () => {
+describe('createBroadcast configuration guard', () => {
+  it('rejects an account with no whatsapp_config row before persisting', async () => {
     const { db, calls } = makeDb({ data: [], error: null });
-    const legacyDb = {
+    const unconfiguredDb = {
       ...(db as object),
       from(table: string) {
         if (table === 'whatsapp_config') {
@@ -431,7 +430,7 @@ describe('createBroadcast legacy provider guard', () => {
               eq: () => ({
                 single: () =>
                   Promise.resolve({
-                    data: { provider: 'cloud_api' },
+                    data: null,
                     error: null,
                   }),
               }),
@@ -443,7 +442,7 @@ describe('createBroadcast legacy provider guard', () => {
     } as unknown as SupabaseClient;
 
     await expect(
-      createBroadcast(legacyDb, 'acc', 'user', {
+      createBroadcast(unconfiguredDb, 'acc', 'user', {
         templateName: 'promo',
         recipients: [{ to: '+14155550123' }],
       })

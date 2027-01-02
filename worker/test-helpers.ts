@@ -270,7 +270,6 @@ export function makeSnapshot(
 ): WorkerSessionSnapshot {
   return {
     accountId,
-    provider: 'baileys',
     status,
     qr: null,
     meJid: null,

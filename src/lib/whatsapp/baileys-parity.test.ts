@@ -10,7 +10,6 @@ type SendTemplateInput = {
 
 const h = vi.hoisted(() => ({
   transport: {
-    provider: 'baileys',
     sendText: vi.fn(async () => ({ providerMessageId: 'B-1' })),
     sendMedia: vi.fn(async () => ({ providerMessageId: 'B-2' })),
     sendTemplate: vi.fn<
@@ -25,9 +24,6 @@ const h = vi.hoisted(() => ({
   },
   getTransport: vi.fn(),
   config: {
-    provider: 'baileys',
-    phone_number_id: null,
-    access_token: null,
   } as Record<string, unknown>,
   templateRows: [] as Record<string, unknown>[],
   insertedMessages: [] as Record<string, unknown>[],
@@ -132,8 +128,8 @@ const TEMPLATE: MessageTemplate = {
 };
 
 beforeEach(() => {
-  h.config = { provider: 'baileys', phone_number_id: null, access_token: null };
-  h.templateRows = [{ ...TEMPLATE, account_id: 'acct-1', source: 'local' }];
+  h.config = { account_id: 'acct-1' };
+  h.templateRows = [{ ...TEMPLATE, account_id: 'acct-1' }];
   h.insertedMessages.length = 0;
   h.conversationUpdates.length = 0;
   for (const fn of Object.values(h.transport)) {
@@ -192,7 +188,6 @@ describe('Baileys parity — automations template step', () => {
       media_url: 'https://cdn.example.com/order.png',
       template_name: 'order_update',
       message_id: 'B-3',
-      provider: 'baileys',
     });
     expect(h.conversationUpdates[0]).toMatchObject({
       last_message_text: 'Your order A123 ships on Friday',
@@ -267,7 +262,6 @@ describe('Baileys parity — flows interactive buttons/list steps', () => {
         buttons,
       },
       message_id: 'B-4',
-      provider: 'baileys',
     });
   });
 
@@ -308,7 +302,6 @@ describe('Baileys parity — flows interactive buttons/list steps', () => {
         button_label: 'View plans',
         sections,
       },
-      provider: 'baileys',
     });
   });
 
@@ -330,13 +323,12 @@ describe('Baileys parity — flows interactive buttons/list steps', () => {
       content_type: 'text',
       content_text: 'Hello from the assistant',
       ai_generated: true,
-      provider: 'baileys',
     });
   });
 });
 
 describe('Baileys parity — AI auto-reply typing', () => {
-  it('shows typing through the transport without requiring Meta credentials', async () => {
+  it('shows typing through the transport without requiring stored credentials', async () => {
     // Mirrors auto-reply.ts showTypingIndicator: transport → sendTyping.
     const transport = await h.getTransport('acct-1', { db: makeDb() });
     await transport.sendTyping({ messageId: 'wamid.inbound-1' });

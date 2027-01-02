@@ -202,16 +202,6 @@ BEGIN
      OR has_table_privilege('authenticated', 'public.whatsapp_config', 'INSERT') THEN
     RAISE EXCEPTION 'authenticated can still write whatsapp_config directly — migration 067 did not apply';
   END IF;
-  IF NOT EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name = 'whatsapp_config'
-      AND column_name = 'app_secret_binding'
-  ) THEN
-    RAISE EXCEPTION 'whatsapp_config.app_secret_binding is missing — migration 070 did not apply';
-  END IF;
-  IF has_column_privilege('authenticated', 'public.whatsapp_config', 'app_secret_binding', 'UPDATE') THEN
-    RAISE EXCEPTION 'authenticated can write whatsapp_config.app_secret_binding';
-  END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'deals_enforce_pipeline_account') THEN
     RAISE EXCEPTION 'deals_enforce_pipeline_account trigger is missing — migration 068 did not apply';
   END IF;
@@ -249,74 +239,16 @@ BEGIN
     RAISE EXCEPTION 'normalize_storage_media_urls triggers are missing — migration 069 did not apply';
   END IF;
 
-  -- 075: provider column + relaxed Meta-only NOT NULLs + partial unique.
-  IF NOT EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name = 'whatsapp_config'
-      AND column_name = 'provider'
-      AND is_nullable = 'NO'
-      AND column_default = '''baileys''::text'
-  ) THEN
-    RAISE EXCEPTION
-      'whatsapp_config.provider is missing or not NOT NULL DEFAULT baileys — migration 094 did not apply';
-  END IF;
-  IF coalesce(pg_get_constraintdef(
-       (SELECT oid FROM pg_constraint
-        WHERE conname = 'whatsapp_config_provider_check'
-          AND conrelid = 'public.whatsapp_config'::regclass)
-     ), '') NOT LIKE '%baileys%' THEN
-    RAISE EXCEPTION
-      'whatsapp_config_provider_check does not allow baileys — migration 075 did not apply';
-  END IF;
-  IF EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name = 'whatsapp_config'
-      AND column_name IN ('phone_number_id', 'access_token')
-      AND is_nullable = 'NO'
-  ) THEN
-    RAISE EXCEPTION
-      'whatsapp_config.phone_number_id/access_token are still NOT NULL — migration 075 did not apply';
-  END IF;
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_index i
-    WHERE i.indexrelid = to_regclass('public.uq_whatsapp_config_phone_number_id')
-      AND i.indisunique
-      AND pg_get_expr(i.indpred, i.indrelid) LIKE '%phone_number_id IS NOT NULL%'
-  ) THEN
-    RAISE EXCEPTION
-      'uq_whatsapp_config_phone_number_id (partial UNIQUE) is missing — migration 075 did not apply';
-  END IF;
-  IF to_regclass('public.whatsapp_config_phone_number_id_key') IS NOT NULL THEN
-    RAISE EXCEPTION
-      'the full UNIQUE(phone_number_id) constraint still exists — migration 075 did not apply';
-  END IF;
-
-  -- 080: provider-neutral message addressing columns.
-  IF (
-    SELECT COUNT(*) FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name = 'messages'
-      AND column_name IN ('whatsapp_message_key', 'provider')
-  ) <> 2 THEN
-    RAISE EXCEPTION
-      'messages.whatsapp_message_key/provider are missing — migration 080 did not apply';
-  END IF;
+  -- 080/094: Baileys message addressing key (the provider column was
+  -- dropped by the final removal migration 094).
   IF NOT EXISTS (
     SELECT 1 FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'messages'
-      AND column_name = 'provider'
-      AND is_nullable = 'NO'
-      AND column_default = '''baileys''::text'
+      AND column_name = 'whatsapp_message_key'
+      AND data_type = 'jsonb'
   ) THEN
     RAISE EXCEPTION
-      'messages.provider is not NOT NULL DEFAULT baileys — migration 094 did not apply';
-  END IF;
-  IF coalesce(pg_get_constraintdef(
-       (SELECT oid FROM pg_constraint
-        WHERE conname = 'messages_provider_check'
-          AND conrelid = 'public.messages'::regclass)
-     ), '') NOT LIKE '%baileys%' THEN
-    RAISE EXCEPTION
-      'messages_provider_check does not allow baileys — migration 080 did not apply';
+      'messages.whatsapp_message_key is missing — migration 080 did not apply';
   END IF;
   IF to_regclass('public.idx_messages_whatsapp_message_key_id') IS NULL THEN
     RAISE EXCEPTION
@@ -341,12 +273,12 @@ BEGIN
     SELECT COUNT(*) FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'whatsapp_sessions'
       AND column_name IN (
-        'account_id', 'provider', 'status', 'me_jid', 'me_lid', 'phone_e164',
+        'account_id', 'status', 'me_jid', 'me_lid', 'phone_e164',
         'push_name', 'device_info', 'last_connected_at', 'last_disconnect_code',
         'last_error', 'reconnect_attempts', 'lock_owner', 'locked_until',
         'created_at', 'updated_at'
       )
-  ) <> 16 THEN
+  ) <> 15 THEN
     RAISE EXCEPTION 'whatsapp_sessions is missing columns — migration 076 did not apply';
   END IF;
   IF coalesce(pg_get_constraintdef(
@@ -509,25 +441,8 @@ BEGIN
       'idx_contacts_account_wa_lid (partial UNIQUE) is missing — migration 081 did not apply';
   END IF;
 
-  -- 079: local templates + provider-aware 24h guardrail.
-  IF NOT EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name = 'message_templates'
-      AND column_name = 'source'
-      AND is_nullable = 'NO'
-      AND column_default = '''meta''::text'
-  ) THEN
-    RAISE EXCEPTION
-      'message_templates.source is missing or not NOT NULL DEFAULT meta — migration 079 did not apply';
-  END IF;
-  IF coalesce(pg_get_constraintdef(
-       (SELECT oid FROM pg_constraint
-        WHERE conname = 'message_templates_source_check'
-          AND conrelid = 'public.message_templates'::regclass)
-     ), '') NOT LIKE '%local%' THEN
-    RAISE EXCEPTION
-      'message_templates_source_check does not allow local — migration 079 did not apply';
-  END IF;
+  -- 079: 24h guardrail setting (the template source column added in 079
+  -- was dropped by the final removal migration 094).
   IF NOT EXISTS (
     SELECT 1 FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'whatsapp_config'
@@ -568,19 +483,6 @@ BEGIN
   END IF;
 
   -- 076/077/078 constraint + role + account-link assertions (GAP-56).
-  IF coalesce(pg_get_constraintdef(
-       (SELECT oid FROM pg_constraint
-        WHERE conname = 'whatsapp_sessions_provider_check'
-          AND conrelid = 'public.whatsapp_sessions'::regclass)
-     ), '') NOT LIKE '%baileys%'
-     OR coalesce(pg_get_constraintdef(
-       (SELECT oid FROM pg_constraint
-        WHERE conname = 'whatsapp_sessions_provider_check'
-          AND conrelid = 'public.whatsapp_sessions'::regclass)
-     ), '') NOT LIKE '%cloud_api%' THEN
-    RAISE EXCEPTION
-      'whatsapp_sessions_provider_check is missing providers — migration 076 did not apply';
-  END IF;
 
   IF coalesce(pg_get_constraintdef(
        (SELECT oid FROM pg_constraint
@@ -778,6 +680,83 @@ BEGIN
      OR NOT has_function_privilege('service_role', 'public.cancel_broadcast(uuid,uuid)', 'EXECUTE') THEN
     RAISE EXCEPTION
       'cancel_broadcast grants are wrong — migration 085 did not apply';
+  END IF;
+  -- 094: final Baileys-only schema — Meta-only columns, provider/source
+  -- discriminators, their indexes and CHECK constraints are gone.
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'whatsapp_config'
+      AND column_name IN (
+        'phone_number_id', 'waba_id', 'access_token', 'verify_token',
+        'app_secret_binding', 'registered_at', 'subscribed_apps_at',
+        'last_registration_error', 'connected_at', 'mirror_inbound_media',
+        'provider'
+      )
+  ) THEN
+    RAISE EXCEPTION
+      'whatsapp_config still has Meta-only or provider columns — migration 094 did not apply';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'messages'
+      AND column_name = 'provider'
+  ) THEN
+    RAISE EXCEPTION
+      'messages.provider still exists — migration 094 did not apply';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'whatsapp_sessions'
+      AND column_name = 'provider'
+  ) THEN
+    RAISE EXCEPTION
+      'whatsapp_sessions.provider still exists — migration 094 did not apply';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'message_templates'
+      AND column_name IN (
+        'meta_template_id', 'quality_score', 'rejection_reason',
+        'submission_error', 'header_handle', 'sample_values',
+        'last_submitted_at', 'source'
+      )
+  ) THEN
+    RAISE EXCEPTION
+      'message_templates still has Meta-only or source columns — migration 094 did not apply';
+  END IF;
+  IF to_regclass('public.uq_whatsapp_config_phone_number_id') IS NOT NULL
+     OR to_regclass('public.idx_whatsapp_config_registered_at') IS NOT NULL
+     OR to_regclass('public.idx_message_templates_meta_template_id') IS NOT NULL THEN
+    RAISE EXCEPTION 'a Meta-only index still exists — migration 094 did not apply';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname IN (
+      'whatsapp_config_provider_check',
+      'messages_provider_check',
+      'whatsapp_sessions_provider_check',
+      'message_templates_source_check',
+      'message_templates_quality_score_check',
+      'message_templates_status_meta_check'
+    )
+      AND conrelid IN (
+        'public.whatsapp_config'::regclass,
+        'public.messages'::regclass,
+        'public.whatsapp_sessions'::regclass,
+        'public.message_templates'::regclass
+      )
+  ) THEN
+    RAISE EXCEPTION
+      'a Meta-only/provider/source CHECK constraint still exists — migration 094 did not apply';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'message_templates'
+      AND column_name = 'status'
+      AND column_default = '''APPROVED''::text'
+  ) THEN
+    RAISE EXCEPTION
+      'message_templates.status is not DEFAULT APPROVED — migration 094 did not apply';
   END IF;
 
   -- 086: contact identity map (aliases, LID↔PN mappings, merge RPC).
@@ -1041,17 +1020,20 @@ BEGIN
       'complete_whatsapp_outbound_queue_broadcast does not persist all part ids — migration 089 did not apply';
   END IF;
 
-  -- 092: dashboard_overview counts cancelled broadcasts in the
-  -- delivered/read KPIs and derives setup connectivity per provider.
+  -- 092/094: dashboard_overview counts cancelled broadcasts in the
+  -- delivered/read KPIs and derives setup connectivity from the Baileys
+  -- session only.
   IF pg_get_functiondef('public.dashboard_overview(integer,text)'::regprocedure)
        NOT LIKE '%status IN (''sending'', ''sent'', ''cancelled'')%' THEN
     RAISE EXCEPTION
       'dashboard_overview broadcast KPIs do not include cancelled — migration 092 did not apply';
   END IF;
   IF pg_get_functiondef('public.dashboard_overview(integer,text)'::regprocedure)
-       NOT LIKE '%whatsapp_sessions%' THEN
+       NOT LIKE '%whatsapp_sessions%'
+     OR pg_get_functiondef('public.dashboard_overview(integer,text)'::regprocedure)
+       LIKE '%provider%' THEN
     RAISE EXCEPTION
-      'dashboard_overview setup connectivity is not provider-aware — migration 092 did not apply';
+      'dashboard_overview setup connectivity is not Baileys-session-only — migration 094 did not apply';
   END IF;
 
   -- 093: resolved template text-header persistence.

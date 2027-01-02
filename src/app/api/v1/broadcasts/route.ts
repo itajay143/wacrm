@@ -14,9 +14,8 @@
 //   }
 //
 // The broadcast + its recipient rows are persisted synchronously, then
-// delivery is enqueued for the worker's paced outbound queue (legacy
-// `cloud_api` accounts fail closed). Poll `GET /api/v1/broadcasts/{id}`
-// for progress.
+// delivery is enqueued for the worker's paced outbound queue. Poll
+// `GET /api/v1/broadcasts/{id}` for progress.
 //
 // Response (202):
 //   { "data": { "broadcast_id", "status": "sending",

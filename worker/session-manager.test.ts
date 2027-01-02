@@ -25,7 +25,7 @@ function setup(
 ) {
   const configRow =
     opts.configRow === undefined
-      ? { account_id: 'acc-1', provider: 'baileys', user_id: 'owner-1', status: 'disconnected' }
+      ? { account_id: 'acc-1', user_id: 'owner-1', status: 'disconnected' }
       : opts.configRow
   const tables: Record<string, Row[]> = {
     whatsapp_config: configRow ? [configRow] : [],
@@ -100,7 +100,6 @@ describe('snapshotFromRow', () => {
     const snapshot = snapshotFromRow(null, 1_700_000_000_000)
     expect(snapshot).toEqual({
       accountId: '',
-      provider: 'baileys',
       status: 'disconnected',
       qr: null,
       meJid: null,
@@ -230,17 +229,6 @@ describe('SessionManager.connect', () => {
     expect(ctx.sessionFactory).not.toHaveBeenCalled()
   })
 
-  it('rejects accounts still on the cloud_api provider', async () => {
-    const ctx = setup({
-      configRow: { account_id: 'acc-1', provider: 'cloud_api', user_id: 'owner-1' },
-    })
-    await expect(ctx.manager.connect('acc-1')).rejects.toMatchObject({
-      code: 'bad_request',
-      message: expect.stringContaining('baileys'),
-    })
-    expect(ctx.sessionFactory).not.toHaveBeenCalled()
-  })
-
   it('rejects when another worker holds the session lease', async () => {
     const ctx = setup({
       rpc: (name) => {
@@ -312,7 +300,6 @@ describe('SessionManager disconnect / logout / restart', () => {
       onConflict: 'account_id',
       payload: expect.objectContaining({
         account_id: 'acc-1',
-        provider: 'baileys',
         status: 'disconnected',
         reconnect_attempts: 0,
       }),
@@ -662,26 +649,16 @@ describe('SessionManager.send', () => {
     })
   })
 
-  it('loads only local template rows for the Baileys session', async () => {
+  it('loads the template row for the Baileys session', async () => {
     const ctx = setup({
       tables: {
         message_templates: [
-          {
-            id: 'tpl-meta',
-            user_id: 'user-1',
-            account_id: 'acc-1',
-            name: 'promo',
-            language: 'en_US',
-            source: 'meta',
-            body_text: 'Meta copy',
-          },
           {
             id: 'tpl-local',
             user_id: 'user-1',
             account_id: 'acc-1',
             name: 'promo',
             language: 'en_US',
-            source: 'local',
             body_text: 'Local copy',
           },
         ],
@@ -696,7 +673,7 @@ describe('SessionManager.send', () => {
     }) => Promise<Record<string, unknown> | null>
     await expect(
       loadTemplate({ accountId: 'acc-1', name: 'promo', language: 'en_US' })
-    ).resolves.toMatchObject({ id: 'tpl-local', source: 'local' })
+    ).resolves.toMatchObject({ id: 'tpl-local' })
   })
 
   it('resolves keys and interactive prompts for later template parts', async () => {
@@ -827,10 +804,9 @@ describe('SessionManager.resumeAll', () => {
     const ctx = setup({
       tables: {
         whatsapp_config: [
-          { account_id: 'acc-1', provider: 'baileys', user_id: 'owner-1' },
-          { account_id: 'acc-2', provider: 'cloud_api', user_id: 'owner-1' },
-          { account_id: 'acc-3', provider: 'baileys', user_id: 'owner-1' },
-          { account_id: 'acc-4', provider: 'baileys', user_id: 'owner-1' },
+          { account_id: 'acc-1', user_id: 'owner-1' },
+          { account_id: 'acc-3', user_id: 'owner-1' },
+          { account_id: 'acc-4', user_id: 'owner-1' },
         ],
         whatsapp_sessions: [
           { account_id: 'acc-1', status: 'connected' },
@@ -923,8 +899,8 @@ describe('SessionManager heartbeat and shutdown', () => {
     const ctx = setup({
       tables: {
         whatsapp_config: [
-          { account_id: 'acc-1', provider: 'baileys', user_id: 'owner-1' },
-          { account_id: 'acc-2', provider: 'baileys', user_id: 'owner-1' },
+          { account_id: 'acc-1', user_id: 'owner-1' },
+          { account_id: 'acc-2', user_id: 'owner-1' },
         ],
       },
     })
@@ -954,8 +930,8 @@ describe('SessionManager heartbeat and shutdown', () => {
     const ctx = setup({
       tables: {
         whatsapp_config: [
-          { account_id: 'acc-1', provider: 'baileys', user_id: 'owner-1' },
-          { account_id: 'acc-2', provider: 'baileys', user_id: 'owner-1' },
+          { account_id: 'acc-1', user_id: 'owner-1' },
+          { account_id: 'acc-2', user_id: 'owner-1' },
         ],
       },
     })
@@ -1002,7 +978,7 @@ describe('SessionManager heartbeat and shutdown', () => {
     const ctx = setup({
       tables: {
         whatsapp_config: [
-          { account_id: 'acc-1', provider: 'baileys', user_id: 'owner-1' },
+          { account_id: 'acc-1', user_id: 'owner-1' },
         ],
         whatsapp_sessions: [{ account_id: 'acc-1', status: 'connected' }],
       },
@@ -1051,7 +1027,7 @@ describe('SessionManager concurrency and reconciliation', () => {
     const ctx = setup({
       tables: {
         whatsapp_config: [
-          { account_id: 'acc-1', provider: 'baileys', user_id: 'owner-1' },
+          { account_id: 'acc-1', user_id: 'owner-1' },
         ],
         whatsapp_sessions: [{ account_id: 'acc-1', status: 'pairing' }],
       },
@@ -1080,12 +1056,12 @@ describe('SessionManager concurrency and reconciliation', () => {
     })
   })
 
-  it('stops a local session when the account leaves the baileys provider', async () => {
+  it('stops a local session when the account config is removed', async () => {
     const ctx = setup()
     await ctx.manager.connect('acc-1')
     const session = ctx.sessions.get('acc-1')!
     session.status = 'connected'
-    ctx.db.tables.whatsapp_config[0].provider = 'cloud_api'
+    ctx.db.tables.whatsapp_config.length = 0
 
     await ctx.manager.reconcile()
 
@@ -1109,7 +1085,7 @@ describe('SessionManager concurrency and reconciliation', () => {
     const ctx = setup({
       tables: {
         whatsapp_config: [
-          { account_id: 'acc-1', provider: 'baileys', user_id: 'owner-1' },
+          { account_id: 'acc-1', user_id: 'owner-1' },
         ],
         whatsapp_sessions: [{ account_id: 'acc-1', status: 'reconnecting' }],
       },
@@ -1369,7 +1345,7 @@ describe('SessionManager auth lookup failures', () => {
     const ctx = setup({
       tables: {
         whatsapp_sessions: [
-          { account_id: 'acc-1', provider: 'baileys', status: 'connected' },
+          { account_id: 'acc-1', status: 'connected' },
         ],
       },
       authHas: () => {

@@ -1,10 +1,10 @@
 # Rotating the encryption key
 
-wacrm stores AI provider keys, outbound webhook signing secrets,
-legacy Meta access/verify tokens (kept until the gated Step 5 schema
-drop) and — when the encrypted fallback WhatsApp Web auth-state store is
-used — session credentials and Signal keys encrypted with AES-256-GCM. Nothing changes for existing
-deployments: a single `ENCRYPTION_KEY` keeps working exactly as before.
+wacrm stores AI provider keys, outbound webhook signing secrets and —
+when the encrypted fallback WhatsApp Web auth-state store is used —
+session credentials and Signal keys encrypted with AES-256-GCM. Nothing
+changes for existing deployments: a single `ENCRYPTION_KEY` keeps
+working exactly as before.
 This page is for when you want to replace that key, for example after it
 may have leaked.
 
@@ -57,8 +57,8 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 1. **Add the new key.** Keep `ENCRYPTION_KEY` as it is and set
    `ENCRYPTION_KEYS=2:<new key>` in `.env.local` (or your host's
    environment settings). Restart the app. New saves now use key 2,
-   and WhatsApp tokens move to key 2 on their own the next time they
-   are used.
+   and existing encrypted values move to key 2 on their own the next
+   time they are written.
 2. **Re-encrypt what is already stored.** The script needs Node 22.12
    or newer (it runs TypeScript through Node's type stripping) and
    stops with a message on older versions. From a checkout of the same
@@ -70,8 +70,8 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
    npm run secrets:reencrypt
    ```
 
-   It walks `whatsapp_config`, `ai_configs`, `webhook_endpoints` and —
-   when present — the encrypted WhatsApp Web auth-state tables
+   It walks `ai_configs`, `webhook_endpoints` and — when present — the
+   encrypted WhatsApp Web auth-state tables
    (`whatsapp_auth_creds`, `whatsapp_auth_keys`) in batches
    (`--batch-size=200` by default, up to 1000) and prints counts
    per table: scanned, already current, rotated, failed, and conflicts

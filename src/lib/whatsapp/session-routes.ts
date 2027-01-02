@@ -21,7 +21,7 @@ import {
 
 import {
   enqueueAndDispatchSessionCommand,
-  loadAccountProvider,
+  loadAccountConfig,
 } from './session-commands'
 import { localizeWorkerError } from './worker-error-messages'
 import type { SessionCommandType } from './worker-protocol'
@@ -41,18 +41,12 @@ export async function handleSessionCommand(
     if (!limit.success) return rateLimitResponse(limit)
 
     const db = supabaseAdmin()
-    const account = await loadAccountProvider(db, accountId)
+    const account = await loadAccountConfig(db, accountId)
     if (!account) {
       console.error('Error loading whatsapp_config for session command:', accountId)
       return NextResponse.json(
         { error: t('common.internalServerError') },
         { status: 500 }
-      )
-    }
-    if (account.provider !== 'baileys') {
-      return NextResponse.json(
-        { error: t('whatsappSession.notBaileys') },
-        { status: 400 }
       )
     }
 
@@ -66,7 +60,6 @@ export async function handleSessionCommand(
           {
             account_id: accountId,
             user_id: userId,
-            provider: 'baileys',
             status: 'disconnected',
           },
           { onConflict: 'account_id', ignoreDuplicates: true }

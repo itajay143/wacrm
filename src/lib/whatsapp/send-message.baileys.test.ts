@@ -11,9 +11,7 @@ const h = vi.hoisted(() => ({
   sendTyping: vi.fn(),
   config: {
     id: 'cfg-1',
-    provider: 'baileys',
-    phone_number_id: null,
-    access_token: null,
+    account_id: 'acct-1',
   } as Record<string, unknown>,
   templateRows: [] as unknown[],
   contact: { id: 'ct-1', phone: '', wa_jid: null, wa_lid: '123456@lid' } as Record<
@@ -57,7 +55,6 @@ vi.mock('@/lib/whatsapp/transport', async (importOriginal) => {
   return {
     ...actual,
     getTransport: vi.fn(async () => ({
-      provider: 'baileys',
       sendText: h.sendText,
       sendTemplate: h.sendTemplate,
       sendMedia: h.sendMedia,
@@ -113,7 +110,6 @@ const LOCAL_TEMPLATE = {
   category: 'Marketing',
   language: 'en_US',
   body_text: 'Hello {{1}}',
-  source: 'local',
   status: 'APPROVED',
   created_at: '2027-01-01T00:00:00Z',
 };
@@ -124,9 +120,7 @@ beforeEach(() => {
   h.sendMedia.mockReset();
   h.config = {
     id: 'cfg-1',
-    provider: 'baileys',
-    phone_number_id: null,
-    access_token: null,
+    account_id: 'acct-1',
   };
   h.templateRows = [];
   h.contact = { id: 'ct-1', phone: '', wa_jid: null, wa_lid: '123456@lid' };
@@ -157,7 +151,7 @@ describe('sendMessageToConversation — WhatsApp Web (Baileys)', () => {
         to: '123456@lid',
         accountId: 'acct-1',
         templateName: 'promo',
-        template: expect.objectContaining({ name: 'promo', source: 'local' }),
+        template: expect.objectContaining({ name: 'promo' }),
         params: ['Ada'],
       })
     );
@@ -165,7 +159,6 @@ describe('sendMessageToConversation — WhatsApp Web (Baileys)', () => {
       content_type: 'template',
       content_text: 'Hello Ada',
       message_id: '3EB0KEY',
-      provider: 'baileys',
       whatsapp_message_key: { remoteJid: '123456@lid', id: '3EB0KEY', fromMe: true },
     });
     expect(h.capturedMessage).not.toHaveProperty('whatsapp_message_parts');
@@ -278,9 +271,9 @@ describe('sendMessageToConversation — WhatsApp Web (Baileys)', () => {
     expect(h.sendTemplate).not.toHaveBeenCalled();
   });
 
-  it('points local-template repair at Settings instead of Meta sync', async () => {
+  it('points local-template repair at Settings', async () => {
     h.templateRows = [
-      { id: 'broken', name: 'promo', language: 'en_US', source: 'local' },
+      { id: 'broken', name: 'promo', language: 'en_US' },
     ];
     await expect(
       sendMessageToConversation(db(), 'acct-1', {
@@ -321,7 +314,6 @@ describe('sendMessageToConversation — WhatsApp Web (Baileys)', () => {
     expect(h.capturedMessage).toMatchObject({
       content_type: 'text',
       content_text: 'Hi there',
-      provider: 'baileys',
     });
   });
 

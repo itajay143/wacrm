@@ -89,7 +89,6 @@ import { POST } from './route'
 function messageEvent(overrides: Record<string, unknown> = {}) {
   return {
     kind: 'message',
-    provider: 'baileys',
     accountId: 'acc-1',
     configOwnerUserId: 'owner-1',
     providerMessageId: 'IN-1',
@@ -105,7 +104,6 @@ function messageEvent(overrides: Record<string, unknown> = {}) {
 function reactionEvent(overrides: Record<string, unknown> = {}) {
   return {
     kind: 'reaction',
-    provider: 'baileys',
     accountId: 'acc-1',
     configOwnerUserId: 'owner-1',
     providerMessageId: 'IN-2',
@@ -120,7 +118,6 @@ function reactionEvent(overrides: Record<string, unknown> = {}) {
 function statusEvent(overrides: Record<string, unknown> = {}) {
   return {
     kind: 'status',
-    provider: 'baileys',
     accountId: 'acc-1',
     providerMessageId: 'OUT-1',
     status: 'read',
@@ -219,7 +216,6 @@ describe('POST /api/internal/whatsapp/events body validation', () => {
   it.each([
     ['not an object', 'nope', 'event must be an object'],
     ['bad kind', messageEvent({ kind: 'typing' }), 'event.kind must be message, reaction or status'],
-    ['bad provider', messageEvent({ provider: 'cloud_api' }), 'event.provider must be baileys'],
     ['missing accountId', messageEvent({ accountId: '' }), 'message event needs accountId'],
     [
       'missing configOwnerUserId',

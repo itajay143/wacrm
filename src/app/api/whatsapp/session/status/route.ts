@@ -13,7 +13,6 @@ import {
   rateLimitResponse,
   RATE_LIMITS,
 } from '@/lib/rate-limit'
-import { loadAccountProvider } from '@/lib/whatsapp/session-commands'
 import {
   WHATSAPP_SESSION_COLUMNS,
   emptySessionSnapshot,
@@ -49,19 +48,7 @@ export async function GET() {
     if (!limit.success) return rateLimitResponse(limit)
 
     const db = supabaseAdmin()
-    const account = await loadAccountProvider(db, accountId)
-    const provider = account?.provider ?? 'baileys'
     const configured = isWorkerConfigured()
-
-    if (provider !== 'baileys') {
-      return NextResponse.json({
-        provider,
-        session: null,
-        worker: { configured, reachable: false, error: null },
-        reason: 'cloud_api_removed',
-        message: t('whatsappConfig.cloudApiRemoved'),
-      })
-    }
 
     let session: WorkerSessionSnapshot | null = null
     let reachable = false
@@ -99,7 +86,6 @@ export async function GET() {
     }
 
     return NextResponse.json({
-      provider: 'baileys',
       session,
       worker: { configured, reachable, error: workerError },
     })

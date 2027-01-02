@@ -15,7 +15,6 @@ import type {
   SessionCommandType,
   WorkerSessionSnapshot,
 } from './worker-protocol'
-import { normalizeProvider } from './provider'
 import {
   WorkerClientError,
   WorkerUnavailableError,
@@ -40,21 +39,17 @@ export type EnqueueResult =
       httpStatus: number
     }
 
-/** @deprecated Use `normalizeProvider` from `./provider`; kept as an alias for existing callers. */
-export const normalizeConfigProvider = normalizeProvider
-
-export async function loadAccountProvider(
+export async function loadAccountConfig(
   db: SupabaseClient,
   accountId: string
-): Promise<{ provider: 'cloud_api' | 'baileys'; ownerUserId: string } | null> {
+): Promise<{ ownerUserId: string } | null> {
   const { data, error } = await db
     .from('whatsapp_config')
-    .select('provider, user_id')
+    .select('user_id')
     .eq('account_id', accountId)
     .maybeSingle()
   if (error) return null
   return {
-    provider: normalizeConfigProvider(data?.provider),
     ownerUserId: (data?.user_id as string | undefined) ?? '',
   }
 }

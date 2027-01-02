@@ -34,10 +34,8 @@ function stubProvider(enforce = true) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === '/api/whatsapp/provider') {
+      if (String(input) === '/api/whatsapp/config') {
         return jsonResponse({
-          provider: 'baileys',
-          local_templates: true,
           enforce_24h_window: enforce,
         })
       }

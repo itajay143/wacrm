@@ -202,11 +202,9 @@ function InboxPageInner() {
     }
   }, []);
 
-  // Check WhatsApp connection status on mount. The provider-aware health
-  // endpoint resolves connectivity from the worker session for WhatsApp
-  // Web accounts and from Meta credentials for Cloud API accounts —
-  // `whatsapp_config.status` alone is stale after a provider switch or an
-  // unpaired/logged-out Baileys session.
+  // Check WhatsApp connection status on mount. The health endpoint
+  // resolves connectivity from the worker session — `whatsapp_config.status`
+  // alone is stale for an unpaired/logged-out Baileys session.
   useEffect(() => {
     let cancelled = false;
     const checkConnection = async () => {

@@ -19,7 +19,7 @@ vi.mock('@/lib/flows/admin-client', () => ({
       return {
         select: () => ({
           eq: () => ({
-            single: async () => ({
+            maybeSingle: async () => ({
               data: h.state.config,
               error: null,
             }),
@@ -30,13 +30,9 @@ vi.mock('@/lib/flows/admin-client', () => ({
   }),
 }))
 
-import {
-  getTransport,
-  normalizeProvider,
-  WhatsAppNotConfiguredError,
-} from './transport'
+import { getTransport, WhatsAppNotConfiguredError } from './transport'
 
-const BAILEYS_CONFIG = { provider: 'baileys' }
+const BAILEYS_CONFIG = { account_id: 'acc-1' }
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -44,27 +40,12 @@ beforeEach(() => {
   h.state.adminQueries = []
 })
 
-describe('normalizeProvider', () => {
-  it('defaults missing or unknown values to baileys', () => {
-    expect(normalizeProvider(undefined)).toBe('baileys')
-    expect(normalizeProvider(null)).toBe('baileys')
-    expect(normalizeProvider('something-else')).toBe('baileys')
-    expect(normalizeProvider('baileys')).toBe('baileys')
-  })
-
-  it('keeps an explicit legacy cloud_api value labelled as such', () => {
-    expect(normalizeProvider('cloud_api')).toBe('cloud_api')
-  })
-})
-
 describe('getTransport', () => {
-  it('loads the account config and defaults a legacy row to baileys', async () => {
-    h.state.config = {}
-
+  it('loads the account config and returns the Baileys transport', async () => {
     const transport = await getTransport('acc-1')
 
     expect(h.state.adminQueries).toEqual(['whatsapp_config'])
-    expect(transport.provider).toBe('baileys')
+    expect(typeof transport.sendText).toBe('function')
     expect(h.decrypt).not.toHaveBeenCalled()
   })
 
@@ -72,7 +53,7 @@ describe('getTransport', () => {
     const transport = await getTransport('acc-1', { config: BAILEYS_CONFIG })
 
     expect(h.state.adminQueries).toEqual([])
-    expect(transport.provider).toBe('baileys')
+    expect(typeof transport.sendText).toBe('function')
     expect(h.decrypt).not.toHaveBeenCalled()
   })
 
@@ -82,7 +63,7 @@ describe('getTransport', () => {
       return {
         select: () => ({
           eq: () => ({
-            single: async () => ({ data: BAILEYS_CONFIG, error: null }),
+            maybeSingle: async () => ({ data: BAILEYS_CONFIG, error: null }),
           }),
         }),
       }
@@ -93,7 +74,7 @@ describe('getTransport', () => {
 
     expect(from).toHaveBeenCalledTimes(1)
     expect(h.state.adminQueries).toEqual([])
-    expect(transport.provider).toBe('baileys')
+    expect(typeof transport.sendText).toBe('function')
   })
 
   it('throws WhatsAppNotConfiguredError when the account has no config row', async () => {
@@ -101,11 +82,5 @@ describe('getTransport', () => {
     await expect(getTransport('acc-1')).rejects.toBeInstanceOf(
       WhatsAppNotConfiguredError
     )
-  })
-
-  it('fails closed with an actionable message for a lingering cloud_api row', async () => {
-    await expect(
-      getTransport('acc-1', { config: { provider: 'cloud_api' } })
-    ).rejects.toThrow(/Cloud API is no longer supported/)
   })
 })

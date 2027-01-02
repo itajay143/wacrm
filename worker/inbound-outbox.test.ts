@@ -15,7 +15,6 @@ import { createFakeSupabase, testLogger } from './test-helpers'
 function messageEvent(id: string, overrides: Partial<NormalizedInboundEvent> = {}): NormalizedInboundEvent {
   return {
     kind: 'message',
-    provider: 'baileys',
     accountId: 'acc-1',
     configOwnerUserId: 'owner-1',
     providerMessageId: id,

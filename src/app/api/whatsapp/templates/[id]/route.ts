@@ -23,7 +23,7 @@ const t = getT('Api')
  * Per-template endpoint for local templates (WhatsApp Web / Baileys).
  *
  * PATCH  — validate against the product limits and save immediately;
- *          the template stays active (`APPROVED`, source `local`).
+ *          the template stays active (`APPROVED`).
  *
  * DELETE — drop the local row.
  *
@@ -93,7 +93,6 @@ export async function PATCH(request: Request, context: TemplateIdContext) {
         category: payload.category,
         ...templatePayloadColumns(payload),
         status: LOCAL_TEMPLATE_STATUS,
-        source: 'local',
       })
       .eq('id', id)
       .eq('account_id', accountId)

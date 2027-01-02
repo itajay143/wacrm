@@ -28,7 +28,6 @@ import {
   isTerminalSessionStatus,
 } from '../src/lib/whatsapp/worker-protocol'
 import { isLidJid, isPnJid, normalizeJid, parseJid } from '../src/lib/whatsapp/jid'
-import { normalizeProvider } from '../src/lib/whatsapp/provider'
 import {
   messagePartForProviderId,
   storedInteractivePayload,
@@ -58,7 +57,6 @@ import {
 
 export interface SessionRow {
   account_id: string
-  provider?: string | null
   status?: string | null
   me_jid?: string | null
   me_lid?: string | null
@@ -109,7 +107,6 @@ export function snapshotFromRow(row: SessionRow | null, nowMs: number): WorkerSe
     row && isSessionStatus(row.status) ? row.status : 'disconnected'
   return {
     accountId: row?.account_id ?? '',
-    provider: 'baileys',
     status,
     qr: null,
     meJid: row?.me_jid ?? null,
@@ -399,12 +396,11 @@ export class SessionManager {
   }
 
   private async loadAccountConfig(accountId: string): Promise<{
-    provider: 'cloud_api' | 'baileys'
     ownerUserId: string
   }> {
     const { data, error } = await this.supabase
       .from('whatsapp_config')
-      .select('provider, user_id')
+      .select('user_id')
       .eq('account_id', accountId)
       .maybeSingle()
     if (error) {
@@ -414,7 +410,6 @@ export class SessionManager {
       throw new WorkerError('not_configured', 'WhatsApp is not configured for this account')
     }
     return {
-      provider: normalizeProvider(data.provider),
       ownerUserId: data.user_id as string,
     }
   }
@@ -457,7 +452,7 @@ export class SessionManager {
     accountId: string,
     patch: Record<string, unknown>
   ): Promise<void> {
-    const payload = { account_id: accountId, provider: 'baileys', ...patch }
+    const payload = { account_id: accountId, ...patch }
     const { error } = await this.supabase
       .from('whatsapp_sessions')
       .upsert(payload, { onConflict: 'account_id' })
@@ -817,12 +812,6 @@ export class SessionManager {
       throw new WorkerError('worker_unavailable', 'Worker is shutting down')
     }
     const account = await this.loadAccountConfig(accountId)
-    if (account.provider !== 'baileys') {
-      throw new WorkerError(
-        'bad_request',
-        'Account is not on the WhatsApp Web (baileys) provider'
-      )
-    }
 
     const existing = this.sessions.get(accountId)
     if (existing && ACTIVE_STATUSES.includes(existing.getStatus())) {
@@ -1090,7 +1079,7 @@ export class SessionManager {
     const { data, error } = await this.supabase
       .from('whatsapp_sessions')
       .select(
-        'account_id, provider, status, me_jid, me_lid, phone_e164, push_name, last_connected_at, last_disconnect_code, last_error, reconnect_attempts, lock_owner, locked_until, updated_at'
+        'account_id, status, me_jid, me_lid, phone_e164, push_name, last_connected_at, last_disconnect_code, last_error, reconnect_attempts, lock_owner, locked_until, updated_at'
       )
       .eq('account_id', accountId)
       .maybeSingle()
@@ -1100,7 +1089,6 @@ export class SessionManager {
     if (data) return snapshotFromRow(data as SessionRow, this.now())
     return {
       accountId,
-      provider: 'baileys',
       status: 'disconnected',
       qr: null,
       meJid: null,
@@ -1134,8 +1122,7 @@ export class SessionManager {
     for (const row of (data ?? []) as Array<{ account_id: string; status?: string }>) {
       const accountId = row.account_id
       try {
-        const account = await this.loadAccountConfig(accountId)
-        if (account.provider !== 'baileys') continue
+        await this.loadAccountConfig(accountId)
         const isPairing = row.status === 'pairing'
         const hasAuth = isPairing ? true : await this.authStore.has(accountId)
         if (!hasAuth) {
@@ -1167,7 +1154,7 @@ export class SessionManager {
   /**
    * Reconcile the DB session state with the sessions held locally.
    *
-   * - stops a local session whose account left the baileys provider
+   * - stops a local session whose account config was removed
    * - resumes a resumable DB session that is not held locally — in
    *   particular a session skipped at boot because another worker still
    *   held an unexpired lease after a crash; once that lease expires the
@@ -1181,12 +1168,12 @@ export class SessionManager {
     try {
       for (const [accountId, session] of [...this.sessions.entries()]) {
         if (isTerminalSessionStatus(session.getStatus())) continue
-        let account: { provider: 'cloud_api' | 'baileys'; ownerUserId: string } | null
+        let configured = true
         try {
-          account = await this.loadAccountConfig(accountId)
+          await this.loadAccountConfig(accountId)
         } catch (err) {
           if (err instanceof WorkerError && err.code === 'not_configured') {
-            account = null
+            configured = false
           } else {
             this.logger.warn('session reconcile: loading config failed', {
               accountId,
@@ -1195,9 +1182,9 @@ export class SessionManager {
             continue
           }
         }
-        if (!account || account.provider !== 'baileys') {
+        if (!configured) {
           this.logger.warn(
-            'account is no longer on the baileys provider; stopping local session',
+            'account is no longer configured; stopping local session',
             { accountId }
           )
           this.sessions.delete(accountId)
@@ -1224,14 +1211,18 @@ export class SessionManager {
         const accountId = row.account_id
         if (this.sessions.has(accountId)) continue
         try {
-          const account = await this.loadAccountConfig(accountId)
-          if (account.provider !== 'baileys') {
-            await this.updateSessionRow(accountId, {
-              status: 'disconnected',
-              last_error: null,
-              reconnect_attempts: 0,
-            })
-            continue
+          try {
+            await this.loadAccountConfig(accountId)
+          } catch (err) {
+            if (err instanceof WorkerError && err.code === 'not_configured') {
+              await this.updateSessionRow(accountId, {
+                status: 'disconnected',
+                last_error: null,
+                reconnect_attempts: 0,
+              })
+              continue
+            }
+            throw err
           }
           if (row.status !== 'pairing') {
             const hasAuth = await this.authStore.has(accountId)

@@ -308,7 +308,7 @@ const BROADCAST = {
   template_language: 'en_US',
 };
 
-const CONFIG = { phone_number_id: 'pn-1', access_token: 'tok' };
+const CONFIG = { account_id: 'acct-1' };
 
 const DEFAULT_TEMPLATE = {
   id: 'tpl-1',
@@ -317,7 +317,6 @@ const DEFAULT_TEMPLATE = {
   category: 'Utility',
   language: 'en_US',
   body_text: 'Hi {{1}}',
-  source: 'local',
   status: 'APPROVED',
   created_at: '2026-01-01T00:00:00Z',
 };
@@ -478,7 +477,7 @@ describe('planBroadcastResume', () => {
       planDb(
         {
           broadcast: BROADCAST,
-          config: { provider: 'baileys' },
+          config: { account_id: 'acct-1' },
           recipients: [
             {
               id: 'r-lid',
@@ -498,7 +497,6 @@ describe('planBroadcastResume', () => {
               name: 'order_update',
               language: 'en_US',
               body_text: 'Hi',
-              source: 'local',
             },
           ],
         },
@@ -508,7 +506,6 @@ describe('planBroadcastResume', () => {
       'bc-1',
       'pending',
     );
-    expect(plan.provider).toBe('baileys');
     expect(plan.planned).toEqual([
       {
         recipientRowId: 'r-lid',
@@ -528,7 +525,7 @@ describe('planBroadcastResume', () => {
     const { plan } = await planBroadcastResume(
       planDb({
         broadcast: BROADCAST,
-        config: { provider: 'baileys' },
+        config: { account_id: 'acct-1' },
         recipients: [
           {
             id: 'r-lid',
@@ -719,7 +716,6 @@ describe('planBroadcastResume', () => {
             // Synced from Meta as bare 'en' — the resolver bridges it.
             language: 'en',
             body_text: 'Your order {{1}} ships on {{2}}',
-            source: 'local',
           },
         ],
       }),

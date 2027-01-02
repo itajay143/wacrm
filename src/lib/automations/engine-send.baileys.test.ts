@@ -17,12 +17,9 @@ const h = vi.hoisted(() => ({
     wa_lid: '123456789012345@lid',
   } as Record<string, unknown>,
   config: {
-    provider: 'baileys',
-    phone_number_id: null,
-    access_token: null,
+    account_id: 'acct-1',
   } as Record<string, unknown>,
   transport: {
-    provider: 'baileys',
     sendText: vi.fn(),
     sendTemplate: vi.fn(),
   },
@@ -95,7 +92,6 @@ const TEMPLATE_ROW = {
   category: 'Utility',
   language: 'en_US',
   body_text: 'Hi {{1}}, your order shipped.',
-  source: 'local',
   created_at: '2026-01-01T00:00:00Z',
 };
 
@@ -111,8 +107,7 @@ beforeEach(() => {
     wa_jid: null,
     wa_lid: '123456789012345@lid',
   };
-  h.config = { provider: 'baileys', phone_number_id: null, access_token: null };
-  h.transport.provider = 'baileys';
+  h.config = { enforce_24h_window: true };
   h.transport.sendText = vi.fn(async (args: Record<string, unknown>) => {
     h.sent.push({ method: 'sendText', args });
     return { providerMessageId: KEY.id, key: KEY };
@@ -134,7 +129,6 @@ describe('automation engine sends — Baileys', () => {
     expect(h.inserted[0]).toMatchObject({
       content_type: 'text',
       message_id: KEY.id,
-      provider: 'baileys',
       whatsapp_message_key: KEY,
     });
   });
@@ -160,7 +154,6 @@ describe('automation engine sends — Baileys', () => {
       content_type: 'template',
       content_text: 'Hi Ada, your order shipped.',
       template_name: 'order_update',
-      provider: 'baileys',
       whatsapp_message_key: KEY,
     });
   });

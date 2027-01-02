@@ -1,10 +1,9 @@
 // ============================================================
 // Provider-neutral local template renderer.
 //
-// WhatsApp Web (Baileys) has no server-side template engine: Meta's
-// approval + `sendTemplateMessage` pipeline disappears for Baileys
-// accounts, and templates stored in `message_templates` have to be
-// rendered into ordinary WhatsApp messages:
+// WhatsApp Web (Baileys) has no server-side template engine, so
+// templates stored in `message_templates` have to be rendered into
+// ordinary WhatsApp messages:
 //
 //   - header: text (with its single {{1}} variable) or image/video/
 //     document media from `header_media_url` / the per-send override,
@@ -253,9 +252,8 @@ function joinSections(sections: (string | null | undefined)[]): string {
 /**
  * Render a stored template row into provider-neutral WhatsApp message
  * parts. Throws on send-time parameter gaps (missing header variable,
- * missing media link, missing URL-button suffix) with the same messages
- * the Meta send-builder uses, so callers surface an actionable error
- * before anything is sent.
+ * missing media link, missing URL-button suffix) with actionable
+ * messages so callers fail before anything is sent.
  */
 export function renderTemplate(input: RenderTemplateInput): RenderedTemplate {
   const { template, messageParams } = input;
@@ -373,9 +371,8 @@ export function renderTemplate(input: RenderTemplateInput): RenderedTemplate {
 
 /**
  * The text a rendered template send persists as `messages.content_text`.
- * Mirrors the Cloud API path (`templateContentText`): the substituted
- * body, or the complete rendered text when the template only consists of
- * header/footer/buttons.
+ * The substituted body, or the complete rendered text when the template
+ * only consists of header/footer/buttons.
  */
 export function renderedTemplateContentText(rendered: RenderedTemplate): string {
   return rendered.body.trim() ? rendered.body : rendered.text;

@@ -297,7 +297,6 @@ describe('inbound pipeline — Baileys JID/LID identity', () => {
     expect(h.state.messageUpserts[0].row).toMatchObject({
       conversation_id: 'conv-1',
       message_id: '3EB0LID1',
-      provider: 'baileys',
       whatsapp_message_key: { remoteJid: LID, id: '3EB0LID1', fromMe: false },
     })
   })
@@ -427,7 +426,6 @@ describe('inbound pipeline — Baileys JID/LID identity', () => {
       expect(event).toBeNull()
       await processInboundEvent(makeDb(), {
         kind: 'message',
-        provider: 'baileys',
         accountId: 'acc-1',
         configOwnerUserId: 'user-1',
         providerMessageId: '3EB0NONE',

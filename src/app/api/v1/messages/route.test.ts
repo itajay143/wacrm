@@ -115,7 +115,7 @@ describe('POST /api/v1/messages', () => {
   it.each([
     ['whatsapp_provider_unavailable', 503],
     ['whatsapp_not_configured', 400],
-    ['meta_error', 502],
+    ['send_failed', 502],
     ['template_malformed', 500],
     ['whatsapp_not_connected', 503],
     ['baileys_error', 409],

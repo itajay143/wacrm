@@ -124,7 +124,6 @@ function FunnelChart({ steps }: { steps: FunnelStep[] }) {
 }
 
 interface BroadcastQueuePoll {
-  provider: string;
   queue: {
     queued: number;
     processing: number;

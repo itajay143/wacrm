@@ -8,27 +8,18 @@ const configUpdates: Record<string, unknown>[] = []
 const serviceRoleConfigScopes: [string, unknown][] = []
 let userClientConfigWrites = 0
 let configDeletes = 0
+let configUpdateError: { message: string } | null = null
 
 const STORED_CONFIG = {
   id: 'cfg-1',
-  phone_number_id: '111222333',
-  waba_id: '444555666',
-  access_token: 'enc-token',
   status: 'connected',
-  registered_at: null,
-  verify_token: null,
-  provider: 'baileys',
+  enforce_24h_window: true,
 }
 
 interface StoredConfig {
   id: string
-  phone_number_id: string | null
-  waba_id: string | null
-  access_token: string | null
-  status: string
-  registered_at: string | null
-  verify_token: string | null
-  provider?: string | null
+  status?: string
+  enforce_24h_window?: boolean
 }
 
 let storedConfig: StoredConfig | null = null
@@ -124,7 +115,11 @@ vi.mock('@supabase/supabase-js', () => ({
       }
       b.single = vi.fn(async () => read())
       b.maybeSingle = vi.fn(async () => read())
-      b.then = (resolve: (v: unknown) => unknown) => resolve({ data: null, error: null })
+      b.then = (resolve: (v: unknown) => unknown) =>
+        resolve({
+          data: null,
+          error: table === 'whatsapp_config' ? configUpdateError : null,
+        })
       return b
     }),
   })),
@@ -139,6 +134,7 @@ beforeEach(() => {
   signedIn = true
   storedConfig = null
   storedSession = null
+  configUpdateError = null
   sessionUpdates.length = 0
   workerClient.workerSessionCommand.mockReset()
   workerClient.workerSessionCommand.mockResolvedValue({})
@@ -151,7 +147,7 @@ beforeEach(() => {
   supabaseMock = makeSupabaseMock()
 })
 
-function patchProvider(body: unknown) {
+function patchConfig(body: unknown) {
   return PATCH(
     new Request('http://localhost/api/whatsapp/config', {
       method: 'PATCH',
@@ -210,7 +206,7 @@ describe('DELETE /api/whatsapp/config', () => {
 })
 
 describe('GET /api/whatsapp/config', () => {
-  it('stays readable for a viewer and never returns the token', async () => {
+  it('stays readable for a viewer and never returns credentials', async () => {
     callerRole = 'viewer'
     storedConfig = STORED_CONFIG
     storedSession = { status: 'connected', phone_e164: '+15551230000', push_name: 'Shop' }
@@ -220,13 +216,14 @@ describe('GET /api/whatsapp/config', () => {
 
     expect(res.status).toBe(200)
     expect(body.connected).toBe(true)
-    expect(body.provider).toBe('baileys')
+    expect(body.enforce_24h_window).toBe(true)
+    expect(body).not.toHaveProperty('provider')
     expect(body.session).toEqual({
       status: 'connected',
       phone_e164: '+15551230000',
       push_name: 'Shop',
     })
-    expect(JSON.stringify(body)).not.toContain('enc-token')
+    expect(body).not.toHaveProperty('access_token')
   })
 
   it('reports disconnected when no session row exists yet', async () => {
@@ -236,7 +233,7 @@ describe('GET /api/whatsapp/config', () => {
     const body = await (await GET()).json()
 
     expect(body.connected).toBe(false)
-    expect(body.provider).toBe('baileys')
+    expect(body.enforce_24h_window).toBe(true)
     expect(body.session).toEqual({
       status: 'disconnected',
       phone_e164: null,
@@ -251,8 +248,8 @@ describe('GET /api/whatsapp/config', () => {
     const body = await (await GET()).json()
 
     expect(body.connected).toBe(false)
-    expect(body.provider).toBe('baileys')
     expect(body.reason).toBe('no_config')
+    expect(body.enforce_24h_window).toBe(true)
     expect(body.session).toEqual({
       status: 'disconnected',
       phone_e164: null,
@@ -260,29 +257,20 @@ describe('GET /api/whatsapp/config', () => {
     })
   })
 
-  it('labels a lingering cloud_api row and explains that it was removed', async () => {
-    storedConfig = { ...STORED_CONFIG, provider: 'cloud_api' }
+  it('reports the account guardrail as disabled when enforce_24h_window is false', async () => {
+    storedConfig = { ...STORED_CONFIG, enforce_24h_window: false }
     const body = await (await GET()).json()
-    expect(body.provider).toBe('cloud_api')
-    expect(body.connected).toBe(false)
-    expect(body.message).toMatch(/Cloud API/i)
-  })
-
-  it('never reports a legacy cloud_api account connected from a stale session row', async () => {
-    storedConfig = { ...STORED_CONFIG, provider: 'cloud_api' }
-    storedSession = { status: 'connected', phone_e164: '+15551230000', push_name: 'Shop' }
-    const body = await (await GET()).json()
-    expect(body.connected).toBe(false)
-    expect(body.message).toMatch(/Cloud API/i)
+    expect(body.enforce_24h_window).toBe(false)
+    expect(body).not.toHaveProperty('provider')
   })
 })
 
-describe('PATCH /api/whatsapp/config provider selection', () => {
+describe('PATCH /api/whatsapp/config guardrail', () => {
   it.each(['viewer', 'agent'])('refuses the %s role and writes nothing', async (role) => {
     callerRole = role
     storedConfig = STORED_CONFIG
 
-    const res = await patchProvider({ provider: 'baileys' })
+    const res = await patchConfig({ enforce_24h_window: false })
 
     expect(res.status).toBe(403)
     expect(configUpdates).toHaveLength(0)
@@ -291,75 +279,62 @@ describe('PATCH /api/whatsapp/config provider selection', () => {
 
   it('answers 401 without a session', async () => {
     signedIn = false
-    const res = await patchProvider({ provider: 'baileys' })
+    const res = await patchConfig({ enforce_24h_window: false })
     expect(res.status).toBe(401)
     expect(configUpdates).toHaveLength(0)
   })
 
-  it('rejects malformed bodies and unknown providers', async () => {
-    const badJson = await patchProvider('{not json')
+  it('rejects malformed bodies, non-booleans and the removed provider selector', async () => {
+    const badJson = await patchConfig('{not json')
     expect(badJson.status).toBe(400)
-    const badProvider = await patchProvider({ provider: 'twilio' })
+    const badProvider = await patchConfig({ provider: 'baileys' })
     expect(badProvider.status).toBe(400)
-    const missing = await patchProvider({})
+    const badValue = await patchConfig({ enforce_24h_window: 'off' })
+    expect(badValue.status).toBe(400)
+    const missing = await patchConfig({})
     expect(missing.status).toBe(400)
     expect(configUpdates).toHaveLength(0)
   })
 
-  it('rejects switching to the removed cloud_api provider', async () => {
-    storedConfig = STORED_CONFIG
-
-    const res = await patchProvider({ provider: 'cloud_api' })
-
-    expect(res.status).toBe(400)
-    expect((await res.json()).error).toMatch(/Cloud API/i)
-    expect(configUpdates).toHaveLength(0)
-  })
-
-  it('creates a config row when selecting baileys without an existing row', async () => {
+  it('creates a config row with the guardrail when none exists', async () => {
     storedConfig = null
 
-    const res = await patchProvider({ provider: 'baileys' })
+    const res = await patchConfig({ enforce_24h_window: false })
 
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ success: true, provider: 'baileys' })
+    expect(await res.json()).toEqual({ success: true, enforce_24h_window: false })
     expect(configInserts).toEqual([
       {
         account_id: 'acct-1',
         user_id: 'user-1',
-        provider: 'baileys',
         status: 'disconnected',
+        enforce_24h_window: false,
       },
     ])
     expect(configUpdates).toHaveLength(0)
+    expect(userClientConfigWrites).toBe(0)
   })
 
-  it('treats selecting baileys again as a no-op', async () => {
+  it('updates the guardrail on an existing config row', async () => {
     storedConfig = STORED_CONFIG
 
-    const res = await patchProvider({ provider: 'baileys' })
+    const res = await patchConfig({ enforce_24h_window: false })
 
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ success: true, provider: 'baileys' })
-    expect(configUpdates).toHaveLength(0)
+    expect(await res.json()).toEqual({ success: true, enforce_24h_window: false })
+    expect(configUpdates).toEqual([{ enforce_24h_window: false }])
     expect(configInserts).toHaveLength(0)
+    expect(userClientConfigWrites).toBe(0)
     expect(workerClient.workerSessionCommand).not.toHaveBeenCalled()
   })
 
-  it('flips a lingering cloud_api row to baileys when selecting baileys', async () => {
-    storedConfig = { ...STORED_CONFIG, provider: 'cloud_api' }
+  it('returns 500 when the guardrail update fails', async () => {
+    storedConfig = STORED_CONFIG
+    configUpdateError = { message: 'db down' }
 
-    const res = await patchProvider({ provider: 'baileys' })
+    const res = await patchConfig({ enforce_24h_window: false })
 
-    expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ success: true, provider: 'baileys' })
-    expect(configUpdates).toEqual([
-      {
-        provider: 'baileys',
-        status: 'disconnected',
-        updated_at: expect.any(String),
-      },
-    ])
-    expect(configInserts).toHaveLength(0)
+    expect(res.status).toBe(500)
+    expect((await res.json()).error).toBeTruthy()
   })
 })

@@ -21,7 +21,7 @@
  *
  * Inbound `buttonsResponseMessage` / `listResponseMessage` /
  * `templateButtonReplyMessage` / `interactiveResponseMessage` are
- * normalized into the exact envelope Meta's webhook sends
+ * normalized into the standard reply envelope
  * (`{ type: 'button_reply' | 'list_reply', button_reply/list_reply }`)
  * plus the display text, which the inbound pipeline stores as
  * `interactive_reply_id` + `content_text` — so every downstream consumer
@@ -68,7 +68,7 @@ export type BaileysInteractiveContent =
 /**
  * Build the `AnyMessageContent` Baileys' `sendMessage(jid, content)`
  * expects for a stored interactive payload. Assumes the payload has
- * already passed `validateInteractivePayload` (same limits as Meta).
+ * already passed `validateInteractivePayload` (the product limits).
  */
 export function buildBaileysInteractiveContent(
   payload: InteractiveMessagePayload
@@ -220,10 +220,10 @@ export function parseNumberedInteractiveReply(
 // ============================================================
 
 /**
- * The `interactive` envelope Meta's Cloud API webhook carries for a
- * button/list tap — the shape the inbound pipeline already understands.
+ * The `interactive` envelope the inbound pipeline understands for a
+ * button/list tap.
  */
-export interface MetaInteractiveReplyEnvelope {
+export interface InteractiveReplyEnvelope {
   type: 'button_reply' | 'list_reply'
   button_reply?: { id: string; title: string }
   list_reply?: { id: string; title: string; description?: string }
@@ -237,8 +237,8 @@ export interface NormalizedBaileysInteractiveResponse {
   /** Display label — becomes `messages.content_text`. */
   title: string
   description?: string
-  /** Meta-compatible envelope for parity with Cloud API payloads. */
-  interactive: MetaInteractiveReplyEnvelope
+  /** Envelope the inbound pipeline stores and parses. */
+  interactive: InteractiveReplyEnvelope
   /** Convenience alias of `title` for callers that store display text. */
   text: string
 }
@@ -291,10 +291,10 @@ function parseParamsJson(value: unknown): Record<string, unknown> | null {
 }
 
 /**
- * Normalize an inbound Baileys interactive response into the same
- * `button_reply` / `list_reply` envelope Meta sends. Accepts raw message
- * content (wrappers are unwrapped) or an already-unwrapped content
- * object. Returns null when the content is not an interactive response.
+ * Normalize an inbound Baileys interactive response into the standard
+ * `button_reply` / `list_reply` envelope. Accepts raw message content
+ * (wrappers are unwrapped) or an already-unwrapped content object.
+ * Returns null when the content is not an interactive response.
  */
 export function normalizeBaileysInteractiveResponse(
   content: unknown

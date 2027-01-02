@@ -109,9 +109,6 @@ function validateEvent(value: unknown): string | null {
   if (kind !== 'message' && kind !== 'reaction' && kind !== 'status') {
     return 'event.kind must be message, reaction or status'
   }
-  if (value.provider !== 'baileys') {
-    return 'event.provider must be baileys'
-  }
   if (kind === 'status') {
     if (typeof value.providerMessageId !== 'string' || !value.providerMessageId) {
       return 'status event needs providerMessageId'

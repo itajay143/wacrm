@@ -4,7 +4,7 @@
  * The worker owns the socket and listens to Baileys events; this module
  * turns those payloads into the provider-neutral
  * `NormalizedInboundEvent` shapes (`events.ts`) the shared inbound
- * pipeline already consumes for Cloud API deliveries:
+ * pipeline consumes:
  *
  *   messages.upsert            → message events (text, media, location,
  *                                interactive responses, quotes, unsupported)
@@ -12,8 +12,7 @@
  *   messages.update            → status events (see baileys-status.ts)
  *   message-receipt.update     → status events (see baileys-status.ts)
  *
- * Scope matches the Cloud API pipeline: groups, status broadcasts and
- * newsletters are ignored; `fromMe` echoes are ignored (outbound rows are
+ * Scope: groups, status broadcasts and newsletters are ignored; `fromMe` echoes are ignored (outbound rows are
  * persisted by the send path); `append` history/offline batches are
  * skipped unless `includeAppend` is set; protocol edits/revokes are
  * ignored. Media must be persisted first by `worker/media.ts` and its
@@ -236,7 +235,6 @@ export function normalizeBaileysMessage(
 
   const base = {
     kind: 'message' as const,
-    provider: 'baileys' as const,
     accountId: ctx.accountId,
     configOwnerUserId: ctx.configOwnerUserId,
     providerMessageId: id,
@@ -429,7 +427,6 @@ export function normalizeBaileysReaction(
 
   return {
     kind: 'reaction',
-    provider: 'baileys',
     accountId: ctx.accountId,
     configOwnerUserId: ctx.configOwnerUserId,
     providerMessageId: reactionId,

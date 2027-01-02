@@ -51,17 +51,10 @@ function template(overrides: Partial<MessageTemplate> = {}): MessageTemplate {
     header_type: null,
     header_content: null,
     header_media_url: null,
-    header_handle: null,
     body_text: 'Hello {{1}}',
     footer_text: null,
     buttons: null,
-    sample_values: null,
     status: 'APPROVED',
-    source: 'local',
-    meta_template_id: null,
-    rejection_reason: null,
-    submission_error: null,
-    quality_score: null,
     created_at: '2027-01-01T10:00:00.000Z',
     updated_at: '2027-01-01T10:00:00.000Z',
     user_id: 'user-1',
@@ -82,7 +75,6 @@ function queuePoll(overrides: {
   done?: boolean
 }) {
   return {
-    provider: 'baileys',
     broadcast: {
       status: overrides.status ?? 'sending',
       total_recipients: overrides.total ?? 2,
@@ -111,7 +103,6 @@ interface HookSetup {
   broadcastInsert?: QueryResult
   recipientInsertError?: { message: string } | null
   rpc?: (call: RpcCall) => QueryResult
-  provider?: string | 'fail' | 'sequence'
   fetchHandler?: (
     url: string,
     init: RequestInit | undefined,
@@ -170,15 +161,6 @@ function setup(options: HookSetup = {}) {
     if (options.fetchHandler) {
       const handled = await options.fetchHandler(url, init, method)
       if (handled) return handled
-    }
-    if (url === '/api/whatsapp/provider') {
-      if (options.provider === 'fail') {
-        return new Response(JSON.stringify({ error: 'down' }), { status: 500 })
-      }
-      return new Response(
-        JSON.stringify({ provider: options.provider ?? 'baileys' }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      )
     }
     return new Response(JSON.stringify({}), {
       status: 200,
@@ -247,7 +229,6 @@ describe('useBroadcastSending', () => {
       queuePoll({ status: 'sent', sent: 2, queued: 0, pending: 0, done: true }),
     ]
     const { supabase } = setup({
-      provider: 'baileys',
       contacts: [
         contact(),
         contact({ id: 'c2', phone: '+15550002222', name: 'Grace Hopper' }),
@@ -370,7 +351,6 @@ describe('useBroadcastSending', () => {
   it('retries a 429 enqueue with Retry-After and forwards media header URLs', async () => {
     let attempts = 0
     setup({
-      provider: 'baileys',
       contacts: [contact()],
       fetchHandler: (url, _init, method) => {
         if (url === '/api/whatsapp/broadcast/bc-1/queue' && method === 'POST') {
@@ -434,7 +414,6 @@ describe('useBroadcastSending', () => {
 
   it('fails when the queue enqueue is rejected', async () => {
     setup({
-      provider: 'baileys',
       contacts: [contact()],
       fetchHandler: (url, _init, method) => {
         if (url === '/api/whatsapp/broadcast/bc-1/queue' && method === 'POST') {
@@ -455,7 +434,6 @@ describe('useBroadcastSending', () => {
 
   it('gives up polling after five consecutive queue errors without failing the send', async () => {
     setup({
-      provider: 'baileys',
       contacts: [contact()],
       fetchHandler: (url, _init, method) => {
         if (url === '/api/whatsapp/broadcast/bc-1/queue' && method === 'POST') {
@@ -482,7 +460,7 @@ describe('useBroadcastSending', () => {
   })
 
   it('rejects when the audience has no contacts', async () => {
-    const { supabase } = setup({ provider: 'baileys', contacts: [] })
+    const { supabase } = setup({ contacts: [] })
     const { result } = renderHook(() => useBroadcastSending())
 
     let promise!: Promise<BroadcastSendOutcome>
@@ -503,7 +481,6 @@ describe('useBroadcastSending', () => {
       name: 'New Person',
     })
     const { supabase } = setup({
-      provider: 'baileys',
       contacts: [contact({ id: 'c-existing', phone: '+1 555 0100', name: 'Existing' })],
       contactInsertResult: [insertedContact],
       fetchHandler: (url, _init, method) => {
@@ -569,7 +546,7 @@ describe('useBroadcastSending', () => {
   })
 
   it('requires a signed-in user and a linked account', async () => {
-    setup({ provider: 'baileys', contacts: [contact()], session: null })
+    setup({ contacts: [contact()], session: null })
     const { result, rerender } = renderHook(() => useBroadcastSending())
     let promise!: Promise<BroadcastSendOutcome>
     act(() => {
@@ -577,7 +554,7 @@ describe('useBroadcastSending', () => {
     })
     await expect(settle(promise)).rejects.toThrow('You are not signed in.')
 
-    setup({ provider: 'baileys', contacts: [contact()] })
+    setup({ contacts: [contact()] })
     mocks.accountId = null
     rerender()
     let second!: Promise<BroadcastSendOutcome>
@@ -592,7 +569,6 @@ describe('useBroadcastSending', () => {
 
   it('returns a cancelled interruption when the Baileys queue reports cancellation', async () => {
     setup({
-      provider: 'baileys',
       contacts: [contact()],
       fetchHandler: (url, _init, method) => {
         if (url === '/api/whatsapp/broadcast/bc-1/queue' && method === 'POST') {

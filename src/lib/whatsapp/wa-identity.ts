@@ -19,10 +19,10 @@
  * message* from that person.
  *
  * A BSUID is stable per (user, business portfolio), so it is the
- * better key when present. Phone stays the fallback, and the webhook
- * backfills the BSUID onto an already-known phone contact the first
- * time Meta sends one — which is what keeps a customer's history in
- * one place across the transition.
+ * better key when present. Phone stays the fallback, and the inbound
+ * pipeline backfills the BSUID onto an already-known phone contact the
+ * first time WhatsApp sends one — which keeps a customer's history in
+ * one place.
  *
  * Docs: https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids/
  */
@@ -292,9 +292,9 @@ export interface WaSendTarget {
  * otherwise, which made a LID-only customer unanswerable. Phone stays
  * preferred, then the stored WhatsApp Web JID/LID (migration 081).
  *
- * A legacy Meta BSUID (`wa_user_id`) is not an addressable target on
- * WhatsApp Web: a contact that only ever had a BSUID and no phone/JID
- * returns null until it is resolved (see the data migration script).
+ * A BSUID (`wa_user_id`) is not an addressable target on WhatsApp Web:
+ * a contact that only has a BSUID and no phone/JID returns null until
+ * it is resolved by phone, JID or LID.
  */
 export function resolveContactSendTarget(contact: {
   phone?: string | null

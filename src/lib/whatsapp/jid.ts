@@ -136,8 +136,7 @@ export function isNewsletterJid(jid: string | null | undefined): boolean {
 
 /**
  * True for chats the CRM must not ingest: groups, status/broadcast
- * lists, newsletters, bots and any non-person address. Preserves the
- * Cloud API scope (which never handled groups either).
+ * lists, newsletters, bots and any non-person address.
  */
 export function isIgnoredInboundChatJid(jid: string | null | undefined): boolean {
   const kind = jidKind(jid)

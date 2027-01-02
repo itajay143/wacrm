@@ -69,10 +69,8 @@ function setup(options: {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === '/api/whatsapp/provider') {
+      if (String(input) === '/api/whatsapp/config') {
         return jsonResponse({
-          provider: 'baileys',
-          local_templates: true,
           enforce_24h_window: options.enforced !== false,
         })
       }
@@ -193,7 +191,7 @@ describe('ConversationList', () => {
     renderList({ conversations, initialFilter: 'expiring' })
 
     await waitFor(() =>
-      expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/whatsapp/provider', {
+      expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/whatsapp/config', {
         cache: 'no-store',
       }),
     )

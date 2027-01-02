@@ -11,7 +11,7 @@
  *   message-receipt.update   receipt = { receiptTimestamp,
  *                            readTimestamp, playedTimestamp } (unix seconds)
  *
- * The mapping is deliberately lossy in the same way the Cloud API's is:
+ * The mapping is deliberately lossy:
  * PLAYED (voice notes listened) tops out at `read`, PENDING is not a
  * rung on the ladder (the row starts at `sending`/`sent`), and unknown
  * values are ignored. The existing `message-status.ts` ladder and
@@ -173,7 +173,6 @@ export function normalizeBaileysMessageUpdate(
       : null
   return {
     kind: 'status',
-    provider: 'baileys',
     accountId: opts.accountId ?? null,
     providerMessageId,
     status,
@@ -203,7 +202,6 @@ export function normalizeBaileysReceiptUpdate(
     nowSeconds(opts)
   return {
     kind: 'status',
-    provider: 'baileys',
     accountId: opts.accountId ?? null,
     providerMessageId,
     status,

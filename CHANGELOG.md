@@ -11,93 +11,54 @@ and polish.
 
 ## [Unreleased]
 
-### Cloud API removal — prepared, gated (do not merge/deploy yet)
+### WhatsApp Web (Baileys) only — Meta Cloud API removed
 
-The removal branch prepares the retirement of the Meta Cloud API
-provider. **It is a draft PR and must not merge or deploy until the
-removal gate in
-[docs/whatsapp-web-baileys-cloud-api-removal.md](./docs/whatsapp-web-baileys-cloud-api-removal.md)
-is satisfied** (live QR verification, data audit, 30–60 days Baileys-only
-stability).
+WhatsApp Web (Baileys) is now the only WhatsApp transport. The Meta
+Cloud API provider, its schema, environment variables, tooling, UI and
+compatibility layers have been removed.
 
-- **Breaking:** WhatsApp Web (Baileys) is the only transport. The Meta
-  transport, `meta-api.ts`, webhook route, template sync/submit lifecycle,
-  phone health, registration helpers and the `POST /api/whatsapp/config`
-  Meta form are removed. Explicit legacy `provider = 'cloud_api'` rows
-  fail closed with an actionable "Cloud API is no longer supported" error.
-- **Defaults:** `normalizeProvider`, `normalizeConfigProvider`,
-  `loadAccountProvider`, the worker session manager and the UI default to
-  `baileys`. New migration `supabase/migrations/094_whatsapp_provider_default.sql`
-  flips `whatsapp_config.provider` and `messages.provider` defaults to
-  `'baileys'` (existing rows are converted by the data script, not the
-  migration).
-- **Data-preservation scripts (dry-run first, idempotent):**
-  `npm run migrate:cloud-api-data` converts APPROVED `source='meta'`
-  templates to the local contract, archives non-APPROVED legacy templates
-  as `DISABLED`, flips `whatsapp_config.provider` to `baileys` (keeping
-  `status`), backfills `flow_run_events.payload.provider_message_id`,
-  and reports BSUID-only contacts (including any phone/JID/LID alias in
-  `contact_identities`), identity-table inventory, and legacy media rows.
-  `npm run migrate:legacy-media` backfills `/api/whatsapp/media/<id>`
-  rows into `chat-media` while inside Meta's ~30-day retention. Both
-  support `--apply --rollback-file=<path>`; see the runbook.
-- **Media compat window:** historical `/api/whatsapp/media/<id>` rows
-  keep loading through a guarded read-only proxy while the account still
-  has a Meta access token; the route is removed with the Step 5 schema
-  drop.
-- **Env/CI/docs:** `META_APP_SECRET`, `META_APP_ID`, `META_API_VERSION`
-  and `WHATSAPP_TEMPLATES_DRY_RUN` are removed from `.env.example`, CI
-  and vitest. `ENCRYPTION_KEY` / `ENCRYPTION_KEYS` stay.
-- **Wave-A + PR #25 features preserved:** rebased onto fork main `207928c`
-  (PRs #19–#25); keeps the contact identity map (086), outbound queue
-  kinds/links (087), durable inbound events/message cache/pending
-  reactions (088), message parts (089), broadcast cancellation (085),
-  worker localization, tenancy checks, the Phase 19 deployment/harness
-  updates (extended `verify:whatsapp-web`, S35–S45 checklist, worker env
-  vars), and the PR #25 fixes on the Baileys-only contract: flow handoff
-  AI pause + `conversation_assigned` trigger + assignee/tag pickers,
-  outbound-queue batch lease renewal, cancelled dashboard KPIs and
-  provider-aware setup (092), inbox health check, deterministic “First
-  member” round-robin, `headerMediaId` removed from the provider-neutral
-  contract, automation template header persistence, resolved template
-  text header (093), parallel worker shutdown/command reclaim and the
-  Phase 21 dead-code/i18n cleanup.
-- **Step 5 (separate branch, not in this PR):** destructive schema-drop
-  migration (`095_whatsapp_cloud_api_schema_drop.sql`) for Meta-only
-  columns, template status check relaxation and `secret-rotation.ts` /
-  `supabase/ci` updates.
+> **Migration required:** apply every pending migration in numeric
+> order — the final schema is `supabase/migrations/001`–`089` plus
+> `092`–`094` (90 files). Fresh databases replay `001` → `094`
+> directly. `094_whatsapp_cloud_api_removal.sql` consolidates the
+> removal: it drops the Meta-only columns from `whatsapp_config`
+> (`phone_number_id`, `waba_id`, `access_token`, `verify_token`,
+> `app_secret_binding`, `registered_at`, `subscribed_apps_at`,
+> `last_registration_error`, `connected_at`, `mirror_inbound_media`),
+> the `provider` columns on `whatsapp_config`/`messages`/
+> `whatsapp_sessions`, and `message_templates.source` plus the Meta
+> lifecycle columns/indexes/checks; it sets `message_templates.status`
+> DEFAULT `'APPROVED'` and recreates `dashboard_overview` so
+> `setup.whatsappConnected` reads `whatsapp_sessions.status =
+> 'connected'`. It is idempotent and safe to re-run. There is no Cloud
+> API data migration, media backfill, backup or rollback step.
 
-WhatsApp Web (Baileys) provider — a per-account alternative to the Meta
-Cloud API: worker service, QR pairing, shared inbound pipeline, identity,
-local templates, broadcast queue and the provider-aware 24-hour
-guardrail. `cloud_api` stays the default; existing Cloud API accounts
-behave exactly as before.
+### Breaking changes
 
-> **Migration required:** apply, in order,
-> `supabase/migrations/075_whatsapp_provider.sql`,
-> `076_whatsapp_sessions.sql`, `077_whatsapp_auth_state.sql`,
-> `078_whatsapp_commands_queue.sql`,
-> `079_whatsapp_templates_local.sql`,
-> `080_messages_provider_key.sql` and
-> `081_contacts_jid_lid.sql` before restarting the app. All are additive
-> and idempotent; new message rows write `provider` (and
-> `whatsapp_message_key` for WhatsApp Web rows), the session and
-> broadcast APIs read/write the new tables, and contacts gain `wa_jid` /
-> `wa_lid`. The encrypted fallback auth-state tables
-> (`whatsapp_auth_creds`, `whatsapp_auth_keys`) are included in
-> `npm run secrets:reencrypt`.
->
-> **New environment variables (optional; WhatsApp Web only):**
-> `WHATSAPP_WORKER_SECRET` (required to start the worker),
-> `WHATSAPP_WORKER_URL`, `WHATSAPP_APP_URL`, `SUPABASE_DB_URL`
-> (official Postgres auth store) or `ENCRYPTION_KEY` (encrypted
-> fallback), `WHATSAPP_AUTH_SCHEMA`, `ENABLE_EMBEDDED_WHATSAPP_WORKER`,
-> `WHATSAPP_WORKER_PORT` / `_HOST` / `_ID` / `_LOG_LEVEL`,
-> `WHATSAPP_SEND_RATE_PER_SEC` / `WHATSAPP_SEND_BURST`,
-> `WHATSAPP_SESSION_LEASE_SECONDS`, `WHATSAPP_COMMAND_POLL_MS`,
-> `WHATSAPP_QUEUE_POLL_MS`, `WHATSAPP_EVENT_MAX_ATTEMPTS` and
-> `WHATSAPP_ENFORCE_24H_WINDOW`. Meta variables stay required while a
-> Cloud API account exists.
+- **Transport:** the Meta Cloud API client, webhook route/signature
+  verification, template submit/sync/approval lifecycle, phone
+  registration/verification helpers, Cloud API broadcast fan-out and
+  provider fallbacks are removed. All sends go through the Baileys
+  worker transport.
+- **Schema:** the Meta credentials/mirror/registration columns,
+  `messages.provider`, `whatsapp_sessions.provider`,
+  `whatsapp_config.provider`, `message_templates.source` and Meta
+  template lifecycle columns are dropped. `message_templates.status`
+  stays (default `APPROVED`; local templates are active immediately).
+- **Routes and UI:** `/api/whatsapp/provider`, `/api/whatsapp/media/[mediaId]`
+  and the Meta webhook route are removed. `GET /api/whatsapp/config`
+  reports `{ connected, session, enforce_24h_window, ... }`;
+  `PATCH /api/whatsapp/config` accepts only `{ enforce_24h_window:
+  boolean }` (admin-only, creates the config row if needed) and
+  `DELETE` resets the config/session. The provider selector, Cloud API
+  removal alert and Meta-only template fields/sync controls are removed.
+- **Compatibility code:** provider branches/lookups, the Cloud API
+  removal error path, `meta_message_id` dual-read flow payloads, the
+  legacy Meta media proxy/module and the data-migration/media-backfill
+  scripts are removed. Flow idempotency uses `provider_message_id`.
+- **Environment and CI:** Cloud API environment variables and template
+  dry-run flags are removed from `.env.example`, CI, Docker
+  configuration and tests.
 
 ### Added
 
@@ -109,119 +70,81 @@ behave exactly as before.
   server (`/health`, `/internal/session/status`, `/internal/send`,
   `/internal/session/{connect,disconnect,logout,restart}`) protected by
   `WHATSAPP_WORKER_SECRET`.
-- **Auth-state store**: Baileys' official Postgres auth store in the
+- **Auth-state store:** Baileys' official Postgres auth store in the
   dedicated `whatsapp_auth` schema/role via `SUPABASE_DB_URL`, with an
   encrypted Supabase fallback (`whatsapp_auth_creds` /
   `whatsapp_auth_keys`) using the existing encryption keyring.
-- **QR pairing**: admin-only session API under
+- **QR pairing:** admin-only session API under
   `/api/whatsapp/session/*`, durable `whatsapp_session_commands` with a
   worker poller fallback, memory-only QR (never persisted or logged),
   and a Settings → WhatsApp connect panel with QR rendering, countdown,
   status polling, actions and diagnostics.
-- **Provider switch**: `PATCH /api/whatsapp/config` (admin-only) to move
-  an account between `cloud_api` and `baileys`, keeping Meta credentials
-  for rollback and disconnecting the worker session on rollback;
-  `GET/PATCH /api/whatsapp/provider` for the provider, local-template
-  mode and 24-hour guardrail setting.
-- **Text messaging over WhatsApp Web**: outbound text, reactions and
-  typing through the Baileys transport; inbound text normalized and fed
-  into the shared inbound pipeline via the authenticated
-  `POST /api/internal/whatsapp/events` route; stored Baileys message
-  keys for replies/reactions.
-- **Identity and message addressing** (Phase 3): migration 081 adds
+- **Messaging over WhatsApp Web:** outbound text, media, templates,
+  reactions, interactive buttons/lists and typing through the Baileys
+  transport; inbound text/media/reactions/status/interactive events
+  normalized and fed into the shared inbound pipeline via the
+  authenticated `POST /api/internal/whatsapp/events` route; stored
+  Baileys message keys and message parts for replies/reactions/status.
+- **Identity and message addressing:** migration 081 adds
   `contacts.wa_jid` / `contacts.wa_lid` with per-account partial unique
   indexes; `jid.ts`, `wa-identity.ts` and `phone-utils.ts` handle PN/LID
   parsing, send-target resolution (phone → PN JID → stored LID) and
-  inbound contact resolution with write-back; `message-keys.ts` resolves
-  quote/reaction targets for Baileys keys as well as wamids.
-- **Media, receipts, reactions and interactive helpers** (Phase 3):
-  `baileys-media.ts` + `worker/media.ts` (inbound media persistence to
-  the private `chat-media` bucket, 16 MB / MIME allow-list guards,
-  deterministic object names, readable placeholders on failure),
-  `baileys-status.ts` (status/receipt normalization onto the existing
-  ladder), `baileys-interactive.ts` (native reply buttons/list,
-  localized numbered-text fallback, inbound button/list/numeric reply
-  normalization), `baileys-errors.ts` (send/disconnect/rate-limit
-  failures → `error_code`/`error_title`/`error_details` + explanation)
-  and `interactive-limits.ts`. The post-merge wiring (`bce53ab`) connects
-  the worker normalizer/queue and `transport-baileys.ts` for media,
-  template and interactive sends — see the wiring status in
-  `docs/whatsapp-web-baileys.md`.
-- **Local templates** (Phase 4): migration 079 adds
-  `message_templates.source` (`meta` / `local`); for `baileys` accounts
-  template submit/edit/delete store local `APPROVED` rows with no Meta
-  calls, sync is a no-op, and `template-render.ts` renders header
+  inbound contact resolution with write-back; `contact_identities` and
+  `contact_lid_mappings` support alias resolution and transactional
+  merges.
+- **Local templates:** template submit/edit/delete store active local
+  rows with no external calls; `template-render.ts` renders header
   media/text, body variables, footer and buttons to text/media/
   interactive parts (numbered-text fallback). Template manager, picker
-  and broadcast wizard switch to local-mode copy. Cloud API template
-  lifecycle unchanged.
-- **Broadcast queue** (Phase 4): `broadcast-queue.ts` enqueues
-  recipients into `whatsapp_outbound_queue` for `baileys` accounts;
-  `POST /api/whatsapp/broadcast` and `/resume` return `202` with queued
-  counts; `POST/GET /api/whatsapp/broadcast/{id}/queue` enqueues the
-  broadcast's pending recipients and reports progress (failed recipients
-  re-queue through `/resume` with scope `pending`/`failed`/`all`;
-  `force: true` cancels active queue rows before re-queuing); the wizard hook and detail
-  page poll queue status. Cloud API accounts keep the existing
-  browser/Meta path.
-- **Broadcast cancellation** (GAP-19, migration 085): `POST
-  /api/whatsapp/broadcast/{id}/cancel` (dashboard, agent+), `POST
-  /api/v1/broadcasts/{id}/cancel` (`broadcasts:send`) and MCP
-  `cancel_broadcast` atomically mark the broadcast and pending
-  recipients `cancelled` and cancel queued/in-flight queue rows; the
-  detail page has a confirmed Cancel broadcast control; `cancelled` is
-  terminal (no resume/force-resume; finished campaigns return 409
-  `not_cancellable`); the worker claim skips cancelled broadcasts and
-  in-flight sends complete accurately without double-sending. Apply
-  `supabase/migrations/085_broadcast_cancellation.sql`.
-- **Provider-aware 24-hour guardrail** (Phase 4): `session-window.ts`,
-  per-account `whatsapp_config.enforce_24h_window` (default enforced)
-  and global `WHATSAPP_ENFORCE_24H_WINDOW=false|0|off`; inbox timer/
-  composer copy is provider-aware and shows a guardrail-off badge.
-- **Embedded fallback**: `ENABLE_EMBEDDED_WHATSAPP_WORKER` runs the same
+  and broadcast wizard use local-mode copy.
+- **Broadcast queue and cancellation:** recipients are enqueued into
+  `whatsapp_outbound_queue` and dispatched by the worker's token-bucket
+  pacer (`202` responses; `/resume` scopes `pending`/`failed`/`all`,
+  `force: true` clears active queue rows). `POST /api/whatsapp/broadcast/{id}/cancel`
+  (plus API v1 and MCP) atomically cancels pending recipients and queue
+  rows; `cancelled` is terminal and finished broadcasts return 409
+  `not_cancellable`.
+- **24-hour guardrail:** `session-window.ts`, per-account
+  `whatsapp_config.enforce_24h_window` (default enforced) and global
+  `WHATSAPP_ENFORCE_24H_WINDOW=false|0|off`; the inbox timer/composer
+  copy honours the setting and shows a guardrail-off badge.
+- **Durability and reliability:** durable inbound events
+  (`whatsapp_inbound_events`), encrypted message cache
+  (`whatsapp_message_cache`), pending-reaction reconciliation, bounded
+  media downloads, worker command/queue leases and atomic broadcast
+  finalization.
+- **Embedded fallback:** `ENABLE_EMBEDDED_WHATSAPP_WORKER` runs the same
   runtime inside the Next.js server for single-replica hosts.
-- **Docs and verification**: `docs/whatsapp-web-baileys.md` (full
-  operator guide + wiring status), `docs/whatsapp-web-baileys-rollout.md`
-  (staged rollout, soak checklist, rollback drill, Meta sunset),
-  `docs/whatsapp-web-baileys-verification.md` (audit §8.1 matrix and
-  harness guide), `docs/whatsapp-web-baileys-quickstart.md`,
-  `docs/docker.md` (worker service, embedded mode), provider-neutral
-  `docs/public-api.md`, `docs/mcp.md` / `mcp-server/README.md`,
-  `docs/whatsapp-connection-troubleshooting.md` (Baileys section),
-  `docs/encryption-key-rotation.md` (auth-state stores),
-  `docs/multi-waba.md` (legacy note), README; `npm run
+- **Docs and verification:** updated
+  `docs/whatsapp-web-baileys.md`, `docs/whatsapp-web-baileys-quickstart.md`,
+  `docs/whatsapp-web-baileys-rollout.md`,
+  `docs/whatsapp-web-baileys-verification.md`,
+  `docs/whatsapp-web-baileys-cloud-api-removal.md`, `docs/docker.md`,
+  `docs/public-api.md`, `docs/mcp.md`, `mcp-server/README.md`,
+  `docs/whatsapp-connection-troubleshooting.md`,
+  `docs/encryption-key-rotation.md`, README; `npm run
   verify:whatsapp-web` live verification harness.
 
 ### Changed
 
 - Outbound sends (composer, API v1, reactions, broadcasts, automations,
-  flows, AI replies) go through a provider-neutral transport resolved
-  from `whatsapp_config.provider`; `cloud_api` remains the default and
-  `baileys` sends text/media/template/interactive/reactions/typing
-  through the worker. Message kinds the Baileys transport cannot send
-  fail with a clear `baileys_unsupported` (501) error — never a silent
-  fallback to Meta.
-- Inbound webhook body processing lives in a shared, provider-neutral
-  pipeline used by both the Meta webhook and the worker events route.
-- The public API, outbound webhooks and MCP server are provider-neutral:
-  `whatsapp_message_id` is an opaque provider id (Meta `wamid.…` or a
-  WhatsApp Web key id), templates resolve from the account's library
-  (Meta-approved for Cloud API, locally stored for WhatsApp Web), the
-  24-hour window is a product guardrail and WhatsApp Web broadcasts are
-  queued for the worker's paced queue (the worker renders and dispatches
-  template rows). Endpoints, field names, envelopes, webhook events
-  and MCP tool names/arguments/return shapes are unchanged.
+  flows, AI replies) go through the Baileys transport resolved by
+  account; unsupported kinds fail with `baileys_unsupported` (501)
+  instead of falling back to another provider.
+- The public API, outbound webhooks and MCP server keep their
+  endpoints, field names, envelopes and tool contracts:
+  `whatsapp_message_id` is an opaque provider id (a WhatsApp Web key
+  id), templates resolve from the account's local library, the 24-hour
+  window is a product guardrail, and broadcasts are queued for the
+  worker's paced dispatch.
 - Pinned `baileys` 7.4.0, `qrcode` 1.5.4 and `pg` 8.23.1; CI audits
-  production dependencies. Added `esbuild` as a dev dependency for the
-  worker bundle, and CI now builds that bundle (`npm run worker:build`).
-  CI also audits the published `mcp-server` package's production
-  dependencies.
-- Session status polling has its own rate limit (120/min) and new
-  translations in `en`, `es`, `ko` and `pt` cover the provider switch,
-  QR/session states, local templates, broadcast queue, 24-hour guardrail
-  and session API errors.
-- `npm run secrets:reencrypt` now also rotates the encrypted WhatsApp
-  Web auth-state rows (`whatsapp_auth_creds`, `whatsapp_auth_keys`).
+  production dependencies for the root app and `mcp-server`, and builds
+  the worker bundle (`npm run worker:build`).
+- Session status polling has its own rate limit (120/min); translations
+  in `en`, `es`, `ko` and `pt` cover QR/session states, local templates,
+  broadcast queue, the 24-hour guardrail and session API errors.
+- `npm run secrets:reencrypt` rotates the encrypted WhatsApp Web
+  auth-state rows (`whatsapp_auth_creds`, `whatsapp_auth_keys`).
 
 ### Fixed
 
@@ -245,7 +168,7 @@ behave exactly as before.
 - The pairing QR is kept in worker memory only (60 s TTL) and never
   persisted or logged; the worker logger redacts credential-like keys
   and bearer tokens; the session status endpoint is admin-only and
-  rate-limited, as are the session actions and provider switch.
+  rate-limited, as are session actions and config updates.
 - `baileys` is exact-pinned with a production dependency audit gate.
 
 ## [0.8.2] — 2026-12-28

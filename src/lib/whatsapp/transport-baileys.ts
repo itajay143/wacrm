@@ -246,8 +246,6 @@ export function createBaileysTransport(
   }
 
   return {
-    provider: 'baileys',
-
     async sendText(input: SendTextInput) {
       const request: WorkerSendRequest = {
         accountId,

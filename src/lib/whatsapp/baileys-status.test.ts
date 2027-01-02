@@ -101,7 +101,6 @@ describe('normalizeBaileysMessageUpdate', () => {
     )
     expect(event).toMatchObject({
       kind: 'status',
-      provider: 'baileys',
       accountId: 'acc-1',
       providerMessageId: '3EB0OUT1',
       status: 'delivered',
@@ -173,7 +172,6 @@ describe('normalizeBaileysReceiptUpdate', () => {
     )
     expect(event).toMatchObject({
       kind: 'status',
-      provider: 'baileys',
       accountId: 'acc-1',
       providerMessageId: '3EB0OUT1',
       status: 'read',

@@ -119,7 +119,7 @@ describe('deployment configuration', () => {
     expect(worker).toContain('COPY --chown=worker:worker package.json ./');
     expect(worker).toContain('USER worker');
     expect(worker).toContain('CMD ["node", "dist/worker/index.mjs"]');
-    expect(worker).not.toMatch(/ENCRYPTION_KEY|SUPABASE_SERVICE_ROLE_KEY|META_APP_SECRET/);
+    expect(worker).not.toMatch(/ENCRYPTION_KEY|SUPABASE_SERVICE_ROLE_KEY/);
 
     expect(dockerfileStage('worker-deps')).toContain('RUN npm ci --omit=dev');
     expect(dockerfileStage('worker-builder')).toContain(
@@ -138,7 +138,7 @@ describe('deployment configuration', () => {
     );
     expect(runner).toContain('USER nextjs');
     expect(runner).toContain('CMD ["node", "server.js"]');
-    expect(runner).not.toMatch(/ENCRYPTION_KEY|SUPABASE_SERVICE_ROLE_KEY|META_APP_SECRET/);
+    expect(runner).not.toMatch(/ENCRYPTION_KEY|SUPABASE_SERVICE_ROLE_KEY/);
 
     const builder = dockerfileStage('builder');
     for (const arg of [
@@ -150,7 +150,7 @@ describe('deployment configuration', () => {
       expect(builder).toContain(`ARG ${arg}`);
     }
     expect(builder).not.toMatch(
-      /ARG\s+(?:SUPABASE_SERVICE_ROLE_KEY|ENCRYPTION_KEY|META_APP_SECRET|WHATSAPP_WORKER_SECRET)\b/
+      /ARG\s+(?:SUPABASE_SERVICE_ROLE_KEY|ENCRYPTION_KEY|WHATSAPP_WORKER_SECRET)\b/
     );
   });
 

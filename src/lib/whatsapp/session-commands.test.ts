@@ -8,8 +8,7 @@ import {
 } from './worker-client'
 import {
   enqueueAndDispatchSessionCommand,
-  loadAccountProvider,
-  normalizeConfigProvider,
+  loadAccountConfig,
 } from './session-commands'
 
 type Row = Record<string, unknown>
@@ -77,45 +76,26 @@ function createFakeDb(opts: {
   return { db: { from } as unknown as SupabaseClient, inserts, updates }
 }
 
-describe('normalizeConfigProvider', () => {
-  it('defaults missing or unknown providers to baileys and keeps explicit cloud_api labelled', () => {
-    expect(normalizeConfigProvider('baileys')).toBe('baileys')
-    expect(normalizeConfigProvider('cloud_api')).toBe('cloud_api')
-    expect(normalizeConfigProvider(undefined)).toBe('baileys')
-    expect(normalizeConfigProvider('BAILEYS')).toBe('baileys')
-  })
-})
-
-describe('loadAccountProvider', () => {
-  it('returns the normalized provider and owner', async () => {
+describe('loadAccountConfig', () => {
+  it('returns the config owner', async () => {
     const { db } = createFakeDb({
-      config: { provider: 'baileys', user_id: 'owner-1' },
+      config: { user_id: 'owner-1' },
     })
-    await expect(loadAccountProvider(db, 'acc-1')).resolves.toEqual({
-      provider: 'baileys',
+    await expect(loadAccountConfig(db, 'acc-1')).resolves.toEqual({
       ownerUserId: 'owner-1',
     })
   })
 
-  it('defaults missing provider to baileys', async () => {
-    const { db } = createFakeDb({ config: { user_id: 'owner-1' } })
-    await expect(loadAccountProvider(db, 'acc-1')).resolves.toEqual({
-      provider: 'baileys',
-      ownerUserId: 'owner-1',
-    })
-  })
-
-  it('returns an unowned baileys provider when there is no config row', async () => {
+  it('returns an empty owner when there is no config row', async () => {
     const empty = createFakeDb({ config: null })
-    await expect(loadAccountProvider(empty.db, 'acc-1')).resolves.toEqual({
-      provider: 'baileys',
+    await expect(loadAccountConfig(empty.db, 'acc-1')).resolves.toEqual({
       ownerUserId: '',
     })
   })
 
   it('returns null when the query errors', async () => {
     const failing = createFakeDb({ configError: { message: 'db down' } })
-    await expect(loadAccountProvider(failing.db, 'acc-1')).resolves.toBeNull()
+    await expect(loadAccountConfig(failing.db, 'acc-1')).resolves.toBeNull()
   })
 })
 
@@ -124,7 +104,6 @@ describe('enqueueAndDispatchSessionCommand', () => {
     const { db, inserts } = createFakeDb({ insertedId: 'cmd-9' })
     const dispatch = vi.fn(async () => ({
       accountId: 'acc-1',
-      provider: 'baileys' as const,
       status: 'pairing' as const,
       qr: null,
       meJid: null,

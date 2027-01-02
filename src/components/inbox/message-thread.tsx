@@ -296,18 +296,18 @@ export function MessageThread({
   }, [profilesVersion]);
 
   // 24-hour guardrail mode for this account. Defaults keep the guardrail
-  // enforced until the view resolves; a failed fetch also leaves it on.
-  const [providerView, setProviderView] = useState<{
+  // enforced until the config resolves; a failed fetch also leaves it on.
+  const [guardrailView, setGuardrailView] = useState<{
     enforce_24h_window: boolean;
   }>({ enforce_24h_window: true });
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/whatsapp/provider", { cache: "no-store" })
+    fetch("/api/whatsapp/config", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled || !data) return;
-        setProviderView({
+        setGuardrailView({
           enforce_24h_window: data.enforce_24h_window !== false,
         });
       })
@@ -320,7 +320,7 @@ export function MessageThread({
   }, []);
 
   // 24-hour session timer (product guardrail; see session-window.ts).
-  const guardrailEnforced = providerView.enforce_24h_window;
+  const guardrailEnforced = guardrailView.enforce_24h_window;
   const sessionInfo = useMemo(() => {
     // The conversation row tracks the latest inbound even when the
     // thread only has the newest page of messages loaded; fall back to

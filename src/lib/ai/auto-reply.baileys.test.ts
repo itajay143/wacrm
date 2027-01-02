@@ -114,7 +114,6 @@ beforeEach(() => {
   h.sendTyping.mockClear();
   h.getTransport.mockReset();
   h.getTransport.mockResolvedValue({
-    provider: 'baileys',
     sendTyping: h.sendTyping,
   });
 });

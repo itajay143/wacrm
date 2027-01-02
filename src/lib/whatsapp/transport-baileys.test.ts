@@ -192,11 +192,6 @@ describe('Baileys recipient resolution', () => {
 })
 
 describe('createBaileysTransport', () => {
-  it('identifies as the baileys provider', () => {
-    const transport = createBaileysTransport({ accountId: 'acc-1', send: vi.fn() })
-    expect(transport.provider).toBe('baileys')
-  })
-
   it('sends text and maps the returned key and timestamp', async () => {
     const send = vi.fn(async () => ({
       providerMessageId: 'OUT-1',

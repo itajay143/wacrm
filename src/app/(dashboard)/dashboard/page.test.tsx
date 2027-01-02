@@ -256,7 +256,7 @@ describe('DashboardPage', () => {
     expect(await screen.findByText('attention data=yes online=1')).toBeTruthy()
     expect(screen.getByText('kpi data=yes currency=USD')).toBeTruthy()
     expect(screen.getByText('pipeline-card currency=USD')).toBeTruthy()
-    expect(screen.getByText('volume-card')).toBeTruthy()
+    expect(await screen.findByText('volume-card')).toBeTruthy()
     expect(screen.getByText('queue-card')).toBeTruthy()
     expect(screen.getByText('team-card')).toBeTruthy()
     expect(screen.getByText('campaigns-card')).toBeTruthy()

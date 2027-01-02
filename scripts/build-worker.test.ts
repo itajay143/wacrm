@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { build } from 'esbuild'
+import { WORKER_BUILD_OPTIONS } from './worker-build-options.mjs'
 
 const FORBIDDEN_INPUTS = [
   /^messages\//,
@@ -24,15 +25,8 @@ beforeAll(async () => {
   dir = mkdtempSync(join(process.cwd(), 'dist', '.bundle-test-'))
   outfile = join(dir, 'index.mjs')
   const result = await build({
-    entryPoints: ['worker/index.ts'],
+    ...WORKER_BUILD_OPTIONS,
     outfile,
-    bundle: true,
-    platform: 'node',
-    format: 'esm',
-    target: 'node22',
-    packages: 'external',
-    tsconfig: 'tsconfig.json',
-    metafile: true,
     logLevel: 'silent',
   })
   metafile = result.metafile as unknown as typeof metafile
@@ -51,9 +45,22 @@ describe('worker bundle', () => {
     expect(source).not.toContain('"LoginPage"')
   })
 
+  it('does not load the whole date-fns barrel at startup', () => {
+    // Importing `date-fns` root pulls in every locale and function
+    // (~1.1 s and ~300 MB RSS in the worker process). Only the
+    // `date-fns/format` subpath belongs in the worker graph.
+    const source = readFileSync(outfile, 'utf8')
+    expect(source).not.toMatch(/from\s*["']date-fns["']/)
+    expect(source).toContain('date-fns/format')
+  })
+
   it('stays within the expected size budget', () => {
+    // Budget for the shipped (whitespace + syntax minified) bundle. It
+    // sits above the current ~218 KB with enough headroom for normal
+    // growth, while still failing if an app-only dependency such as the
+    // message catalogue or next-intl is pulled into the worker graph.
     const output = Object.values(metafile.outputs)[0]
-    expect(output.bytes).toBeLessThan(300_000)
+    expect(output.bytes).toBeLessThan(250_000)
   })
 
   it('loads and fails cleanly with a config error when env is missing', () => {

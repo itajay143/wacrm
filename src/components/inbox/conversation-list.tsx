@@ -25,6 +25,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { GatedButton } from "@/components/ui/gated-button";
 import { useCan } from "@/hooks/use-can";
+import { useAuth } from "@/hooks/use-auth";
 import { useWindowGuardrail } from "@/hooks/use-window-guardrail";
 import { contactDisplayHandle, contactDisplayName } from "@/lib/contacts/display";
 
@@ -64,6 +65,7 @@ export function ConversationList({
   const tGate = useTranslations("GatedButton");
   const canSend = useCan("send-messages");
   const windowGuardrail = useWindowGuardrail();
+  const { accountId } = useAuth();
 
   const FILTER_OPTIONS: { label: string; value: InboxFilter }[] = useMemo(() => [
     { label: t("filterAll"), value: "all" },
@@ -116,10 +118,15 @@ export function ConversationList({
     let cancelled = false;
 
     (async () => {
-      const { data, error } = await supabase
+      let query = supabase
         .from("conversations")
         .select(CONVERSATION_SELECT)
         .order("last_message_at", { ascending: false });
+      // Explicit account filter lets Postgres walk the ordered
+      // (account_id, last_message_at DESC) index instead of filtering
+      // every tenant's rows through the RLS predicate and sorting.
+      if (accountId) query = query.eq("account_id", accountId);
+      const { data, error } = await query;
 
       if (cancelled) return;
 
@@ -145,7 +152,7 @@ export function ConversationList({
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus — catches
     // up on any events sent while the WS was disconnected or throttled.
-  }, [resyncToken]);
+  }, [resyncToken, accountId]);
 
   // Tag definitions for the filter picker — loaded once so labels/colours
   // stay stable regardless of which conversations happen to be loaded.

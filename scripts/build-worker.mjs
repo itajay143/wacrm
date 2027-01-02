@@ -13,6 +13,7 @@
 // that coupling.
 import { build } from 'esbuild'
 import { mkdir } from 'node:fs/promises'
+import { WORKER_BUILD_OPTIONS } from './worker-build-options.mjs'
 
 const FORBIDDEN_INPUTS = [
   /^messages\//,
@@ -22,16 +23,8 @@ const FORBIDDEN_INPUTS = [
 
 await mkdir('dist/worker', { recursive: true })
 const result = await build({
-  entryPoints: ['worker/index.ts'],
+  ...WORKER_BUILD_OPTIONS,
   outfile: 'dist/worker/index.mjs',
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  target: 'node22',
-  packages: 'external',
-  tsconfig: 'tsconfig.json',
-  metafile: true,
-  logLevel: 'warning',
 })
 
 const inputs = Object.keys(result.metafile.inputs)

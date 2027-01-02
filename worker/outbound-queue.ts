@@ -381,8 +381,14 @@ export class OutboundQueueConsumer {
 
   private startLeaseRenewal(row: OutboundQueueRow): ReturnType<typeof setInterval> {
     const intervalMs = Math.max(1000, Math.floor((this.leaseSeconds * 1000) / 3))
+    let inFlight = false
     const timer = setInterval(() => {
-      void this.renewLease(row)
+      // Never stack renewals for the same row when the RPC is slow.
+      if (inFlight) return
+      inFlight = true
+      void this.renewLease(row).finally(() => {
+        inFlight = false
+      })
     }, intervalMs)
     if (typeof timer === 'object' && timer && 'unref' in timer) {
       timer.unref()

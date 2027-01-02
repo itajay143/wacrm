@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { act, fireEvent, jsonResponse, renderWithIntl, screen, waitFor } from '@/test/dom'
-import { createSupabaseMock } from '@/test/supabase-mock'
+import { createSupabaseMock, hasOp } from '@/test/supabase-mock'
 import type { Contact, Conversation } from '@/types'
 import { ConversationList } from './conversation-list'
 
@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/supabase/client', () => ({ createClient: mocks.createClient }))
 vi.mock('@/hooks/use-can', () => ({ useCan: () => true }))
+vi.mock('@/hooks/use-auth', () => ({ useAuth: () => ({ accountId: 'acct-1' }) }))
 
 function makeContact(overrides: Partial<Contact> = {}): Contact {
   return {
@@ -59,11 +60,13 @@ function setup(options: {
     },
   })
   if (options.queryPending) {
-    supabase.client.from = vi.fn(() => ({
-      select: () => ({
-        order: () => new Promise(() => {}),
-      }),
-    })) as never
+    const pending: Record<string, unknown> = {
+      eq: () => pending,
+      order: () => pending,
+      then: () => new Promise(() => {}),
+    }
+    pending.select = () => pending
+    supabase.client.from = vi.fn(() => pending) as never
   }
   mocks.createClient.mockReturnValue(supabase.client)
   vi.stubGlobal(
@@ -158,9 +161,12 @@ describe('ConversationList', () => {
         last_message_text: 'Compiler ready',
       }),
     ]
-    setup({ conversations })
+    const { supabase } = setup({ conversations })
     renderList({ conversations })
     await screen.findByText('Ada Lovelace')
+
+    const listCall = supabase.calls.find((call) => call.table === 'conversations')
+    expect(hasOp(listCall!, 'eq', 'account_id', 'acct-1')).toBe(true)
 
     const search = screen.getByPlaceholderText('Search conversations...')
     expect(screen.getByLabelText('Search conversations...')).toBe(search)

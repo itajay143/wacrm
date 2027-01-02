@@ -15,6 +15,7 @@ import {
 } from '@/components/ui/table';
 import { Radio, Plus, Loader2 } from 'lucide-react';
 import { useCan } from '@/hooks/use-can';
+import { useAuth } from '@/hooks/use-auth';
 import { GatedButton } from '@/components/ui/gated-button';
 import { getBroadcastStatus } from '@/lib/broadcast-status';
 import { useTranslations } from 'next-intl';
@@ -65,6 +66,7 @@ export default function BroadcastsPage() {
   const tStatus = useTranslations('Broadcasts.status');
   const tGate = useTranslations('GatedButton');
   const canCreate = useCan('send-messages');
+  const { accountId } = useAuth();
   const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -79,10 +81,14 @@ export default function BroadcastsPage() {
     const seq = ++fetchSeqRef.current;
     try {
       const supabase = createClient();
-      const { data, error: fetchError } = await supabase
+      let query = supabase
         .from('broadcasts')
         .select('*')
         .order('created_at', { ascending: false });
+      // Explicit account filter lets Postgres use the ordered
+      // (account_id, created_at DESC, id DESC) index under RLS.
+      if (accountId) query = query.eq('account_id', accountId);
+      const { data, error: fetchError } = await query;
 
       if (fetchError) throw fetchError;
       // A newer fetch already started — drop this response so the table
@@ -100,7 +106,7 @@ export default function BroadcastsPage() {
     } finally {
       if (seq === fetchSeqRef.current) setLoading(false);
     }
-  }, [t]);
+  }, [t, accountId]);
 
   useEffect(() => {
     void fetchBroadcasts();

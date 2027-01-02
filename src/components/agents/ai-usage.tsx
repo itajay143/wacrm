@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { toast } from 'sonner';
 import { useLocale, useTranslations } from 'next-intl';
 import { BarChart3, Bot, PencilLine } from 'lucide-react';
@@ -21,7 +22,12 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/dashboard/skeleton';
-import { BarChart } from '@/components/tremor/bar-chart';
+// recharts is heavy (~500 KB); split it into an async chunk loaded when
+// the usage card actually renders a chart.
+const BarChart = dynamic(
+  () => import('@/components/tremor/bar-chart').then((m) => m.BarChart),
+  { ssr: false, loading: () => <Skeleton className="h-[200px] w-full" /> },
+);
 import { formatCompactNumber } from '@/lib/currency';
 import { parseISO } from 'date-fns';
 

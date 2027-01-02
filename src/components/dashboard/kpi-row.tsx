@@ -1,5 +1,6 @@
 'use client'
 
+import dynamic from 'next/dynamic'
 import { useFormatter, useTranslations } from 'next-intl'
 
 import { formatCurrency } from '@/lib/currency'
@@ -10,8 +11,14 @@ import {
   type DashboardOverview,
 } from '@/lib/dashboard/overview'
 import { KpiTile, KpiTileSkeleton, TargetBar } from './kpi-tile'
-import { Sparkline } from './sparkline'
 import { useFormatDuration } from './use-format-duration'
+
+// recharts is heavy (~500 KB); load it in its own chunk after hydration
+// so the dashboard's initial JS does not block first paint on it.
+const Sparkline = dynamic(() => import('./sparkline').then((m) => m.Sparkline), {
+  ssr: false,
+  loading: () => <div className="h-9 w-full" aria-hidden />,
+})
 
 export function KpiRow({
   data,

@@ -97,6 +97,67 @@ interface LatestBroadcastRecipient {
   sent_at: string | null;
 }
 
+export interface BroadcastReplyOutcome {
+  outcome: RecipientStatusOutcome;
+  /**
+   * True when the recipient row exists in this account (whether or not
+   * its status allowed the `replied` transition). Callers use this to
+   * skip the window heuristic when the reply explicitly quotes a
+   * broadcast message.
+   */
+  matched: boolean;
+}
+
+/**
+ * Mark the broadcast recipient a reply explicitly quotes (the quoted
+ * message row carries `broadcast_recipient_id`, migration 095) as
+ * `replied`. An explicit quote is attributed to that broadcast even
+ * outside the 7-day window; only the recipient status transition rules
+ * apply.
+ */
+export async function flagBroadcastReplyForRecipient(
+  db: SupabaseClient,
+  accountId: string,
+  recipientId: string,
+  now: Date = new Date()
+): Promise<BroadcastReplyOutcome> {
+  const { data: rows, error } = await db
+    .from('broadcast_recipients')
+    .select('id, status, sent_at, broadcasts!inner(account_id)')
+    .eq('id', recipientId)
+    .eq('broadcasts.account_id', accountId)
+    .limit(1);
+
+  if (error) {
+    console.error('Error fetching quoted broadcast recipient:', error);
+    return { outcome: 'error', matched: false };
+  }
+  const recipient = (rows?.[0] ?? null) as LatestBroadcastRecipient | null;
+  if (!recipient) return { outcome: 'skipped', matched: false };
+  if (
+    !isRecipientStatus(recipient.status) ||
+    !allowedPredecessors('replied').includes(recipient.status)
+  ) {
+    return { outcome: 'skipped', matched: true };
+  }
+
+  const { data: updated, error: updateError } = await db
+    .from('broadcast_recipients')
+    .update({ status: 'replied', replied_at: now.toISOString() })
+    .eq('id', recipient.id)
+    .in('status', allowedPredecessors('replied'))
+    .select('id');
+
+  if (updateError) {
+    console.error('Error marking quoted broadcast recipient replied:', updateError);
+    return { outcome: 'error', matched: true };
+  }
+  return {
+    outcome: updated && updated.length > 0 ? 'updated' : 'skipped',
+    matched: true,
+  };
+}
+
 export function isReplyAttributable(
   recipient: LatestBroadcastRecipient,
   now: Date

@@ -604,3 +604,56 @@ describe('useBroadcastSending', () => {
     expect(result.current.isProcessing).toBe(false)
   })
 })
+
+describe('useBroadcastSending enqueue paging (Phase 22.4)', () => {
+  it('keeps POSTing the queue endpoint until remaining recipients are queued', async () => {
+    let queuePosts = 0
+    const { fetchMock } = setup({
+      contacts: [contact()],
+      fetchHandler: (url, _init, method) => {
+        if (url === '/api/whatsapp/broadcast/bc-1/queue' && method === 'POST') {
+          queuePosts++
+          return new Response(
+            JSON.stringify(
+              queuePosts === 1
+                ? { queued: 5000, remaining: 5000 }
+                : { queued: 5000, remaining: 0 }
+            ),
+            { status: 200 },
+          )
+        }
+        if (url === '/api/whatsapp/broadcast/bc-1/queue' && method === 'GET') {
+          return new Response(
+            JSON.stringify(
+              queuePoll({
+                status: 'sent',
+                total: 1,
+                sent: 1,
+                queueTotal: 1,
+                pending: 0,
+                done: true,
+              }),
+            ),
+            { status: 200 },
+          )
+        }
+        return undefined as never
+      },
+    })
+    const { result } = renderHook(() => useBroadcastSending())
+    let promise!: Promise<BroadcastSendOutcome>
+    act(() => {
+      promise = result.current.createAndSendBroadcast(payload())
+    })
+    await advance(2000)
+    const outcome = await settle(promise)
+    expect(outcome).toEqual({ broadcastId: 'bc-1', interruption: null })
+    const posts = fetchMock.mock.calls.filter(
+      ([url, init]) =>
+        String(url) === '/api/whatsapp/broadcast/bc-1/queue' &&
+        ((init?.method ?? 'GET') as string).toUpperCase() === 'POST',
+    )
+    expect(posts).toHaveLength(2)
+    expect(queuePosts).toBe(2)
+  })
+})

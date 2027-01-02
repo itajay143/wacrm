@@ -9,6 +9,7 @@ import {
   type EnqueueRecipient,
 } from '@/lib/whatsapp/broadcast-queue'
 import { sanitizePhone, isValidE164 } from '@/lib/whatsapp/phone-utils'
+import { resolveBaileysSendTarget } from '@/lib/whatsapp/wa-identity'
 import {
   checkRateLimit,
   rateLimitResponse,
@@ -215,6 +216,9 @@ export async function POST(request: Request) {
           .filter((id): id is string => id !== null),
       ),
     ]
+    // Contacts of the owned recipient rows, used to address contacts with
+    // no usable phone number by their WhatsApp Web JID/LID (Baileys-only).
+    const recipientContacts = new Map<string, Record<string, unknown>>()
     if (recipientIds.length > 0) {
       if (!ownedBroadcastId) {
         return NextResponse.json(
@@ -224,7 +228,7 @@ export async function POST(request: Request) {
       }
       const { data: ownedRecipients, error: recErr } = await admin
         .from('broadcast_recipients')
-        .select('id')
+        .select('id, contact:contacts(id, phone, wa_jid, wa_lid, wa_user_id)')
         .eq('broadcast_id', ownedBroadcastId)
         .in('id', recipientIds)
       if (recErr) {
@@ -234,9 +238,17 @@ export async function POST(request: Request) {
           { status: 500 },
         )
       }
-      const ownedSet = new Set(
-        ((ownedRecipients ?? []) as Array<{ id: string }>).map((r) => r.id),
-      )
+      const ownedRows = (ownedRecipients ?? []) as Array<{
+        id: string
+        contact?: unknown
+      }>
+      const ownedSet = new Set(ownedRows.map((r) => r.id))
+      for (const row of ownedRows) {
+        const contact = Array.isArray(row.contact) ? row.contact[0] : row.contact
+        if (row.id && contact && typeof contact === 'object') {
+          recipientContacts.set(row.id, contact as Record<string, unknown>)
+        }
+      }
       if (recipientIds.some((id) => !ownedSet.has(id))) {
         return NextResponse.json(
           { error: t('broadcast.invalidRecipient') },
@@ -249,13 +261,35 @@ export async function POST(request: Request) {
     const enqueueRecipients: EnqueueRecipient[] = []
     for (const recipient of recipients) {
       const sanitized = sanitizePhone(recipient.phone)
+      let phone = sanitized
+      let target: string | undefined
       if (!isValidE164(sanitized)) {
-        results.push({
-          phone: recipient.phone,
-          status: 'failed',
-          error: t('broadcast.invalidPhoneFormat'),
-        })
-        continue
+        // WhatsApp Web (Baileys) can address a contact by its stored JID /
+        // LID even when there is no usable phone number. Only contacts of
+        // recipient rows proven to belong to this account's broadcast are
+        // consulted.
+        const contact =
+          typeof recipient.recipient_id === 'string'
+            ? recipientContacts.get(recipient.recipient_id) ?? null
+            : null
+        const jidTarget = resolveBaileysSendTarget(
+          contact as {
+            phone?: string | null
+            wa_jid?: string | null
+            wa_lid?: string | null
+            wa_user_id?: string | null
+          } | null,
+        )
+        if (!jidTarget) {
+          results.push({
+            phone: recipient.phone,
+            status: 'failed',
+            error: t('broadcast.invalidPhoneFormat'),
+          })
+          continue
+        }
+        phone = ''
+        target = jidTarget.jid
       }
       const messageParams = sanitizeTemplateMessageParams(
         recipient.messageParams,
@@ -265,11 +299,12 @@ export async function POST(request: Request) {
           ownedBroadcastId && typeof recipient.recipient_id === 'string'
             ? recipient.recipient_id
             : '',
-        phone: sanitized,
+        phone,
+        ...(target ? { target } : {}),
         params: Array.isArray(recipient.params) ? recipient.params : [],
         ...(messageParams ? { messageParams } : {}),
       })
-      results.push({ phone: recipient.phone, status: 'queued' })
+      results.push({ phone: recipient.phone || target || '', status: 'queued' })
     }
 
     const enqueued = await enqueueBroadcastRecipients(admin, {

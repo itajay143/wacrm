@@ -45,6 +45,7 @@ import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
 import {
   applyBroadcastRecipientStatus,
   flagBroadcastReply,
+  flagBroadcastReplyForRecipient,
 } from './broadcast-recipient-webhook'
 import { applyMessageStatus } from './message-status-sync'
 import type {
@@ -327,12 +328,15 @@ export async function processInboundMessage(
   // Resolve swipe-reply context if present. A missing parent is fine —
   // we just store NULL and the UI renders the message without a quote.
   let replyToInternalId: string | null = null
+  let replyToBroadcastRecipientId: string | null = null
   if (event.replyToProviderMessageId) {
-    replyToInternalId = await lookupInternalIdByProviderId(
+    const parent = await lookupReplyTarget(
       db,
       event.replyToProviderMessageId,
       conversation.id
     )
+    replyToInternalId = parent?.id ?? null
+    replyToBroadcastRecipientId = parent?.broadcastRecipientId ?? null
     if (!replyToInternalId) {
       console.warn(
         '[webhook] reply context parent not found:',
@@ -471,7 +475,12 @@ export async function processInboundMessage(
   // If this contact was a recent broadcast recipient, flag the reply
   // so the broadcast's `replied_count` advances (via the aggregate
   // trigger installed in migration 003).
-  await flagBroadcastReplyIfAny(db, accountId, contactRecord.id)
+  await flagBroadcastReplyIfAny(
+    db,
+    accountId,
+    contactRecord.id,
+    replyToBroadcastRecipientId
+  )
 
   // ============================================================
   // Flow runner dispatch.
@@ -634,9 +643,20 @@ export async function processInboundMessage(
 async function flagBroadcastReplyIfAny(
   db: SupabaseClient,
   accountId: string,
-  contactId: string
+  contactId: string,
+  quotedRecipientId: string | null = null
 ) {
   try {
+    if (quotedRecipientId) {
+      // Explicit quote: attribute the reply to the broadcast recipient the
+      // quoted message row belongs to (migration 095) instead of guessing.
+      const quoted = await flagBroadcastReplyForRecipient(
+        db,
+        accountId,
+        quotedRecipientId
+      );
+      if (quoted.matched) return;
+    }
     await flagBroadcastReply(db, accountId, contactId)
   } catch (err) {
     console.error('flagBroadcastReplyIfAny failed:', err)
@@ -644,15 +664,17 @@ async function flagBroadcastReplyIfAny(
 }
 
 /**
- * Resolve a provider-side message_id into the matching internal UUID,
- * scoped to one conversation. Returns null when we never received the
- * parent (e.g. a swipe-reply to a message older than this CRM install).
+ * Resolve a provider-side message_id into the matching internal message
+ * row, scoped to one conversation. Returns null when we never received
+ * the parent (e.g. a swipe-reply to a message older than this CRM
+ * install). The row's `broadcast_recipient_id` lets an explicit quote of
+ * a broadcast message attribute the reply to that recipient.
  */
-async function lookupInternalIdByProviderId(
+async function lookupReplyTarget(
   db: SupabaseClient,
   providerId: string,
   conversationId: string
-): Promise<string | null> {
+): Promise<{ id: string; broadcastRecipientId: string | null } | null> {
   // Matches on `message_id` first, then on the Baileys key column
   // (`whatsapp_message_key->>id`) so quote/reaction targets resolve for
   // stored messages.
@@ -660,7 +682,14 @@ async function lookupInternalIdByProviderId(
     conversationId,
     providerMessageId: providerId,
   })
-  return row?.id ?? null
+  if (!row) return null
+  return {
+    id: row.id,
+    broadcastRecipientId:
+      typeof row.broadcast_recipient_id === 'string' && row.broadcast_recipient_id
+        ? row.broadcast_recipient_id
+        : null,
+  }
 }
 
 /**

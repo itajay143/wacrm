@@ -92,7 +92,7 @@ replica only** (with a startup warning and a DB lease).
   `esbuild` (`npm run worker:build` → `dist/worker/index.mjs`, npm
   packages external).
 - **Schema** — final Baileys-only schema (migrations `001`–`089` plus
-  `092`–`094`, 90 files). The WhatsApp-specific migrations are:
+  `092`–`095`, 91 files). The WhatsApp-specific migrations are:
   - `075`–`081` — sessions, auth-state stores, command/outbound queues,
     local template guardrail, Baileys message keys and contact
     `wa_jid`/`wa_lid`.
@@ -110,6 +110,13 @@ replica only** (with a startup warning and a DB lease).
     recreates `dashboard_overview` so `setup.whatsappConnected` reads
     `whatsapp_sessions.status = 'connected'`. Idempotent; fresh
     databases replay `001` → `094`.
+  - `095_broadcast_inbox_messages.sql` — broadcast messages in the
+    Inbox: `messages.broadcast_id` / `broadcast_recipient_id` links
+    (unique per recipient), a same-account link trigger, and the
+    `record_broadcast_message` security-definer RPC (service_role only)
+    that finds or creates the recipient's conversation, inserts the
+    message row idempotently, updates the preview and applies parked
+    status receipts. Idempotent.
   All migrations are verified by replaying every file on a clean
   Postgres 16 database and by the `supabase/ci/*.sql` checks.
 - **Shared inbound pipeline** — `src/lib/whatsapp/inbound-pipeline.ts`
@@ -174,9 +181,16 @@ replica only** (with a startup warning and a DB lease).
   and rejects any other value with 400 `invalid_scope`; `force: true`
   cancels active queue rows for the broadcast before re-queuing);
   `POST /api/whatsapp/broadcast/{id}/queue` enqueues the broadcast's
-  pending recipients (idempotent, capped per call) and `GET` reports
-  queue depth and recipient counts. The wizard hook and broadcast detail
-  page poll the queue instead of driving browser batches.
+  pending recipients (idempotent, at most 5,000 per call; the wizard
+  hook keeps paging `POST /queue` while the response reports
+  `remaining > 0`, up to 200 pages, and the detail page's resume action
+  repeats the call) and `GET` reports queue depth and recipient counts.
+  Both enqueue paths resolve each recipient through
+  `resolveBaileysSendTarget`, so LID-only contacts (`wa_lid`) are
+  accepted as well as phone numbers; a recipient with neither a valid
+  phone nor a WhatsApp address is stamped `failed`. The wizard hook and
+  broadcast detail page poll the queue instead of driving browser
+  batches.
   `POST /api/whatsapp/broadcast/{id}/cancel` cancels an active or queued
   broadcast atomically (pending recipients and active queue rows become
   `cancelled`; idempotent; finished broadcasts return 409
@@ -209,11 +223,20 @@ replica only** (with a startup warning and a DB lease).
   - `outbound-queue.ts` + `pacer.ts` — claims `whatsapp_outbound_queue`
     rows with a lease, paces per account (token bucket), sends text,
     reaction and template rows (template rows render via
-    `template-render.ts`, update `broadcast_recipients` and finalize the
-    broadcast), marks `media`/`interactive` queue rows failed as
-    unsupported, requeues retryable failures with exponential backoff,
-    penalizes the pacer on rate limits and fails terminal errors/
-    exhausted attempts.
+    `template-render.ts`, record the broadcast message row in the
+    contact's conversation via `broadcast-message.ts`, update
+    `broadcast_recipients` and finalize the broadcast), marks
+    `media`/`interactive` queue rows failed as unsupported, requeues
+    retryable failures with exponential backoff, penalizes the pacer on
+    rate limits and fails terminal errors/exhausted attempts. A row that
+    cannot send because the session is disconnected (`not_connected`) is
+    deferred with backoff without consuming an attempt or failing the
+    recipient; it stays pending until the session reconnects (or the
+    broadcast is force-resumed/cancelled). After 15 minutes of deferral
+    the worker logs `outbound queue row stalled while session is
+    disconnected` (one warning per retry backoff) so a long disconnect
+    is visible in the logs; the broadcast detail page's force-resume and
+    cancel actions remain the operator controls.
   - `internal-server.ts` — authenticated internal HTTP server.
   - `runtime.ts`, `index.ts`, `embedded.ts` — shared runtime assembly,
     standalone entry with graceful shutdown (releases leases), embedded
@@ -462,6 +485,30 @@ The browser never drives broadcast batches:
   scopes return 400 `invalid_scope`). To clear a stuck in-flight pass
   without cancelling, resume with `force: true`, which cancels the
   broadcast's active queue rows and re-queues the selected recipients.
+- **Broadcast messages in the inbox.** After a successful broadcast
+  template send the worker calls `recordBroadcastMessage`
+  (`src/lib/whatsapp/broadcast-message.ts`), which renders the message
+  content and calls the `record_broadcast_message` RPC (migration 095).
+  The RPC finds or creates the recipient's conversation and inserts one
+  `messages` row per recipient (`sender_type: 'agent'`,
+  `content_type: 'template'`, rendered body/header/interactive payload,
+  provider `message_id`, `whatsapp_message_key` and
+  `whatsapp_message_parts` for multi-part sends) linked by
+  `messages.broadcast_id` / `broadcast_recipient_id`.
+  The row is written after the send and before the queue row completes;
+  retries/replays reuse the existing row through the unique
+  `(conversation_id, message_id)` and unique partial
+  `broadcast_recipient_id` indexes, and a same-account trigger rejects
+  cross-account or mismatched broadcast links. The insert never runs
+  the inbound pipeline, so broadcasts do not trigger automations, AI
+  auto-replies, flows or unread bumps; it only updates the conversation
+  preview when the conversation was newly created and applies any early
+  status receipts parked for the provider ids. Status receipts, quotes
+  and reactions resolve against the stored row/keys like any other
+  outbound message, and an explicit quoted reply to a broadcast message
+  marks that specific recipient `replied` (no 7-day window; the
+  latest-recipient heuristic remains only as a fallback for replies
+  without a resolvable quote).
 - Cancellation goes through `POST /api/whatsapp/broadcast/{id}/cancel`
   (also the detail page's Cancel broadcast control, the public API
   `POST /api/v1/broadcasts/{id}/cancel` with `broadcasts:send`, and MCP
@@ -549,9 +596,13 @@ The browser never drives broadcast batches:
   `broadcast_recipients.whatsapp_message_ids` store the ordered part
   ids (GIN-indexed) so quotes, reactions, status receipts and recipient
   updates resolve for later parts too. Single-part sends keep the
-  existing primary columns only. Broadcast sends still do not create
-  `messages` rows (pre-existing design), so customer quote/reaction
-  bubbles for broadcast messages remain unmapped.
+  existing primary columns only. Broadcast template sends persist the
+  same part ids on the `messages` row they create (see "Broadcast
+  messages in the inbox"), so customer quote/reaction bubbles and
+  status receipts resolve for broadcast targets too. Replying to a
+  message that has no provider `message_id` (for example a legacy row
+  created before provider ids were stored) still logs a warning and
+  sends the reply without quote context.
 - **Contact identity map.** See `src/lib/contacts/identity.ts` and
   migration 086: canonical phone/BSUID/JID/LID forms, account-scoped
   aliases, persisted LID ↔ PN mappings, transactional `merge_contacts`

@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   >,
   capturedMessage: null as Record<string, unknown> | null,
   capturedConversation: null as Record<string, unknown> | null,
+  parentMessage: null as Record<string, unknown> | null,
 }));
 
 vi.mock('@/lib/flows/admin-client', () => ({
@@ -83,7 +84,10 @@ function db(): SupabaseClient {
         if (table === 'conversations') h.capturedConversation = row;
         return b;
       };
-      b.maybeSingle = async () => ({ data: null, error: null });
+      b.maybeSingle = async () => ({
+        data: table === 'messages' ? h.parentMessage : null,
+        error: null,
+      });
       b.single = async () => {
         if (table === 'conversations') {
           return {
@@ -126,6 +130,7 @@ beforeEach(() => {
   h.contact = { id: 'ct-1', phone: '', wa_jid: null, wa_lid: '123456@lid' };
   h.capturedMessage = null;
   h.capturedConversation = null;
+  h.parentMessage = null;
   vi.mocked(applyPendingMessageStatuses).mockClear();
 });
 
@@ -315,6 +320,74 @@ describe('sendMessageToConversation — WhatsApp Web (Baileys)', () => {
       content_type: 'text',
       content_text: 'Hi there',
     });
+  });
+
+  it('quotes the replied-to message by its stored Baileys key', async () => {
+    h.parentMessage = {
+      message_id: '3EB0PARENT',
+      conversation_id: 'cv-1',
+      sender_type: 'customer',
+      whatsapp_message_key: {
+        remoteJid: '123456@lid',
+        id: '3EB0PARENT',
+        fromMe: false,
+      },
+    };
+    h.sendText.mockResolvedValue({
+      providerMessageId: '3EB0REPLY',
+      key: { remoteJid: '123456@lid', id: '3EB0REPLY', fromMe: true },
+    });
+
+    await sendMessageToConversation(db(), 'acct-1', {
+      conversationId: 'cv-1',
+      messageType: 'text',
+      contentText: 'Thanks!',
+      replyToMessageId: 'parent-row-1',
+    });
+
+    expect(h.sendText).toHaveBeenCalledWith({
+      to: '123456@lid',
+      text: 'Thanks!',
+      contextMessageId: '3EB0PARENT',
+      contextKey: {
+        remoteJid: '123456@lid',
+        id: '3EB0PARENT',
+        fromMe: false,
+      },
+    });
+  });
+
+  it('sends without quote context and warns when the reply target has no provider message_id', async () => {
+    h.parentMessage = {
+      message_id: null,
+      conversation_id: 'cv-1',
+      sender_type: 'agent',
+      whatsapp_message_key: null,
+    };
+    h.sendText.mockResolvedValue({
+      providerMessageId: '3EB0REPLY',
+      key: { remoteJid: '123456@lid', id: '3EB0REPLY', fromMe: true },
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const result = await sendMessageToConversation(db(), 'acct-1', {
+      conversationId: 'cv-1',
+      messageType: 'text',
+      contentText: 'Thanks!',
+      replyToMessageId: 'parent-row-1',
+    });
+
+    expect(result.whatsappMessageId).toBe('3EB0REPLY');
+    expect(h.sendText).toHaveBeenCalledWith({
+      to: '123456@lid',
+      text: 'Thanks!',
+      contextMessageId: undefined,
+      contextKey: undefined,
+    });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('reply target has no provider message_id')
+    );
+    warn.mockRestore();
   });
 
   it('maps a Baileys transport failure to a typed SendMessageError', async () => {

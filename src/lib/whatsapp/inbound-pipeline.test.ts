@@ -270,8 +270,6 @@ function messageEvent(
     contentType: 'text',
     identity: {
       phone: '15551230000',
-      waUserId: null,
-      waParentUserId: null,
       waUsername: null,
       name: 'Ada',
     },
@@ -443,7 +441,7 @@ describe('inbound pipeline: normalized message events', () => {
     expect(h.dispatchWebhookEvent).not.toHaveBeenCalled()
   })
 
-  it('drops a delivery with neither a phone nor a BSUID', async () => {
+  it('drops a delivery with neither a phone number nor a JID/LID', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       await processInboundEvent(
@@ -451,8 +449,6 @@ describe('inbound pipeline: normalized message events', () => {
         messageEvent({
           identity: {
             phone: '',
-            waUserId: null,
-            waParentUserId: null,
             waUsername: null,
             name: '',
           },
@@ -461,7 +457,7 @@ describe('inbound pipeline: normalized message events', () => {
       expect(h.state.contactInserts).toHaveLength(0)
       expect(h.state.upserts).toHaveLength(0)
       expect(error).toHaveBeenCalledWith(
-        expect.stringContaining('neither a phone number nor a BSUID'),
+        expect.stringContaining('neither a phone number nor a JID/LID'),
         '3EB0ABC123'
       )
     } finally {
@@ -561,8 +557,6 @@ describe('inbound pipeline: normalized reaction events', () => {
       timestamp: 1700000000,
       identity: {
         phone: '15551230000',
-        waUserId: null,
-        waParentUserId: null,
         waUsername: null,
         name: 'Ada',
       },

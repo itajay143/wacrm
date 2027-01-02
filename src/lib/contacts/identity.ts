@@ -1,9 +1,8 @@
 /**
  * Canonical contact identity resolution.
  *
- * A WhatsApp user can be addressed by several identifiers:
+ * A WhatsApp Web (Baileys) user is addressed by one of three identifiers:
  *
- *   bsuid  business-scoped user id (legacy `wa_user_id`)
  *   jid    phone-number JID (`<digits>@s.whatsapp.net`)
  *   phone  E.164 digits (`contacts.phone_normalized` form)
  *   lid    privacy LID (`<digits>@lid`)
@@ -12,20 +11,28 @@
  * account with UNIQUE (account_id, kind, value), kept in sync with the
  * contact columns by a DB trigger. `contact_lid_mappings` stores the
  * LID ↔ PN pairings learned from Baileys `lid-mapping.update` (worker)
- * or derived from a contact row that carries both.
+ * or derived from a contact row that carries both. Migration 097 removed
+ * the obsolete Meta BSUID namespace.
  *
  * Every lookup in this module is account-scoped. Alias-table access is
  * best-effort: if the table is missing/unavailable (an older schema or
  * a test double that only models the contacts table) resolution falls
- * back to the legacy contact columns, so inbound processing never breaks.
+ * back to the contact columns, so inbound processing never breaks. Each
+ * failure increments a per-process counter (`getContactIdentityHealth`)
+ * and the first failure per operation logs a warning; the counters are
+ * surfaced on `/api/whatsapp/health`.
+ *
+ * Auto-merge survivor rule: the oldest contact (`created_at`, then id)
+ * wins; every loser is merged into it through the transactional
+ * `merge_contacts` RPC, which re-points all children and keeps the
+ * loser's identifiers as aliases. A failed merge is retried once and
+ * then fails open to the survivor (the duplicate stays and the next
+ * delivery retries the merge).
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import {
-  isBusinessScopedUserId,
-  type WaIdentity,
-} from '@/lib/whatsapp/wa-identity';
+import type { WaIdentity } from '@/lib/whatsapp/wa-identity';
 import { normalizeJid, parseJid } from '@/lib/whatsapp/jid';
 import {
   isValidE164,
@@ -39,7 +46,7 @@ import {
   sanitizeContactSearch,
 } from '@/lib/contacts/search-filter';
 
-export type ContactIdentityKind = 'jid' | 'lid' | 'bsuid' | 'phone';
+export type ContactIdentityKind = 'jid' | 'lid' | 'phone';
 
 export interface ContactIdentity {
   kind: ContactIdentityKind;
@@ -52,8 +59,6 @@ export interface IdentityContactRow {
   phone?: string | null;
   wa_jid?: string | null;
   wa_lid?: string | null;
-  wa_user_id?: string | null;
-  wa_parent_user_id?: string | null;
   wa_username?: string | null;
   name?: string | null;
   created_at?: string | null;
@@ -72,14 +77,74 @@ export interface MergeContactsResult {
   error?: string;
 }
 
-let warnedIdentityTable = false;
+export interface ContactIdentityHealth {
+  /** Identity-table operations (contact_identities / contact_lid_mappings)
+   *  that failed and fell back to the contact columns. */
+  aliasTableFailures: number;
+  /** Auto-merge RPCs that failed after the retry. */
+  mergeFailures: number;
+  /** Auto-merge RPCs that succeeded. */
+  mergesSucceeded: number;
+  /** Distinct operations that have failed since process start. */
+  failedOperations: string[];
+  lastFailure: {
+    operation: string;
+    message: string;
+    at: string;
+  } | null;
+}
+
+const warnedOperations = new Set<string>();
+
+const identityHealth: ContactIdentityHealth = {
+  aliasTableFailures: 0,
+  mergeFailures: 0,
+  mergesSucceeded: 0,
+  failedOperations: [],
+  lastFailure: null,
+};
+
+/** Per-process identity resolution health, surfaced on the health route. */
+export function getContactIdentityHealth(): ContactIdentityHealth {
+  return {
+    ...identityHealth,
+    failedOperations: [...identityHealth.failedOperations],
+    lastFailure: identityHealth.lastFailure
+      ? { ...identityHealth.lastFailure }
+      : null,
+  };
+}
+
+/** Reset the counters and once-per-operation warning state (tests only). */
+export function resetContactIdentityHealth(): void {
+  identityHealth.aliasTableFailures = 0;
+  identityHealth.mergeFailures = 0;
+  identityHealth.mergesSucceeded = 0;
+  identityHealth.failedOperations = [];
+  identityHealth.lastFailure = null;
+  warnedOperations.clear();
+}
+
+function recordFailure(operation: string, message: string): void {
+  identityHealth.lastFailure = {
+    operation,
+    message,
+    at: new Date().toISOString(),
+  };
+  if (!identityHealth.failedOperations.includes(operation)) {
+    identityHealth.failedOperations.push(operation);
+  }
+}
 
 function warnIdentityTableOnce(operation: string, error: unknown): void {
-  if (warnedIdentityTable) return;
-  warnedIdentityTable = true;
+  const message = errorMessage(error);
+  identityHealth.aliasTableFailures += 1;
+  recordFailure(operation, message);
+  if (warnedOperations.has(operation)) return;
+  warnedOperations.add(operation);
   console.warn(
     `[identity] contact identity table ${operation} failed; falling back to contact columns:`,
-    error instanceof Error ? error.message : String(error)
+    message
   );
 }
 
@@ -108,8 +173,6 @@ export function canonicalContactIdentity(
       const digits = normalizePhone(trimmed);
       return digits || null;
     }
-    case 'bsuid':
-      return isBusinessScopedUserId(trimmed) ? trimmed : null;
     case 'jid': {
       const parsed = parseJid(trimmed);
       return parsed?.kind === 'pn' ? normalizeJid(parsed.raw) : null;
@@ -119,6 +182,9 @@ export function canonicalContactIdentity(
       const parsed = parseJid(candidate);
       return parsed?.kind === 'lid' ? normalizeJid(parsed.raw) : null;
     }
+    default:
+      // Removed namespaces (e.g. the legacy bsuid kind, migration 097).
+      return null;
   }
 }
 
@@ -153,21 +219,16 @@ function dedupeIdentities(identities: ContactIdentity[]): ContactIdentity[] {
 
 /**
  * Every canonical identity stored on a contact row, in lookup priority
- * order (BSUID → PN JID → phone → LID).
+ * order (PN JID → phone → LID).
  */
 export function identitiesFromContact(
   contact:
-    | Pick<
-        IdentityContactRow,
-        'phone' | 'wa_jid' | 'wa_lid' | 'wa_user_id'
-      >
+    | Pick<IdentityContactRow, 'phone' | 'wa_jid' | 'wa_lid'>
     | null
     | undefined
 ): ContactIdentity[] {
   if (!contact) return [];
   const list: ContactIdentity[] = [];
-  const bsuid = canonicalContactIdentity('bsuid', contact.wa_user_id);
-  if (bsuid) list.push({ kind: 'bsuid', value: bsuid });
   const jid = canonicalJidIdentity(contact.wa_jid);
   if (jid) list.push(jid);
   const phone = canonicalContactIdentity('phone', contact.phone);
@@ -183,8 +244,6 @@ export function identitiesFromWaIdentity(
 ): ContactIdentity[] {
   if (!identity) return [];
   const list: ContactIdentity[] = [];
-  const bsuid = canonicalContactIdentity('bsuid', identity.waUserId);
-  if (bsuid) list.push({ kind: 'bsuid', value: bsuid });
   const jid = canonicalJidIdentity(identity.jid);
   if (jid) list.push(jid);
   const phone = canonicalContactIdentity('phone', identity.phone);
@@ -196,18 +255,12 @@ export function identitiesFromWaIdentity(
 
 /** True when the contact row itself already carries `identity` in a column. */
 export function contactCoversIdentity(
-  contact: Pick<
-    IdentityContactRow,
-    'phone' | 'wa_jid' | 'wa_lid' | 'wa_user_id'
-  > | null | undefined,
+  contact: Pick<IdentityContactRow, 'phone' | 'wa_jid' | 'wa_lid'> | null | undefined,
   identity: ContactIdentity
 ): boolean {
   if (!contact) return false;
   if (identity.kind === 'phone') {
     return normalizePhone(contact.phone ?? '') === identity.value;
-  }
-  if (identity.kind === 'bsuid') {
-    return (contact.wa_user_id ?? '').trim() === identity.value;
   }
   if (identity.kind === 'jid') {
     return canonicalJidIdentity(contact.wa_jid)?.kind === 'jid' &&
@@ -297,12 +350,7 @@ async function findLegacyContactByIdentity(
     return (existing as IdentityContactRow | null) ?? null;
   }
 
-  const column =
-    identity.kind === 'bsuid'
-      ? 'wa_user_id'
-      : identity.kind === 'jid'
-        ? 'wa_jid'
-        : 'wa_lid';
+  const column = identity.kind === 'jid' ? 'wa_jid' : 'wa_lid';
   try {
     const { data, error } = await db
       .from('contacts')
@@ -552,6 +600,7 @@ export async function mergeContacts(
     if (result.merged !== true) {
       return { ok: false, error: 'merge_contacts did not report success' };
     }
+    identityHealth.mergesSucceeded += 1;
     return { ok: true, result };
   } catch (err) {
     return { ok: false, error: errorMessage(err) };
@@ -559,8 +608,15 @@ export async function mergeContacts(
 }
 
 /**
- * Merge every matched contact into the oldest one. Returns the survivor
- * (refetched when a merge succeeded) and whether any merge failed.
+ * Merge every matched contact into the oldest one (the deterministic
+ * survivor rule: `created_at`, then id — see `pickMergeSurvivor`).
+ * Returns the survivor (refetched when a merge succeeded), how many
+ * merges landed, and whether any merge still failed after its retry.
+ *
+ * A failed merge is retried once immediately (transient RPC failures
+ * such as lock timeouts); if it fails again the merge fails open to the
+ * survivor, the duplicate is left in place for a later delivery to
+ * retry, and the failure is counted in `getContactIdentityHealth()`.
  */
 export async function mergeMatchedContacts(
   db: SupabaseClient,
@@ -571,22 +627,27 @@ export async function mergeMatchedContacts(
   merged: number;
   failed: boolean;
 }> {
-  const ordered = [...contacts].sort((a, b) => {
-    const at = a.created_at ?? '';
-    const bt = b.created_at ?? '';
-    if (at !== bt) return at < bt ? -1 : 1;
-    return String(a.id).localeCompare(String(b.id));
-  });
-  let survivor = ordered[0];
+  const survivorRow = pickMergeSurvivor(contacts);
+  let survivor = survivorRow;
+  const losers = contacts.filter((contact) => contact.id !== survivorRow.id);
   let merged = 0;
   let failed = false;
-  for (const loser of ordered.slice(1)) {
-    const outcome = await mergeContacts(db, accountId, survivor.id, loser.id);
+  for (const loser of losers) {
+    let outcome = await mergeContacts(db, accountId, survivor.id, loser.id);
+    if (!outcome.ok) {
+      outcome = await mergeContacts(db, accountId, survivor.id, loser.id);
+    }
     if (outcome.ok) {
       merged += 1;
+      console.info(
+        `[identity] contact auto-merge: survivor=${survivor.id} loser=${loser.id}`
+      );
     } else {
       failed = true;
-      console.warn('[identity] contact merge failed:', outcome.error);
+      const message = outcome.error ?? 'unknown error';
+      identityHealth.mergeFailures += 1;
+      recordFailure('merge', message);
+      console.warn('[identity] contact merge failed:', message);
     }
   }
   if (merged > 0) {
@@ -600,27 +661,53 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
+ * Default cap on alias-matched contact ids merged into one search
+ * surface's filter. Raised from 50 to 100 in Phase 22.3 (LIM-025) so a
+ * heavily merged address book still surfaces every alias match; callers
+ * can pass a smaller/larger limit up to `CONTACT_IDENTITY_SEARCH_LIMIT_MAX`.
+ */
+export const CONTACT_IDENTITY_SEARCH_LIMIT = 100;
+export const CONTACT_IDENTITY_SEARCH_LIMIT_MAX = 200;
+
+/** Escape LIKE metacharacters so a term like `50_off` matches literally. */
+function escapeLikeTerm(term: string): string {
+  return term.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+/**
  * Contact ids whose alias value matches a free-text search term. Lets
  * search surfaces find a merged contact by a secondary phone/identifier
  * that is no longer in its primary column. Best effort: returns [] when
- * the alias table is unavailable.
+ * the alias table is unavailable (and counts the failure).
+ *
+ * Results are ordered by contact id so a truncated result set is stable
+ * across requests; the returned ids are de-duplicated.
  */
 export async function searchContactIdsByIdentity(
   db: SupabaseClient,
   accountId: string,
   rawSearch: string,
-  limit = 50
+  limit = CONTACT_IDENTITY_SEARCH_LIMIT
 ): Promise<string[]> {
   const term = phoneSearchDigits(rawSearch) ?? sanitizeContactSearch(rawSearch);
   if (!term) return [];
+  const capped = Math.min(
+    Math.max(1, Math.trunc(limit) || CONTACT_IDENTITY_SEARCH_LIMIT),
+    CONTACT_IDENTITY_SEARCH_LIMIT_MAX
+  );
   try {
     const { data, error } = await db
       .from('contact_identities')
       .select('contact_id')
       .eq('account_id', accountId)
-      .ilike('value', `%${term}%`)
-      .limit(limit);
-    if (error || !Array.isArray(data)) return [];
+      .ilike('value', `%${escapeLikeTerm(term)}%`)
+      .order('contact_id', { ascending: true })
+      .limit(capped);
+    if (error) {
+      warnIdentityTableOnce('search', error);
+      return [];
+    }
+    if (!Array.isArray(data)) return [];
     return [
       ...new Set(
         (data as { contact_id?: unknown }[])
@@ -631,7 +718,8 @@ export async function searchContactIdsByIdentity(
           )
       ),
     ];
-  } catch {
+  } catch (err) {
+    warnIdentityTableOnce('search', err);
     return [];
   }
 }

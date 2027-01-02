@@ -56,7 +56,7 @@ function notification(overrides: Partial<Notification> = {}): Notification {
 interface SetupOptions {
   notifications?: Notification[]
   actors?: { user_id: string; full_name: string | null }[]
-  contacts?: { id: string; name: string | null; phone: string; wa_username: string | null; wa_user_id: string | null }[]
+  contacts?: { id: string; name: string | null; phone: string; wa_username: string | null }[]
   loadError?: { message: string } | null
   updateError?: { message: string } | null
 }
@@ -92,7 +92,6 @@ function setup(options: SetupOptions = {}) {
               name: '123456789012345@lid',
               phone: '+15550001111',
               wa_username: null,
-              wa_user_id: null,
             },
           ],
           error: null,

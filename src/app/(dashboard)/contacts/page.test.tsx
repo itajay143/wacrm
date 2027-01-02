@@ -58,7 +58,6 @@ function contact(overrides: Partial<Contact> = {}): Contact {
     email: 'ada@example.test',
     company: 'Analytical',
     wa_username: null,
-    wa_user_id: null,
     created_at: '2027-01-01T10:00:00.000Z',
     updated_at: '2027-01-01T10:00:00.000Z',
     ...overrides,

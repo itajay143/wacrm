@@ -228,7 +228,7 @@ export async function POST(request: Request) {
       }
       const { data: ownedRecipients, error: recErr } = await admin
         .from('broadcast_recipients')
-        .select('id, contact:contacts(id, phone, wa_jid, wa_lid, wa_user_id)')
+        .select('id, contact:contacts(id, phone, wa_jid, wa_lid)')
         .eq('broadcast_id', ownedBroadcastId)
         .in('id', recipientIds)
       if (recErr) {
@@ -277,7 +277,6 @@ export async function POST(request: Request) {
             phone?: string | null
             wa_jid?: string | null
             wa_lid?: string | null
-            wa_user_id?: string | null
           } | null,
         )
         if (!jidTarget) {

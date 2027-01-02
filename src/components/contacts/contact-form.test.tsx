@@ -143,7 +143,7 @@ describe('ContactForm', () => {
   it('requires a phone for contacts without a WhatsApp identity and for new contacts', async () => {
     setup()
     const first = renderForm({
-      contact: makeContact({ name: 'Plain', phone: '', wa_user_id: null, wa_username: null }),
+      contact: makeContact({ name: 'Plain', phone: '', wa_username: null }),
     })
     expect(screen.getByText('Phone Number').parentElement!.textContent).toContain('*')
     await act(async () => {

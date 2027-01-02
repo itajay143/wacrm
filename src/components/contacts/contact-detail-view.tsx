@@ -230,7 +230,7 @@ export function ContactDetailView({
     // and a country code (issue #586). Unchanged numbers — including the
     // digits-only form the inbound webhook stores — are left alone so a
     // name/email edit is never blocked by the phone field. A contact with
-    // a WhatsApp identity (LID/BSUID/username) may leave the phone blank.
+    // a WhatsApp identity (LID/username) may leave the phone blank.
     const phoneChanged = phoneValue !== (contact?.phone ?? '');
     if (phoneValue && phoneChanged && !parseInternationalPhone(phoneValue)) {
       toast.error(t('toastPhoneNeedsCountryCode'));

@@ -71,7 +71,6 @@ function contact(overrides: Partial<NewConversationContact> = {}): NewConversati
     name: 'Ada Lovelace',
     phone: '+15550001111',
     wa_username: null,
-    wa_user_id: null,
     avatar_url: undefined,
     ...overrides,
   }
@@ -123,7 +122,6 @@ describe('NewConversationDialog', () => {
         name: undefined,
         phone: '',
         wa_username: null,
-        wa_user_id: null,
       }),
       contact({
         id: 'c4',

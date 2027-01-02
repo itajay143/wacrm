@@ -239,7 +239,6 @@ function conv(id: string, overrides: Record<string, unknown> = {}) {
       name: `Contact ${id}`,
       phone: '+15550001111',
       wa_username: null,
-      wa_user_id: null,
     },
     ...overrides,
   }
@@ -307,7 +306,6 @@ beforeEach(() => {
         name: 'Hydrated Contact',
         phone: '+15550003333',
         wa_username: null,
-        wa_user_id: null,
       },
     }),
     'conv-4': conv('conv-4'),

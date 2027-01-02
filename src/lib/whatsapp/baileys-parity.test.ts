@@ -74,7 +74,7 @@ function makeDb(): SupabaseClient {
       b.maybeSingle = async () => {
         if (table === 'contacts') {
           return {
-            data: { id: 'ct-1', phone: '15551234567', wa_user_id: null },
+            data: { id: 'ct-1', phone: '15551234567' },
             error: null,
           };
         }

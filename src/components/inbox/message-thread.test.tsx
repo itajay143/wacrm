@@ -306,19 +306,20 @@ describe('MessageThread identity display', () => {
     expect(screen.queryByText('123456789012345')).toBeNull()
   })
 
-  it('shows a BSUID handle for a contact without name, phone or username', () => {
+  it('falls back to the generic Customer label for a LID-only contact without a username', () => {
     const contact = makeContact({
       name: undefined,
       phone: '',
-      wa_user_id: 'US.1349120865',
+      wa_lid: '123456789012345@lid',
     })
     renderThread({ contact })
 
-    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('US.1349120865')
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Customer')
+    expect(screen.queryByText(/@lid/)).toBeNull()
   })
 
   it('falls back to the generic Customer label when no identity exists', () => {
-    const contact = makeContact({ name: undefined, phone: '', wa_username: null, wa_user_id: null })
+    const contact = makeContact({ name: undefined, phone: '', wa_username: null })
     renderThread({ contact })
 
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Customer')

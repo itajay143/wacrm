@@ -58,7 +58,7 @@ export default function NotificationsPage() {
         ? supabase.from("profiles").select("user_id, full_name").eq("account_id", accountId).in("user_id", actorIds)
         : Promise.resolve({ data: [] }),
       contactIds.length
-        ? supabase.from("contacts").select("id, name, phone, wa_username, wa_user_id, wa_jid, wa_lid").eq("account_id", accountId).in("id", contactIds)
+        ? supabase.from("contacts").select("id, name, phone, wa_username, wa_jid, wa_lid").eq("account_id", accountId).in("id", contactIds)
         : Promise.resolve({ data: [] }),
     ]);
     setActorNames(Object.fromEntries((actors.data ?? []).map((row) => [row.user_id, row.full_name?.trim() || ""])));

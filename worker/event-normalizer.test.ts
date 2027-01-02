@@ -69,8 +69,6 @@ describe('normalizeBaileysMessage', () => {
     })
     expect(event?.identity).toEqual({
       phone: '15551230000',
-      waUserId: null,
-      waParentUserId: null,
       waUsername: null,
       name: 'Alice',
       jid: '15551230000@s.whatsapp.net',
@@ -307,7 +305,6 @@ describe('normalizeBaileysMessage', () => {
       CONTEXT
     )
     expect(event?.identity.phone).toBe('15559876543')
-    expect(event?.identity.waUserId).toBeNull()
     expect(event?.identity.jid).toBe('15559876543@s.whatsapp.net')
     expect(event?.identity.lid).toBe('998877665544@lid')
     expect(event?.providerMessageKey?.remoteJid).toBe('998877665544@lid')
@@ -321,7 +318,6 @@ describe('normalizeBaileysMessage', () => {
       CONTEXT
     )
     expect(event?.identity.phone).toBe('')
-    expect(event?.identity.waUserId).toBeNull()
     expect(event?.identity.lid).toBe('998877665544@lid')
   })
 

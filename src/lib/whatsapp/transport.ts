@@ -11,7 +11,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { MessageTemplate } from '@/types'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
-import { createBaileysTransport, resolveBaileysRecipient } from './transport-baileys'
+import { createBaileysTransport } from './transport-baileys'
 import type { ProviderMessageKey } from './events'
 import type { ProviderSendPartResult } from './send-result'
 import type { InteractiveButton, InteractiveListSection } from './interactive'
@@ -160,9 +160,5 @@ export async function getTransport(
     await assertWhatsAppConfigured(accountId, options.db)
   }
 
-  return createBaileysTransport({
-    accountId,
-    resolveRecipient: (to) =>
-      resolveBaileysRecipient(options.db ?? supabaseAdmin(), accountId, to),
-  })
+  return createBaileysTransport({ accountId })
 }

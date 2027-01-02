@@ -39,7 +39,6 @@ function contact(overrides: Partial<Contact> = {}): Contact {
     phone: '+15550001111',
     name: 'Ada Lovelace',
     wa_username: null,
-    wa_user_id: null,
     created_at: '2027-01-01T10:00:00.000Z',
     updated_at: '2027-01-01T10:00:00.000Z',
     ...overrides,

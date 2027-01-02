@@ -236,8 +236,6 @@ function messageEvent(
     contentType: 'text',
     identity: {
       phone: chat,
-      waUserId: null,
-      waParentUserId: null,
       waUsername: null,
       name: 'Ada',
     },

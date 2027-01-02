@@ -51,7 +51,7 @@ describe('contactDisplayHandle', () => {
     expect(contactDisplayHandle({ phone: LID }, 'No number')).toBe('No number');
   });
 
-  it('prefers phone, then @username, then BSUID', () => {
+  it('prefers phone, then @username, then the fallback', () => {
     expect(
       contactDisplayHandle({
         phone: '+15551230000',
@@ -62,10 +62,7 @@ describe('contactDisplayHandle', () => {
     expect(contactDisplayHandle({ phone: '', wa_username: 'ada', wa_lid: LID })).toBe(
       '@ada',
     );
-    expect(
-      contactDisplayHandle({ phone: '', wa_user_id: 'US.13491208655302741918' }),
-    ).toBe('US.13491208655302741918');
-    expect(contactDisplayHandle({ phone: '', wa_user_id: 'garbage' }, 'fallback')).toBe(
+    expect(contactDisplayHandle({ phone: '', wa_lid: LID }, 'fallback')).toBe(
       'fallback',
     );
   });
@@ -90,13 +87,6 @@ describe('contactDisplayName', () => {
         wa_lid: LID,
       }),
     ).toBe('+15551230000');
-    expect(
-      contactDisplayName({
-        name: 'US.13491208655302741918',
-        phone: '+15551230000',
-        wa_user_id: 'US.13491208655302741918',
-      }),
-    ).toBe('+15551230000');
   });
 
   it('falls back to the handle chain instead of a stored raw LID name', () => {
@@ -114,7 +104,6 @@ describe('contactDisplayName', () => {
 
 describe('hasWhatsAppIdentity', () => {
   it('recognises every WhatsApp identity column', () => {
-    expect(hasWhatsAppIdentity({ wa_user_id: 'US.1' })).toBe(true);
     expect(hasWhatsAppIdentity({ wa_username: 'ada' })).toBe(true);
     expect(hasWhatsAppIdentity({ wa_jid: PN_JID })).toBe(true);
     expect(hasWhatsAppIdentity({ wa_lid: LID })).toBe(true);

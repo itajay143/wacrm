@@ -125,7 +125,7 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
   }, [contact, fetchContactData, savingTags, tags, tSidebar]);
 
   const handleCopyPhone = useCallback(async () => {
-    // Copies whatever the row displays — a BSUID-only contact has no
+    // Copies whatever the row displays — a LID-only contact has no
     // phone number to copy, but its @username still identifies them.
     const handle = contact ? contactDisplayHandle(contact) : '';
     if (!handle) return;

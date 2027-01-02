@@ -246,7 +246,6 @@ describe('POST /api/whatsapp/broadcast — Baileys queue path', () => {
         phone: null,
         wa_jid: null,
         wa_lid: '1234567890@lid',
-        wa_user_id: null,
       },
     };
     const res = await post({
@@ -277,7 +276,7 @@ describe('POST /api/whatsapp/broadcast — Baileys queue path', () => {
   it('still fails a recipient with no phone and no WhatsApp address', async () => {
     ownedRecipientIds = ['r-1'];
     ownedRecipientContacts = {
-      'r-1': { id: 'contact-1', phone: null, wa_jid: null, wa_lid: null, wa_user_id: null },
+      'r-1': { id: 'contact-1', phone: null, wa_jid: null, wa_lid: null },
     };
     const res = await post({
       broadcast_id: 'bc-1',

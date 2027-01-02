@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { fireEvent, renderWithIntl, screen, waitFor } from '@/test/dom'
+import { act, fireEvent, renderWithIntl, screen, waitFor } from '@/test/dom'
 import { createSupabaseMock, type QueryCall } from '@/test/supabase-mock'
 import type { Broadcast } from '@/types'
 import BroadcastsPage from './page'
@@ -143,5 +143,210 @@ describe('BroadcastsPage', () => {
     renderWithIntl(<BroadcastsPage />)
 
     await waitFor(() => expect(screen.getByText('network down')).toBeTruthy())
+  })
+})
+
+describe('BroadcastsPage polling', () => {
+  let visibility: DocumentVisibilityState = 'visible'
+
+  function setVisibility(next: DocumentVisibilityState) {
+    visibility = next
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => visibility,
+    })
+  }
+
+  async function flush(ms = 0) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+    })
+  }
+
+  function queryCount(supabase: ReturnType<typeof setup>['supabase']) {
+    return supabase.calls.filter((call) => call.table === 'broadcasts').length
+  }
+
+  beforeEach(() => {
+    visibility = 'visible'
+    setVisibility('visible')
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    delete (document as unknown as { visibilityState?: unknown }).visibilityState
+  })
+
+  it('polls every 5 s while a broadcast is sending and stops once nothing is sending', async () => {
+    const { supabase, state } = setup({ rows: [broadcast({ status: 'sending' })] })
+    renderWithIntl(<BroadcastsPage />)
+    await flush()
+    await flush()
+    expect(screen.getByRole('progressbar', { name: 'Broadcast in progress' })).toBeTruthy()
+    expect(queryCount(supabase)).toBe(1)
+
+    await flush(4999)
+    expect(queryCount(supabase)).toBe(1)
+    await flush(1)
+    expect(queryCount(supabase)).toBe(2)
+
+    state.rows = [broadcast({ status: 'sent' })]
+    await flush(5000)
+    expect(queryCount(supabase)).toBe(3)
+    expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(screen.getByText('Sent')).toBeTruthy()
+
+    await flush(30000)
+    expect(queryCount(supabase)).toBe(3)
+  })
+
+  it('does not poll at all when nothing is sending', async () => {
+    const { supabase } = setup({ rows: [broadcast({ status: 'sent' })] })
+    renderWithIntl(<BroadcastsPage />)
+    await flush()
+    await flush()
+    expect(queryCount(supabase)).toBe(1)
+
+    await flush(60000)
+    expect(queryCount(supabase)).toBe(1)
+  })
+
+  it('pauses polling while the tab is hidden and refreshes immediately when visible again', async () => {
+    const { supabase } = setup({ rows: [broadcast({ status: 'sending' })] })
+    renderWithIntl(<BroadcastsPage />)
+    await flush()
+    await flush()
+    expect(queryCount(supabase)).toBe(1)
+
+    await flush(5000)
+    expect(queryCount(supabase)).toBe(2)
+
+    setVisibility('hidden')
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await flush(30000)
+    expect(queryCount(supabase)).toBe(2)
+
+    setVisibility('visible')
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await flush()
+    await flush()
+    expect(queryCount(supabase)).toBe(3)
+
+    await flush(5000)
+    expect(queryCount(supabase)).toBe(4)
+  })
+
+  it('never overlaps polls: a slow response delays the next poll instead of stacking', async () => {
+    const { supabase } = setup({ rows: [broadcast({ status: 'sending' })] })
+    const client = supabase.client as unknown as { from: (table: string) => unknown }
+    const originalFrom = client.from
+    let calls = 0
+    let releaseSlow: (() => void) | null = null
+    client.from = (table: string) => {
+      calls++
+      if (calls === 2) {
+        const chain: Record<string, unknown> = {}
+        chain.select = () => chain
+        chain.order = () => chain
+        chain.then = (onFulfilled: (value: unknown) => unknown) =>
+          new Promise<void>((resolve) => {
+            releaseSlow = resolve
+          })
+            .then(() => ({ data: [broadcast({ status: 'sending' })], error: null }))
+            .then(onFulfilled)
+        return chain
+      }
+      return originalFrom(table)
+    }
+
+    renderWithIntl(<BroadcastsPage />)
+    await flush()
+    await flush()
+    expect(calls).toBe(1)
+
+    await flush(5000)
+    expect(calls).toBe(2)
+    expect(releaseSlow).not.toBeNull()
+
+    // Still in flight — no second poll may start on top of it.
+    await flush(60000)
+    expect(calls).toBe(2)
+
+    releaseSlow!()
+    await flush()
+    await flush()
+    await flush(4999)
+    expect(calls).toBe(2)
+    await flush(1)
+    expect(calls).toBe(3)
+  })
+
+  it('backs off exponentially on failing polls, keeps the loaded table, and recovers on success', async () => {
+    const { supabase, state } = setup({ rows: [broadcast({ status: 'sending' })] })
+    renderWithIntl(<BroadcastsPage />)
+    await flush()
+    await flush()
+    expect(screen.getByText('Spring launch')).toBeTruthy()
+    expect(queryCount(supabase)).toBe(1)
+
+    state.error = { message: 'network down' }
+    await flush(5000) // failure 1 -> 10 s
+    expect(queryCount(supabase)).toBe(2)
+    // A failed background refresh keeps the loaded table on screen.
+    expect(screen.getByText('Spring launch')).toBeTruthy()
+    expect(screen.queryByText('Failed to load broadcasts')).toBeNull()
+
+    await flush(9999)
+    expect(queryCount(supabase)).toBe(2)
+    await flush(1) // failure 2 -> 20 s
+    expect(queryCount(supabase)).toBe(3)
+
+    await flush(19999)
+    expect(queryCount(supabase)).toBe(3)
+    await flush(1) // failure 3 -> capped at 30 s
+    expect(queryCount(supabase)).toBe(4)
+
+    await flush(29999)
+    expect(queryCount(supabase)).toBe(4)
+    await flush(1) // failure 4 -> 30 s
+    expect(queryCount(supabase)).toBe(5)
+
+    state.error = null
+    await flush(30000) // success resets the cadence to 5 s
+    expect(queryCount(supabase)).toBe(6)
+
+    await flush(5000)
+    expect(queryCount(supabase)).toBe(7)
+
+    state.rows = [broadcast({ status: 'sent' })]
+    await flush(5000)
+    expect(queryCount(supabase)).toBe(8)
+    expect(screen.queryByRole('progressbar')).toBeNull()
+    await flush(30000)
+    expect(queryCount(supabase)).toBe(8)
+  })
+
+  it('clears the poll timer and visibility listener on unmount', async () => {
+    const { supabase } = setup({ rows: [broadcast({ status: 'sending' })] })
+    const view = renderWithIntl(<BroadcastsPage />)
+    await flush()
+    await flush()
+    expect(queryCount(supabase)).toBe(1)
+
+    view.unmount()
+    await flush(30000)
+    expect(queryCount(supabase)).toBe(1)
+
+    setVisibility('visible')
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await flush()
+    expect(queryCount(supabase)).toBe(1)
   })
 })

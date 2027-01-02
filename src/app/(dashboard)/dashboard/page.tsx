@@ -56,6 +56,7 @@ function DashboardPageInner() {
   const [activityError, setActivityError] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const requestRef = useRef(0)
+  const activityRequestRef = useRef(0)
   const debounceRef = useRef<number | null>(null)
 
   const refresh = useCallback((days: OverviewRange) => {
@@ -79,17 +80,24 @@ function DashboardPageInner() {
   }, [range, refresh])
 
   const refreshActivity = useCallback(() => {
+    const request = ++activityRequestRef.current
     loadActivity(createClient(), 50)
       .then((items) => {
+        // A newer refresh already started — drop this response so the
+        // feed never flips back to a staler snapshot.
+        if (request !== activityRequestRef.current) return
         setActivity(items)
         setActivityError(false)
       })
       .catch((err) => {
+        if (request !== activityRequestRef.current) return
         console.error('[dashboard] activity failed:', err)
         setActivityError(true)
         setActivity((prev) => prev ?? [])
       })
-      .finally(() => setActivityLoading(false))
+      .finally(() => {
+        if (request === activityRequestRef.current) setActivityLoading(false)
+      })
   }, [])
 
   useEffect(() => {

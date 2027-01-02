@@ -603,6 +603,45 @@ describe('useBroadcastSending', () => {
     expect(result.current.progress).toBe(100)
     expect(result.current.isProcessing).toBe(false)
   })
+
+  it('stops polling at the five-minute deadline when the queue never drains', async () => {
+    let polls = 0
+    setup({
+      contacts: [contact()],
+      fetchHandler: (url, _init, method) => {
+        if (url === '/api/whatsapp/broadcast/bc-1/queue' && method === 'POST') {
+          return new Response(JSON.stringify({ queued: 1 }), { status: 200 })
+        }
+        if (url === '/api/whatsapp/broadcast/bc-1/queue' && method === 'GET') {
+          polls++
+          return new Response(
+            JSON.stringify(
+              queuePoll({ status: 'sending', total: 1, queueTotal: 1, pending: 1, done: false }),
+            ),
+            { status: 200 },
+          )
+        }
+        return undefined as never
+      },
+    })
+    const { result } = renderHook(() => useBroadcastSending())
+
+    let promise!: Promise<BroadcastSendOutcome>
+    act(() => {
+      promise = result.current.createAndSendBroadcast(payload())
+    })
+    await advance(5 * 60 * 1000 + 4000)
+    const outcome = await settle(promise)
+    expect(outcome).toEqual({ broadcastId: 'bc-1', interruption: null })
+    expect(result.current.progress).toBe(100)
+    expect(result.current.isProcessing).toBe(false)
+    const pollsAtDeadline = polls
+    expect(pollsAtDeadline).toBeGreaterThan(100)
+
+    // Once the deadline passes, no further queue polls fire.
+    await advance(60_000)
+    expect(polls).toBe(pollsAtDeadline)
+  })
 })
 
 describe('useBroadcastSending enqueue paging (Phase 22.4)', () => {

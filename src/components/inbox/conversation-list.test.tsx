@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { fireEvent, jsonResponse, renderWithIntl, screen, waitFor } from '@/test/dom'
+import { act, fireEvent, jsonResponse, renderWithIntl, screen, waitFor } from '@/test/dom'
 import { createSupabaseMock } from '@/test/supabase-mock'
 import type { Contact, Conversation } from '@/types'
 import { ConversationList } from './conversation-list'
@@ -261,5 +261,41 @@ describe('ConversationList', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'New message' }))
     expect(onNewConversation).toHaveBeenCalled()
+  })
+
+  it('re-evaluates the expiring filter on the 60 s clock tick', async () => {
+    vi.useFakeTimers()
+    try {
+      const base = new Date('2027-01-02T12:00:00.000Z').getTime()
+      vi.setSystemTime(base)
+      // The 24 h reply window closes 2 h 30 s after `base`, i.e. 30 s past
+      // the 2-hour "expiring" threshold — not expiring at base, expiring
+      // once the list's 60 s clock tick advances.
+      const lastInboundAt = new Date(base - 22 * 60 * 60 * 1000 + 30 * 1000).toISOString()
+      const conversations = [
+        makeConversation({
+          id: 'conv-expiring',
+          contact: makeContact({ name: 'Closing Soon' }),
+          last_inbound_at: lastInboundAt,
+          last_reply_at: null,
+        }),
+      ]
+      setup({ conversations, enforced: true })
+      renderList({ conversations, initialFilter: 'expiring' })
+      await act(async () => {
+        for (let i = 0; i < 8; i++) await Promise.resolve()
+      })
+
+      expect(screen.queryByText('Closing Soon')).toBeNull()
+      expect(screen.getByText('No conversations found')).toBeTruthy()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000)
+      })
+      expect(screen.getByText('Closing Soon')).toBeTruthy()
+      expect(screen.queryByText('No conversations found')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

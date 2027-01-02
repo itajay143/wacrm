@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { Broadcast } from '@/types';
@@ -25,6 +25,8 @@ import { useTranslations } from 'next-intl';
  * counts consistent; we just need to surface the freshest snapshot.
  */
 const POLL_INTERVAL_MS = 5_000;
+/** Cap for the exponential backoff after consecutive poll failures. */
+const POLL_MAX_BACKOFF_MS = 30_000;
 
 function percent(numerator: number, denominator: number): number {
   if (!denominator) return 0;
@@ -67,10 +69,14 @@ export default function BroadcastsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Used to kick off polling only while something is actively sending.
-  const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Set once the first successful load lands, so a failed background
+  // refresh keeps the loaded table on screen instead of replacing it
+  // with the error state.
+  const loadedRef = useRef(false);
+  const fetchSeqRef = useRef(0);
 
-  async function fetchBroadcasts() {
+  const fetchBroadcasts = useCallback(async (): Promise<boolean> => {
+    const seq = ++fetchSeqRef.current;
     try {
       const supabase = createClient();
       const { data, error: fetchError } = await supabase
@@ -79,58 +85,95 @@ export default function BroadcastsPage() {
         .order('created_at', { ascending: false });
 
       if (fetchError) throw fetchError;
+      // A newer fetch already started — drop this response so the table
+      // never flips back to a staler snapshot.
+      if (seq !== fetchSeqRef.current) return true;
       setBroadcasts(data ?? []);
+      loadedRef.current = true;
+      setError(null);
+      return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('errorLoad'));
+      if (seq === fetchSeqRef.current && !loadedRef.current) {
+        setError(err instanceof Error ? err.message : t('errorLoad'));
+      }
+      return false;
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
-  }
+  }, [t]);
 
   useEffect(() => {
-    fetchBroadcasts();
-  }, []);
+    void fetchBroadcasts();
+  }, [fetchBroadcasts]);
 
   const anySending = useMemo(
     () => broadcasts.some((b) => b.status === 'sending'),
     [broadcasts],
   );
 
+  // Poll only while a broadcast is sending. The poll is a sequential
+  // chain (the next fetch is scheduled only after the previous settles),
+  // pauses while the tab is hidden and refreshes immediately on return
+  // so the list is never stale, and backs off when fetches start failing.
   useEffect(() => {
-    function startPolling() {
-      if (pollTimer.current) return;
-      pollTimer.current = setInterval(fetchBroadcasts, POLL_INTERVAL_MS);
-    }
-    function stopPolling() {
-      if (!pollTimer.current) return;
-      clearInterval(pollTimer.current);
-      pollTimer.current = null;
-    }
+    if (!anySending) return;
+    let cancelled = false;
+    let inFlight = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let failures = 0;
 
-    // Pause polling while the tab is hidden — keeps Supabase cold when
-    // the user is away, and ensures a fresh fetch the moment they
-    // refocus so they don't see stale data on return.
-    function handleVisibilityChange() {
-      if (!anySending) return;
-      if (document.visibilityState === 'hidden') {
-        stopPolling();
-      } else {
-        fetchBroadcasts();
-        startPolling();
+    const clearTimer = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
       }
-    }
+    };
+    const schedule = (delay: number) => {
+      if (cancelled) return;
+      clearTimer();
+      timer = setTimeout(() => {
+        void tick();
+      }, delay);
+    };
+    const tick = async () => {
+      timer = null;
+      if (cancelled || inFlight) return;
+      // Paused while hidden — the visibility handler resumes on return.
+      if (document.visibilityState === 'hidden') return;
+      inFlight = true;
+      try {
+        const ok = await fetchBroadcasts();
+        if (cancelled) return;
+        failures = ok ? 0 : failures + 1;
+        schedule(
+          ok
+            ? POLL_INTERVAL_MS
+            : Math.min(POLL_INTERVAL_MS * 2 ** failures, POLL_MAX_BACKOFF_MS),
+        );
+      } finally {
+        inFlight = false;
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (cancelled) return;
+      if (document.visibilityState === 'hidden') {
+        // Pause polling while the tab is hidden — keeps Supabase cold
+        // when the user is away.
+        clearTimer();
+      } else if (timer === null && !inFlight) {
+        // Back in view: refresh now instead of waiting out the timer.
+        void tick();
+      }
+    };
 
-    if (anySending && document.visibilityState === 'visible') {
-      startPolling();
-    } else {
-      stopPolling();
-    }
+    if (document.visibilityState !== 'hidden') schedule(POLL_INTERVAL_MS);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
-      stopPolling();
+      cancelled = true;
+      clearTimer();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [anySending]);
+  }, [anySending, fetchBroadcasts]);
 
   if (loading) {
     return (

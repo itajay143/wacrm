@@ -112,25 +112,47 @@ export function useWhatsAppSession(enabled: boolean): UseWhatsAppSessionResult {
       return
     }
     let cancelled = false
+    let inFlight = false
 
     const schedule = () => {
       if (cancelled) return
       clearTimer()
+      // Paused while the tab is hidden — the visibility handler resumes
+      // with an immediate fetch when the tab comes back.
+      if (document.visibilityState === 'hidden') return
       timerRef.current = setTimeout(() => {
         void tick()
       }, pollIntervalFor(statusRef.current))
     }
 
     const tick = async () => {
-      await fetchStatus()
+      if (cancelled || inFlight) return
+      if (document.visibilityState === 'hidden') return
+      inFlight = true
+      try {
+        await fetchStatus()
+      } finally {
+        inFlight = false
+      }
       schedule()
+    }
+
+    const onVisibilityChange = () => {
+      if (cancelled) return
+      if (document.visibilityState === 'hidden') {
+        clearTimer()
+      } else if (!inFlight && timerRef.current === null) {
+        void tick()
+      }
     }
 
     setLoading(true)
     void tick()
+    document.addEventListener('visibilitychange', onVisibilityChange)
     return () => {
       cancelled = true
       clearTimer()
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   }, [enabled, fetchStatus, clearTimer])
 

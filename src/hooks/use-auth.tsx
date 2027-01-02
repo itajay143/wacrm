@@ -386,7 +386,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
     setProfile(null);
     setAccount(null);
-    window.location.href = "/login";
+    // Hard navigation clears all client state; `replace` keeps the
+    // signed-out page out of history.
+    window.location.replace("/login");
   }, []);
 
   const refreshProfile = useCallback(async () => {
@@ -463,7 +465,7 @@ export function useAuth(): AuthContextValue {
       loading: false,
       profileLoading: false,
       signOut: async () => {
-        window.location.href = "/login";
+        window.location.replace("/login");
       },
       refreshProfile: async () => {},
       account: null,

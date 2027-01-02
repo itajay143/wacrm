@@ -148,7 +148,9 @@ Baileys-only change:
 - `npm test` — **289 files / 3,189 tests passed** (includes
   `scripts/verify-whatsapp-web.test.ts` 65 tests and
   `src/mcp-server-contract.test.ts` 21 tests).
-- `npm run lint` — 0 errors (22 pre-existing warnings).
+- `npm run lint` — 0 errors, 0 warnings (generated `dist/**` build
+  output is ignored by the ESLint config, so the count stays at zero
+  after `npm run worker:build`).
 - `npm run build` with CI dummy env — succeeded; route manifest has no
   `/api/whatsapp/provider` or `/api/whatsapp/media/[mediaId]`.
 - `npm run worker:build` — **276,164 bytes (269.7 kb), 44 modules**.

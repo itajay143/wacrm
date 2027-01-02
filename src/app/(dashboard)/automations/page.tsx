@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import {
@@ -70,7 +70,7 @@ export default function AutomationsPage() {
   const [pendingDelete, setPendingDelete] = useState<Automation | null>(null)
   const [deleting, setDeleting] = useState(false)
 
-  async function load() {
+  const load = useCallback(async () => {
     try {
       const supabase = createClient()
       let query = supabase
@@ -85,11 +85,11 @@ export default function AutomationsPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : t("loadFailed"))
     }
-  }
+  }, [accountId, t])
 
   useEffect(() => {
     load()
-  }, [])
+  }, [load])
 
   async function toggleActive(a: Automation, next: boolean) {
     // Optimistic flip so the switch feels instant.

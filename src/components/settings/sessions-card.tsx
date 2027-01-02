@@ -40,7 +40,9 @@ export function SessionsCard() {
         toast.error(t('signOutFailed', { message: error.message }));
         return;
       }
-      window.location.href = '/login';
+      // Hard navigation to drop all client auth state; `replace` so the
+      // signed-out settings page isn't left in history.
+      window.location.replace('/login');
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('unknownError');
       toast.error(msg);

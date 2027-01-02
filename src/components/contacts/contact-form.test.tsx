@@ -263,6 +263,66 @@ describe('ContactForm', () => {
     expect(findOp(updateCall!, 'update')?.args[0]).toMatchObject({ name: null, phone: '' })
   })
 
+  it('applies late-arriving contact tags without resetting fields the user is editing', async () => {
+    const supabase = createSupabaseMock({
+      resolve: (call: QueryCall): QueryResult => {
+        if (call.table === 'tags') {
+          return {
+            data: [
+              {
+                id: 'tag-1',
+                user_id: 'user-1',
+                name: 'VIP',
+                color: '#ff0000',
+                created_at: '2027-01-01T10:00:00.000Z',
+              },
+            ],
+            error: null,
+          }
+        }
+        return { data: null, error: null }
+      },
+    })
+    mocks.createClient.mockReturnValue(supabase.client)
+    mocks.useAuth.mockReturnValue({ accountId: 'acct-1' })
+    const contact = makeContact()
+    const onSaved = vi.fn()
+    const onOpenChange = vi.fn()
+    const view = renderWithIntl(
+      <ContactForm
+        open
+        onOpenChange={onOpenChange}
+        contact={contact}
+        contactTags={[]}
+        onSaved={onSaved}
+      />,
+    )
+
+    const vip = await screen.findByRole('button', { name: 'VIP' })
+    expect(vip.className).not.toContain('ring-2')
+
+    const nameInput = screen.getByLabelText('Name') as HTMLInputElement
+    fireEvent.change(nameInput, { target: { value: 'Ada Edited' } })
+    expect(nameInput.value).toBe('Ada Edited')
+
+    // The parent loads a contact's tags after the dialog has opened. The
+    // arriving prop must select the tag without wiping the edited name.
+    view.rerender(
+      <ContactForm
+        open
+        onOpenChange={onOpenChange}
+        contact={contact}
+        contactTags={[{ id: 'ct-1', contact_id: contact.id, tag_id: 'tag-1' }]}
+        onSaved={onSaved}
+      />,
+    )
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'VIP' }).className).toContain('ring-2'),
+    )
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Ada Edited')
+  })
+
   it('surfaces update failures from Supabase', async () => {
     setup({ updateError: { message: 'permission denied' } })
     renderForm({ contact: makeContact() })

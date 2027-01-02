@@ -8,6 +8,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 
 import { sweepPendingReactions } from '../src/lib/whatsapp/reactions'
+import type { WorkerPendingReactionStats } from '../src/lib/whatsapp/worker-protocol'
 import type { WorkerAuthStore } from './auth-store'
 import { createWorkerAuthStore } from './auth-store'
 import { SessionCommandConsumer } from './command-consumer'
@@ -174,15 +175,22 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps): WorkerRuntime {
     now: deps.now,
     queueStats: () => outboundQueue.stats(),
     eventStats: () => (typeof events.stats === 'function' ? events.stats() : null),
+    cacheStats: () => ({ ...messageCache.stats(), ...manager.memoryCacheStats() }),
+    reactionStats: () => lastReactionSweep,
   })
 
   let stopped = false
   let cacheCleanupTimer: ReturnType<typeof setInterval> | null = null
   let reactionSweepTimer: ReturnType<typeof setInterval> | null = null
+  let lastReactionSweep: WorkerPendingReactionStats | null = null
 
   async function runReactionSweep(): Promise<void> {
     try {
       const result = await sweepPendingReactions(supabase, { now: deps.now })
+      lastReactionSweep = {
+        ...result,
+        sweptAt: new Date(deps.now ? deps.now() : Date.now()).toISOString(),
+      }
       if (result.reconciled > 0 || result.expired > 0) {
         logger.info('pending reaction sweep', {
           reconciled: result.reconciled,

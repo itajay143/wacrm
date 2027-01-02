@@ -265,7 +265,6 @@ export class OutboundQueueConsumer {
     const recipientId = this.recipientIdFor(row)
     if (!broadcastId || !recipientId) return
     try {
-      const templateRequest = request.kind === 'template' ? request : null
       const recorded = await recordBroadcastMessage(this.supabase, {
         accountId: row.account_id,
         broadcastId,
@@ -274,12 +273,8 @@ export class OutboundQueueConsumer {
         providerMessageKey:
           (result.key as Record<string, unknown> | undefined) ?? null,
         parts: result.parts ?? null,
-        template: templateRequest?.template ?? null,
-        templateName: templateRequest?.templateName ?? '',
-        templateParams: templateRequest?.params ?? [],
-        ...(templateRequest?.messageParams
-          ? { messageParams: templateRequest.messageParams }
-          : {}),
+        templateName: request.kind === 'template' ? request.templateName : '',
+        content: result.content ?? null,
       })
       if (!recorded) {
         this.logger.warn('broadcast message row was not recorded', {

@@ -21,6 +21,7 @@ function setup(
     rpc?: RpcHandler
     authHas?: (accountId: string) => boolean
     onSession?: (session: ReturnType<typeof createFakeSession>) => void
+    config?: Partial<ReturnType<typeof makeTestConfig>>
   } = {}
 ) {
   const configRow =
@@ -72,7 +73,7 @@ function setup(
     }
   )
   const manager = new SessionManager({
-    config: makeTestConfig(),
+    config: makeTestConfig(opts.config),
     supabase: db.client,
     authStore,
     logger,
@@ -175,6 +176,102 @@ describe('SessionManager.sessionSummaries', () => {
         lastError: 'timeout',
       },
     ])
+  })
+})
+
+describe('SessionManager message-cache stats and prompt fallback', () => {
+  it('aggregates in-memory cache hit/miss counters across live sessions', async () => {
+    const ctx = setup({
+      configRow: { account_id: 'acc-1', user_id: 'owner-1', status: 'disconnected' },
+      tables: {
+        whatsapp_config: [
+          { account_id: 'acc-1', user_id: 'owner-1', status: 'disconnected' },
+          { account_id: 'acc-2', user_id: 'owner-2', status: 'disconnected' },
+        ],
+      },
+    })
+    await ctx.manager.connect('acc-1')
+    await ctx.manager.connect('acc-2')
+    ctx.sessions.get('acc-1')!.cacheStats.mockReturnValue({ memoryHits: 2, memoryMisses: 1 })
+    ctx.sessions.get('acc-2')!.cacheStats.mockReturnValue({ memoryHits: 3, memoryMisses: 4 })
+    expect(ctx.manager.memoryCacheStats()).toEqual({ memoryHits: 5, memoryMisses: 5 })
+  })
+
+  it('passes the configured in-memory cache size into sessions', async () => {
+    const ctx = setup({ config: { messageCacheMemoryMax: 900 } })
+    await ctx.manager.connect('acc-1')
+    expect(ctx.sessionDeps[0].messageCacheMemoryMax).toBe(900)
+  })
+
+  it('resolves the last stored interactive prompt within 24h for the contact', async () => {
+    const now = 1_700_000_000_000
+    const recent = new Date(now - 60_000).toISOString()
+    const old = new Date(now - 25 * 60 * 60 * 1000).toISOString()
+    const prompt = {
+      kind: 'buttons',
+      body: 'Choose one',
+      buttons: [{ id: 'quick_reply_1', title: 'Yes' }],
+    }
+    const ctx = setup({
+      tables: {
+        contacts: [
+          { id: 'ct-1', account_id: 'acc-1', wa_jid: '15551230000@s.whatsapp.net' },
+        ],
+        conversations: [{ id: 'cv-1', account_id: 'acc-1', contact_id: 'ct-1' }],
+        messages: [
+          {
+            id: 'm-old',
+            conversation_id: 'cv-1',
+            interactive_payload: { kind: 'buttons', body: 'Old', buttons: [{ id: 'old', title: 'Old' }] },
+            created_at: old,
+          },
+          {
+            id: 'm-recent',
+            conversation_id: 'cv-1',
+            interactive_payload: prompt,
+            created_at: recent,
+          },
+        ],
+      },
+    })
+    await ctx.manager.connect('acc-1')
+    const lookupPrompt = ctx.sessionDeps[0].lookupLastInteractivePrompt as (
+      accountId: string,
+      jid: string
+    ) => Promise<Record<string, unknown> | null>
+    await expect(
+      lookupPrompt('acc-1', '15551230000@s.whatsapp.net')
+    ).resolves.toEqual(prompt)
+    await expect(lookupPrompt('acc-1', '99999999@s.whatsapp.net')).resolves.toBeNull()
+  })
+
+  it('returns null when the stored prompt is older than the 24h window', async () => {
+    const now = 1_700_000_000_000
+    const old = new Date(now - 25 * 60 * 60 * 1000).toISOString()
+    const ctx = setup({
+      tables: {
+        contacts: [
+          { id: 'ct-1', account_id: 'acc-1', wa_jid: '15551230000@s.whatsapp.net' },
+        ],
+        conversations: [{ id: 'cv-1', account_id: 'acc-1', contact_id: 'ct-1' }],
+        messages: [
+          {
+            id: 'm-old',
+            conversation_id: 'cv-1',
+            interactive_payload: { kind: 'buttons', body: 'Old', buttons: [{ id: 'old', title: 'Old' }] },
+            created_at: old,
+          },
+        ],
+      },
+    })
+    await ctx.manager.connect('acc-1')
+    const lookupPrompt = ctx.sessionDeps[0].lookupLastInteractivePrompt as (
+      accountId: string,
+      jid: string
+    ) => Promise<Record<string, unknown> | null>
+    await expect(
+      lookupPrompt('acc-1', '15551230000@s.whatsapp.net')
+    ).resolves.toBeNull()
   })
 })
 

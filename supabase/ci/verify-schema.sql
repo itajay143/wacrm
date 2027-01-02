@@ -1105,6 +1105,49 @@ BEGIN
       'record_broadcast_message definer/grant settings are wrong — migration 095';
   END IF;
 
+  -- 096: message-cache retention (key metadata columns + write-time caps RPC).
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'whatsapp_message_cache'
+      AND column_name = 'from_me'
+      AND data_type = 'boolean'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'whatsapp_message_cache'
+      AND column_name = 'participant'
+      AND data_type = 'text'
+  ) THEN
+    RAISE EXCEPTION
+      'whatsapp_message_cache.from_me / participant missing — migration 096 did not apply';
+  END IF;
+  IF has_function_privilege(
+       'anon',
+       'public.put_whatsapp_message_cache(uuid,text,text,boolean,text,text,integer,timestamptz,timestamptz,integer,bigint)',
+       'EXECUTE'
+     )
+     OR has_function_privilege(
+       'authenticated',
+       'public.put_whatsapp_message_cache(uuid,text,text,boolean,text,text,integer,timestamptz,timestamptz,integer,bigint)',
+       'EXECUTE'
+     )
+     OR NOT has_function_privilege(
+       'service_role',
+       'public.put_whatsapp_message_cache(uuid,text,text,boolean,text,text,integer,timestamptz,timestamptz,integer,bigint)',
+       'EXECUTE'
+     )
+     OR NOT (
+       SELECT prosecdef FROM pg_proc
+       WHERE oid = 'public.put_whatsapp_message_cache(uuid,text,text,boolean,text,text,integer,timestamptz,timestamptz,integer,bigint)'::regprocedure
+     )
+     OR NOT EXISTS (
+       SELECT 1 FROM pg_proc
+       WHERE oid = 'public.put_whatsapp_message_cache(uuid,text,text,boolean,text,text,integer,timestamptz,timestamptz,integer,bigint)'::regprocedure
+         AND 'search_path=public' = ANY(proconfig)
+     ) THEN
+    RAISE EXCEPTION
+      'put_whatsapp_message_cache definer/grant settings are wrong — migration 096';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

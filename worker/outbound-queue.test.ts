@@ -1019,9 +1019,7 @@ describe('OutboundQueueConsumer broadcast message rows (Phase 22.4)', () => {
         recipientId: 'rec-1',
         providerMessageId: 'OUT-1',
         templateName: 'promo',
-        templateParams: ['Ada'],
-        messageParams: { headerText: 'Hello' },
-        template: expect.objectContaining({ id: 'tpl-1' }),
+        content: null,
       })
     )
     expect(completionCalls(ctx.db)).toHaveLength(1)

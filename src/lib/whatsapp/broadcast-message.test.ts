@@ -1,27 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import type { MessageTemplate } from '@/types';
 import {
-  broadcastMessagePreview,
   recordBroadcastMessage,
-  renderBroadcastMessageContent,
   type BroadcastMessageInput,
 } from './broadcast-message';
-
-const TEMPLATE: MessageTemplate = {
-  id: 'tpl-1',
-  user_id: 'owner-1',
-  name: 'promo',
-  category: 'Marketing',
-  language: 'en_US',
-  header_type: 'text',
-  header_content: 'Hi {{1}}',
-  body_text: 'Hello {{1}}',
-  buttons: [{ type: 'QUICK_REPLY', text: 'Yes' }],
-  status: 'APPROVED',
-  created_at: '2027-01-01T00:00:00Z',
-};
 
 type RpcResult = { data: unknown; error: { message: string } | null };
 
@@ -36,6 +19,18 @@ function makeDb(result: RpcResult | Error): {
   return { db: { rpc } as unknown as SupabaseClient, rpc };
 }
 
+const CONTENT = {
+  contentText: 'Hello Ada',
+  headerText: 'Hi Ada',
+  mediaUrl: null,
+  interactivePayload: {
+    kind: 'buttons' as const,
+    body: 'Hello Ada',
+    header: 'Hi Ada',
+    buttons: [{ id: 'quick_reply_1', title: 'Yes' }],
+  },
+};
+
 function input(overrides: Partial<BroadcastMessageInput> = {}): BroadcastMessageInput {
   return {
     accountId: 'acc-1',
@@ -44,95 +39,12 @@ function input(overrides: Partial<BroadcastMessageInput> = {}): BroadcastMessage
     providerMessageId: '3EB0BC1',
     providerMessageKey: { remoteJid: '15551230000@s.whatsapp.net', id: '3EB0BC1', fromMe: true },
     parts: null,
-    template: TEMPLATE,
     templateName: 'promo',
-    templateParams: ['Ada'],
-    messageParams: { headerText: 'Ada' },
+    content: CONTENT,
     sentAt: '2027-01-02T10:00:00.000Z',
     ...overrides,
   };
 }
-
-describe('renderBroadcastMessageContent', () => {
-  it('substitutes the body, resolves the text header and builds the quick-reply payload', () => {
-    const content = renderBroadcastMessageContent(
-      TEMPLATE,
-      ['Ada'],
-      'promo',
-      { headerText: 'Ada' }
-    );
-    expect(content).toEqual({
-      content_text: 'Hello Ada',
-      media_url: null,
-      template_header_text: 'Hi Ada',
-      template_name: 'promo',
-      interactive_payload: {
-        kind: 'buttons',
-        body: 'Hello Ada',
-        header: 'Hi Ada',
-        buttons: [{ id: 'quick_reply_1', title: 'Yes' }],
-      },
-      preview: 'Hello Ada',
-    });
-  });
-
-  it('keeps the media header link and no header text for media templates', () => {
-    const media: MessageTemplate = {
-      ...TEMPLATE,
-      header_type: 'image',
-      header_content: undefined,
-      header_media_url: 'https://cdn.example/promo.jpg',
-      buttons: [],
-    };
-    const content = renderBroadcastMessageContent(media, ['Ada'], 'promo');
-    expect(content).toMatchObject({
-      content_text: 'Hello Ada',
-      media_url: 'https://cdn.example/promo.jpg',
-      template_header_text: null,
-      interactive_payload: null,
-      preview: 'Hello Ada',
-    });
-  });
-
-  it('uses the rendered text as content when the template has no body', () => {
-    const headerOnly: MessageTemplate = {
-      ...TEMPLATE,
-      body_text: '',
-      buttons: [],
-    };
-    const content = renderBroadcastMessageContent(
-      headerOnly,
-      [],
-      'promo',
-      { headerText: 'Ada' }
-    );
-    expect(content.content_text).toBe('Hi Ada');
-    expect(content.preview).toBe('Hi Ada');
-  });
-
-  it('falls back to the [template] preview with no template or a template that cannot render', () => {
-    expect(renderBroadcastMessageContent(null, ['Ada'], 'promo')).toMatchObject({
-      content_text: null,
-      template_header_text: null,
-      interactive_payload: null,
-      preview: '[template]',
-    });
-    // Text header with a variable and no headerText value throws in renderTemplate.
-    expect(renderBroadcastMessageContent(TEMPLATE, ['Ada'], 'promo')).toMatchObject({
-      content_text: null,
-      preview: '[template]',
-    });
-  });
-});
-
-describe('broadcastMessagePreview', () => {
-  it('returns the substituted body or the [template] fallback', () => {
-    expect(broadcastMessagePreview(TEMPLATE, ['Ada'], { headerText: 'Ada' })).toBe(
-      'Hello Ada'
-    );
-    expect(broadcastMessagePreview(null, [])).toBe('[template]');
-  });
-});
 
 describe('recordBroadcastMessage', () => {
   it('returns null without calling the RPC when the provider id is empty', async () => {
@@ -166,15 +78,27 @@ describe('recordBroadcastMessage', () => {
         media_url: null,
         template_header_text: 'Hi Ada',
         template_name: 'promo',
-        interactive_payload: {
-          kind: 'buttons',
-          body: 'Hello Ada',
-          header: 'Hi Ada',
-          buttons: [{ id: 'quick_reply_1', title: 'Yes' }],
-        },
+        interactive_payload: CONTENT.interactivePayload,
         preview: 'Hello Ada',
         sent_at: '2027-01-02T10:00:00.000Z',
       },
+    });
+  });
+
+  it('falls back to the [template] preview when the rendered content is missing', async () => {
+    const { db, rpc } = makeDb({
+      data: [{ message_id: 'msg-1', conversation_id: 'conv-1', created: true }],
+      error: null,
+    });
+    await recordBroadcastMessage(db, input({ content: null }));
+    const args = rpc.mock.calls[0][1] as { p_content: Record<string, unknown> };
+    expect(args.p_content).toMatchObject({
+      content_text: null,
+      media_url: null,
+      template_header_text: null,
+      template_name: 'promo',
+      interactive_payload: null,
+      preview: '[template]',
     });
   });
 

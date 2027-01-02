@@ -49,6 +49,7 @@ import type { MessageTemplate } from '../src/types'
 import {
   isTerminalSessionStatus,
   type SessionStatus,
+  type TemplateSendContent,
   type WorkerSessionSnapshot,
   type WorkerSendResult,
 } from '../src/lib/whatsapp/worker-protocol'
@@ -109,6 +110,8 @@ export interface BaileysSessionDeps {
   persistSession(patch: SessionPersistPatch): Promise<void>
   /** Persistent protocol-message cache used by getMessage after cache misses/restarts. */
   messageCache?: WorkerMessageCache | null
+  /** In-memory getMessage cache entries per session (default 500). */
+  messageCacheMemoryMax?: number
   /** Maximum concurrent inbound media downloads (clamped 1–4, default 3). */
   mediaConcurrency?: number
   /** Total inbound media download attempts including the first (default 2). */
@@ -171,7 +174,7 @@ const DEFAULT_MAX_RECONNECT_ATTEMPTS = 8
 const DEFAULT_BASE_DELAY_MS = 2_000
 const DEFAULT_MAX_DELAY_MS = 60_000
 const RESTART_REQUIRED_DELAY_MS = 1_000
-const MESSAGE_CACHE_MAX = 500
+const DEFAULT_MESSAGE_CACHE_MEMORY_MAX = 500
 const DEFAULT_MEDIA_CONCURRENCY = 3
 const MAX_MEDIA_CONCURRENCY = 4
 const DEFAULT_MEDIA_DOWNLOAD_ATTEMPTS = 2
@@ -326,6 +329,9 @@ export class BaileysSession {
   private loginFailure: LoginFailure | null = null
   private inboundChain: Promise<void> = Promise.resolve()
   private readonly messageCache = new Map<string, WAMessage>()
+  private readonly messageCacheMemoryMax: number
+  private memoryCacheHits = 0
+  private memoryCacheMisses = 0
   private readonly promptByChat = new Map<string, TrackedPrompt>()
   private readonly promptByMessage = new Map<string, TrackedPrompt>()
   private terminalNotified = false
@@ -339,6 +345,10 @@ export class BaileysSession {
     this.publishEvents = deps.publishEvents
     this.persist = deps.persistSession
     this.persistedMessageCache = deps.messageCache ?? null
+    this.messageCacheMemoryMax = Math.max(
+      1,
+      Math.floor(deps.messageCacheMemoryMax ?? DEFAULT_MESSAGE_CACHE_MEMORY_MAX)
+    )
     this.mediaConcurrency = Math.min(
       MAX_MEDIA_CONCURRENCY,
       Math.max(1, Math.floor(deps.mediaConcurrency ?? DEFAULT_MEDIA_CONCURRENCY))
@@ -450,7 +460,11 @@ export class BaileysSession {
           const id = key?.id
           if (!id) return undefined
           const cached = this.messageCache.get(id)
-          if (cached?.message) return cached.message as never
+          if (cached?.message) {
+            this.memoryCacheHits += 1
+            return cached.message as never
+          }
+          this.memoryCacheMisses += 1
           const stored = await this.loadPersistedMessage(id, key)
           return (stored ?? undefined) as never
         },
@@ -597,7 +611,7 @@ export class BaileysSession {
     if (!id || !message?.message) return
     if (this.messageCache.has(id)) this.messageCache.delete(id)
     this.messageCache.set(id, message)
-    while (this.messageCache.size > MESSAGE_CACHE_MAX) {
+    while (this.messageCache.size > this.messageCacheMemoryMax) {
       const oldest = this.messageCache.keys().next().value
       if (oldest === undefined) break
       this.messageCache.delete(oldest)
@@ -618,6 +632,11 @@ export class BaileysSession {
     })
   }
 
+  /** In-memory getMessage cache hit/miss counters (for /health). */
+  cacheStats(): { memoryHits: number; memoryMisses: number } {
+    return { memoryHits: this.memoryCacheHits, memoryMisses: this.memoryCacheMisses }
+  }
+
   private async loadPersistedMessage(
     id: string,
     key?: WAMessageKey
@@ -626,16 +645,19 @@ export class BaileysSession {
     try {
       const stored = await this.persistedMessageCache.get(this.accountId, id)
       if (!stored) return null
+      // Rebuild the Baileys key from the stored metadata, falling back to
+      // the request key only when the row predates migration 096.
+      const participant = stored.participant ?? key?.participant ?? null
       this.rememberMessage({
         key: {
-          remoteJid: key?.remoteJid ?? undefined,
+          remoteJid: stored.remoteJid ?? key?.remoteJid ?? undefined,
           id,
-          fromMe: Boolean(key?.fromMe),
-          ...(key?.participant ? { participant: key.participant } : {}),
+          fromMe: stored.fromMe ?? Boolean(key?.fromMe),
+          ...(participant ? { participant } : {}),
         },
-        message: stored as WAMessage['message'],
+        message: stored.message as WAMessage['message'],
       } as WAMessage)
-      return stored
+      return stored.message
     } catch (err) {
       this.logger.warn('persisted message lookup failed', {
         accountId: this.accountId,
@@ -1851,6 +1873,24 @@ export class BaileysSession {
         err instanceof Error ? err.message : 'Template rendering failed'
       )
     }
+    const header = rendered.header
+    const headerText = header?.type === 'text' ? header.text : null
+    const contentText = (rendered.body.trim() ? rendered.body : rendered.text) || null
+    const templateContent: TemplateSendContent = {
+      contentText,
+      headerText,
+      mediaUrl: header && header.type !== 'text' ? header.link : null,
+      interactivePayload:
+        rendered.quickReplies.length && contentText?.trim()
+          ? {
+              kind: 'buttons',
+              body: rendered.body.trim() || rendered.text.trim(),
+              ...(headerText ? { header: headerText } : {}),
+              ...(rendered.footer ? { footer: rendered.footer } : {}),
+              buttons: rendered.quickReplies,
+            }
+          : null,
+    }
     let contextInfo = this.quoteContext(
       input.contextKey,
       input.contextMessageId,
@@ -1929,7 +1969,7 @@ export class BaileysSession {
       throw new WorkerError('bad_request', 'Template rendered no message parts')
     }
     const firstResult = results[0]
-    if (results.length === 1) return firstResult
+    if (results.length === 1) return { ...firstResult, content: templateContent }
     const parts = results.map((result) => ({
       providerMessageId: result.providerMessageId,
       ...(result.key ? { key: result.key } : {}),
@@ -1937,7 +1977,7 @@ export class BaileysSession {
         ? { timestamp: result.timestamp }
         : {}),
     }))
-    return { ...firstResult, parts }
+    return { ...firstResult, parts, content: templateContent }
   }
 }
 

@@ -16,6 +16,7 @@ import {
   createDurableEventSink,
   createHttpDeliverer,
 } from './durable-event-sink'
+import { createLocalEventSpool } from './event-spool'
 import type { EventSink } from './event-forwarder'
 import { createSupabaseInboundOutbox } from './inbound-outbox'
 import { createInternalServer, type InternalServer } from './internal-server'
@@ -96,6 +97,23 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps): WorkerRuntime {
         secret: config.workerSecret,
         logger: logger.child('events'),
       }),
+      spool: createLocalEventSpool({
+        dir: config.eventSpoolDir,
+        maxBytes: config.eventSpoolMaxBytes,
+        maxEvents: config.eventSpoolMaxEvents,
+        maxAgeMs: config.eventSpoolMaxAgeHours * 60 * 60 * 1000,
+        logger: logger.child('events.spool'),
+        now: deps.now,
+      }),
+      spoolFullWaitMs: config.eventSpoolFullWaitMs,
+      baseDelayMs: config.eventRetryBaseMs,
+      maxDelayMs: config.eventRetryMaxMs,
+      batchSize: config.eventBatchSize,
+      leaseSeconds: config.eventLeaseSeconds,
+      pollIntervalMs: config.eventPollIntervalMs,
+      cleanupIntervalMs: config.eventCleanupIntervalMs,
+      processedRetentionSeconds: config.eventProcessedRetentionHours * 3600,
+      deadLetterRetentionSeconds: config.eventDeadLetterRetentionHours * 3600,
       now: deps.now,
     })
   }
@@ -155,6 +173,7 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps): WorkerRuntime {
     port: config.port,
     now: deps.now,
     queueStats: () => outboundQueue.stats(),
+    eventStats: () => (typeof events.stats === 'function' ? events.stats() : null),
   })
 
   let stopped = false

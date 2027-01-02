@@ -491,23 +491,48 @@ The browser never drives broadcast batches:
 ## Durability, reactions, media and identity
 
 - **Durable inbound events.** The worker writes every normalized inbound
-  event to `whatsapp_inbound_events` before delivery
-  (`worker/inbound-outbox.ts`, `worker/durable-event-sink.ts`), deduped
+  event to a local durable spool first (`worker/event-spool.ts`: append +
+  fsync to `<WHATSAPP_EVENT_SPOOL_DIR>/inbound-events.ndjson`, encrypted
+  with the `ENCRYPTION_KEY` keyring when configured, 0600 file in a 0700
+  directory, plaintext fallback logged once when no key is set), then
+  persists rows into `whatsapp_inbound_events` (`worker/inbound-outbox.ts`,
+  `worker/durable-event-sink.ts`) and removes the batch from the spool
+  only after the database write succeeds. `enqueue()` resolves after the
+  batch is durable on disk, so a database outage or a crash before the
+  retry no longer loses it: on start the spool is replayed in append
+  order ahead of new events, and the database `dedupe_key` unique
+  constraint plus the app's processed receipts make replay idempotent.
+  The spool is bounded (`WHATSAPP_EVENT_SPOOL_MAX_EVENTS` default 10000,
+  `WHATSAPP_EVENT_SPOOL_MAX_BYTES` default 64 MiB); when full, `enqueue`
+  waits up to `WHATSAPP_EVENT_SPOOL_FULL_WAIT_MS` (default 30 s) for
+  space and then rejects the batch (logged) instead of growing memory
+  without bound. Records older than `WHATSAPP_EVENT_SPOOL_MAX_AGE_HOURS`
+  (default 168) are dropped on load so a very late replay cannot re-run
+  side effects whose receipts were pruned. Worker `/health` reports the
+  spool depth in `eventSpool` (`unpersisted`, `spoolEvents`,
+  `spoolBytes`, `spoolMaxEvents`, `spoolMaxBytes`). Events are deduped
   by a deterministic `dedupe_key` shared with the app route and ordered
-  per account/chat by `seq`/`chat_key`. A failed persist is kept in
-  memory and retried, but `enqueue()` resolves after the attempt (not
-  only after rows are stored), so a crash before the retry can lose that
-  in-memory batch. The app events route records processed/dead-letter
-  receipts so retries and crash replays are idempotent;
-  claim/complete/release RPCs lease batches with retry backoff,
-  dead-letter poison events without blocking the chat, and
-  `cleanup_whatsapp_inbound_events` prunes processed rows after 7 days
-  and dead-letter rows after 30 days. Embedded mode uses the same
-  durable outbox with an in-process deliverer.
-- **Persistent message retrieval.** `whatsapp_message_cache` stores
-  encrypted Baileys protocol payloads (AES-256-GCM with the existing
-  `ENCRYPTION_KEY` keyring) keyed by `(account_id, message_id)` so
-  `getMessage`/quotes/reactions/retries still resolve after a worker
+  per account/chat by `seq`/`chat_key`; claim/complete/release RPCs
+  lease batches with retry backoff, dead-letter poison events without
+  blocking the chat, and `cleanup_whatsapp_inbound_events` prunes
+  processed rows after 7 days and dead-letter rows after 30 days.
+  Embedded mode uses the same durable sink and spool with an in-process
+  deliverer. Ordering is per account/chat (not global): a retrying head
+  event holds back later events in the same chat until it is delivered or
+  dead-lettered; a single event rejected with 400/413 is dead-lettered
+  immediately while a rejected batch is released and retried one event at
+  a time so poison never blocks valid events. The app-side processed
+  receipt lookup/record fails open on database errors (logged): the
+  pipeline's unique message key/upsert boundary keeps side effects
+  idempotent in that degraded case. Unavoidable limits: the spool lives
+  on local disk (mount a persistent volume in containers to survive
+  container re-creation), a crash between the WhatsApp socket frame and
+  the session calling the sink is upstream of the spool, and a batch
+  rejected after a full-spool wait is logged and not retried.
+- **Persistent message retrieval.** `whatsapp_message_cache`
+  stores encrypted Baileys protocol payloads (AES-256-GCM with the existing
+  `ENCRYPTION_KEY` keyring) keyed by `(account_id, message_id)`
+  so `getMessage`/quotes/reactions/retries still resolve after a worker
   restart or cache eviction. TTL and per-account row/byte caps bound
   storage; `cleanup_whatsapp_message_cache` prunes expired rows first,
   then oldest rows beyond the caps; logout clears the account's rows.

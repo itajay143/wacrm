@@ -22,6 +22,7 @@ import {
   createDirectDeliverer,
   createDurableEventSink,
 } from './durable-event-sink'
+import { createLocalEventSpool } from './event-spool'
 import { createSupabaseInboundOutbox } from './inbound-outbox'
 import { createLogger } from './logger'
 import { createWorkerRuntime, type WorkerRuntime } from './runtime'
@@ -60,6 +61,22 @@ export async function startEmbeddedWorker(): Promise<WorkerRuntime> {
           processInboundEvent(db, event),
         logger: logger.child('events'),
       }),
+      spool: createLocalEventSpool({
+        dir: config.eventSpoolDir,
+        maxBytes: config.eventSpoolMaxBytes,
+        maxEvents: config.eventSpoolMaxEvents,
+        maxAgeMs: config.eventSpoolMaxAgeHours * 60 * 60 * 1000,
+        logger: logger.child('events.spool'),
+      }),
+      spoolFullWaitMs: config.eventSpoolFullWaitMs,
+      baseDelayMs: config.eventRetryBaseMs,
+      maxDelayMs: config.eventRetryMaxMs,
+      batchSize: config.eventBatchSize,
+      leaseSeconds: config.eventLeaseSeconds,
+      pollIntervalMs: config.eventPollIntervalMs,
+      cleanupIntervalMs: config.eventCleanupIntervalMs,
+      processedRetentionSeconds: config.eventProcessedRetentionHours * 3600,
+      deadLetterRetentionSeconds: config.eventDeadLetterRetentionHours * 3600,
     })
 
     const runtime = createWorkerRuntime({

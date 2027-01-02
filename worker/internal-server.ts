@@ -24,6 +24,7 @@ import {
 import type {
   WorkerErrorBody,
   WorkerErrorCode,
+  WorkerEventSpoolStats,
   WorkerMediaKind,
   WorkerQueueStats,
   WorkerSendRequest,
@@ -128,6 +129,8 @@ export interface InternalServerDeps {
   now?: () => number
   /** Outbound queue counts for /health (null when unavailable). */
   queueStats?: () => Promise<WorkerQueueStats | null>
+  /** Inbound event spool depth for /health (null when unavailable). */
+  eventStats?: () => WorkerEventSpoolStats | null
 }
 
 export interface InternalServer {
@@ -188,6 +191,16 @@ export function createInternalServer(deps: InternalServerDeps): InternalServer {
           typeof manager.sessionSummaries === 'function'
             ? manager.sessionSummaries()
             : []
+        let eventSpool: WorkerEventSpoolStats | null = null
+        if (deps.eventStats) {
+          try {
+            eventSpool = deps.eventStats()
+          } catch (err) {
+            logger.warn('reading worker event spool stats failed', {
+              error: err instanceof Error ? err.message : String(err),
+            })
+          }
+        }
         sendJson(res, 200, {
           ok: true,
           workerId,
@@ -196,6 +209,7 @@ export function createInternalServer(deps: InternalServerDeps): InternalServer {
           sessions: manager.sessionCount(),
           sessionSummaries,
           queue,
+          eventSpool,
           uptimeSeconds: Math.max(0, Math.floor((now() - startedAtMs) / 1000)),
         })
         return

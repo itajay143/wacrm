@@ -1,15 +1,17 @@
 /**
- * Durable inbound event sink (migration 088).
+ * Durable inbound event sink (migration 088 + Phase 22.1 local spool).
  *
  * Write-ahead path for normalized inbound events:
  *
- *   1. `enqueue` persists rows into `whatsapp_inbound_events` (unique
- *      dedupe key, per-account/chat ordering key) and resolves once the
- *      persist attempt finishes. On success the rows are stored before
- *      the session moves on; on a database error the batch is kept in
- *      memory (`unpersisted`) and retried on the timer, but `enqueue`
- *      still resolves — a crash before that retry loses the in-memory
- *      batch.
+ *   1. `enqueue` first appends the batch to the local durable event spool
+ *      (append + fsync, see `event-spool.ts`), then persists rows into
+ *      `whatsapp_inbound_events` (unique dedupe key, per-account/chat
+ *      ordering key) and removes the batch from the spool once the
+ *      database write succeeds. On a database error the batch stays in
+ *      the spool on disk (bounded, with backpressure) and in memory, and
+ *      is retried on the timer; `enqueue` resolves only after the batch
+ *      is durably on disk, so a crash before the retry cannot lose it —
+ *      the next start replays the spool before accepting new events.
  *   2. A dispatcher claims pending rows with a lease, delivers them in
  *      one batch (HTTP POST to `/api/internal/whatsapp/events` for the
  *      dedicated worker, or direct `processInboundEvent` for the
@@ -25,6 +27,11 @@
  */
 
 import type { NormalizedInboundEvent } from '../src/lib/whatsapp/events'
+import type { WorkerEventSpoolStats } from '../src/lib/whatsapp/worker-protocol'
+import {
+  EventSpoolFullError,
+  type LocalEventSpool,
+} from './event-spool'
 import {
   parseFailedEntries,
   type EventSink,
@@ -67,6 +74,14 @@ export interface DurableEventSinkOptions {
   clearTimer?: (timer: DurableTimer) => void
   /** Drain recovered rows immediately on creation (default true). */
   autoStart?: boolean
+  /**
+   * Local durable spool written before every database persist attempt
+   * (Phase 22.1). When omitted the sink keeps failed batches in memory
+   * only (legacy behaviour, used by unit tests).
+   */
+  spool?: LocalEventSpool | null
+  /** How long `enqueue` waits for spool space before rejecting (default 30 s). */
+  spoolFullWaitMs?: number
 }
 
 export interface HttpDelivererOptions {
@@ -189,6 +204,8 @@ export function createDurableEventSink(
     flushOnStopMs = 10_000,
     now = () => Date.now(),
     autoStart = true,
+    spool = null,
+    spoolFullWaitMs = 30_000,
   } = options
 
   const setTimer =
@@ -210,7 +227,11 @@ export function createDurableEventSink(
   let singleOnly = false
   let timer: DurableTimer | null = null
   let inFlight: InboundEventRow[] = []
-  const unpersisted: NormalizedInboundEvent[] = []
+  interface UnpersistedEntry {
+    event: NormalizedInboundEvent
+    spoolId: string | null
+  }
+  const unpersisted: UnpersistedEntry[] = []
   let persistTail: Promise<void> = Promise.resolve()
   let persistFailed = false
   let nextRetryAt = 0
@@ -250,8 +271,21 @@ export function createDurableEventSink(
       if (unpersisted.length === 0) return
       const batch = unpersisted.splice(0, unpersisted.length)
       try {
-        await outbox.persist(batch)
+        await outbox.persist(batch.map((entry) => entry.event))
         persistFailed = false
+        const spoolIds = batch
+          .map((entry) => entry.spoolId)
+          .filter((id): id is string => typeof id === 'string')
+        if (spool && spoolIds.length > 0) {
+          try {
+            await spool.ack(spoolIds)
+          } catch (err) {
+            logger.warn('acknowledging spooled inbound events failed', {
+              count: spoolIds.length,
+              error: errorMessage(err),
+            })
+          }
+        }
       } catch (err) {
         unpersisted.unshift(...batch)
         persistFailed = true
@@ -263,6 +297,54 @@ export function createDurableEventSink(
     })
     persistTail = task.catch(() => undefined)
     return task
+  }
+
+  /**
+   * Write the batch to the local durable spool before the database attempt.
+   * A full spool applies backpressure (waits for space, then rejects so the
+   * session logs the dropped batch instead of growing memory without bound).
+   * Any other spool error degrades to the in-memory path.
+   */
+  async function appendToSpool(
+    events: NormalizedInboundEvent[]
+  ): Promise<string[]> {
+    if (!spool) return []
+    try {
+      return await spool.append(events)
+    } catch (err) {
+      if (err instanceof EventSpoolFullError) {
+        logger.warn('inbound event spool is full; waiting for space', {
+          count: events.length,
+          waitMs: spoolFullWaitMs,
+        })
+        const ok = await spool.waitForCapacity(events.length, spoolFullWaitMs)
+        if (ok) {
+          try {
+            return await spool.append(events)
+          } catch (retryErr) {
+            if (!(retryErr instanceof EventSpoolFullError)) {
+              logger.error(
+                'local inbound event spool failed; continuing in memory',
+                { count: events.length, error: errorMessage(retryErr) }
+              )
+              return []
+            }
+          }
+        }
+        logger.error('inbound event spool still full; rejecting event batch', {
+          count: events.length,
+          kinds: events.map((event) => event.kind),
+        })
+        throw new EventSpoolFullError(
+          'inbound event spool is full after backpressure wait'
+        )
+      }
+      logger.error('local inbound event spool failed; continuing in memory', {
+        count: events.length,
+        error: errorMessage(err),
+      })
+      return []
+    }
   }
 
   function retryDelayFor(attempt: number): number {
@@ -499,16 +581,63 @@ export function createDurableEventSink(
     }
   }
 
+  // Startup replay: records left in the local spool are loaded into
+  // `unpersisted` and persisted before any new events (enqueue awaits
+  // spoolReady, queuePersist chains on persistTail, and the load completion
+  // kicks the loop so recovered events are persisted immediately).
+  const spoolReady: Promise<void> = spool
+    ? spool
+        .load()
+        .then((records) => {
+          if (records.length === 0) return
+          for (const record of records) {
+            unpersisted.push({ event: record.event, spoolId: record.id })
+          }
+          logger.info('loaded spooled inbound events for replay', {
+            count: records.length,
+          })
+        })
+        .catch((err) => {
+          logger.error('loading the inbound event spool failed', {
+            error: errorMessage(err),
+          })
+        })
+    : Promise.resolve()
+  if (spool) {
+    persistTail = spoolReady.then(() => undefined)
+    void spoolReady.then(() => {
+      if (!stopping) void kick()
+    })
+  }
+
   const sink: EventSink = {
-    enqueue(events) {
-      if (stopping || events.length === 0) return Promise.resolve()
-      unpersisted.push(...events)
+    async enqueue(events) {
+      if (stopping || events.length === 0) return
+      // Wait for the startup spool replay to populate `unpersisted` first so
+      // recovered events keep their original order ahead of new ones.
+      await spoolReady
+      if (stopping) return
+      const spoolIds = await appendToSpool(events)
+      for (let i = 0; i < events.length; i++) {
+        unpersisted.push({ event: events[i], spoolId: spoolIds[i] ?? null })
+      }
       const persisted = queuePersist()
       void persisted.then(() => kick())
       return persisted
     },
 
     flush,
+
+    stats(): WorkerEventSpoolStats {
+      const spoolStats = spool?.stats()
+      return {
+        unpersisted: unpersisted.length,
+        spoolEvents: spoolStats?.events ?? 0,
+        spoolBytes: spoolStats?.bytes ?? 0,
+        spoolMaxEvents: spoolStats?.maxEvents ?? 0,
+        spoolMaxBytes: spoolStats?.maxBytes ?? 0,
+      }
+    },
 
     async stop() {
       if (stopping) return
@@ -544,14 +673,28 @@ export function createDurableEventSink(
           })
         }
       }
-      if (unpersisted.length > 0) {
-        logger.error('inbound events were not persisted before stop', {
-          count: unpersisted.length,
-        })
+      const stillPending = unpersisted.length
+      const spooledPending = unpersisted.filter((entry) => entry.spoolId).length
+      if (stillPending > 0) {
+        if (spooledPending === stillPending) {
+          logger.info('inbound events left in the local spool for replay', {
+            count: stillPending,
+          })
+        } else {
+          logger.error('inbound events were not persisted or spooled before stop', {
+            count: stillPending - spooledPending,
+          })
+        }
       }
+      await spool?.close().catch((err) => {
+        logger.warn('closing the inbound event spool failed', {
+          error: errorMessage(err),
+        })
+      })
       logger.info('durable event sink stopped', {
         released: claimed.length,
-        unpersisted: unpersisted.length,
+        unpersisted: stillPending,
+        spooled: spooledPending,
       })
     },
   }

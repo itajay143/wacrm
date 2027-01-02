@@ -1,4 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { NormalizedInboundEvent } from '../src/lib/whatsapp/events'
 import {
@@ -11,6 +15,11 @@ import {
   createHttpDeliverer,
   type DeliveryOutcome,
 } from './durable-event-sink'
+import {
+  createLocalEventSpool,
+  EventSpoolFullError,
+  type LocalEventSpool,
+} from './event-spool'
 import type {
   InboundEventCompletionStatus,
   InboundEventRow,
@@ -250,6 +259,8 @@ function setup(options: {
   cleanupIntervalMs?: number
   autoStart?: boolean
   workerId?: string
+  spool?: LocalEventSpool | null
+  spoolFullWaitMs?: number
 } = {}) {
   const clock = createClock()
   const outbox = new MemoryOutbox(clock.now)
@@ -276,6 +287,8 @@ function setup(options: {
     setTimer: clock.setTimer,
     clearTimer: clock.clearTimer,
     autoStart: options.autoStart ?? false,
+    spool: options.spool ?? null,
+    spoolFullWaitMs: options.spoolFullWaitMs ?? 30_000,
   })
   return { clock, outbox, logger, lines, delivered, deliver, sink }
 }
@@ -663,5 +676,155 @@ describe('createDirectDeliverer', () => {
       failed: [{ index: 1, error: 'pipeline exploded' }],
     })
     expect(lines.join('\n')).toContain('inbound event processing failed')
+  })
+})
+
+describe('createDurableEventSink local spool (Phase 22.1)', () => {
+  let dirs: string[] = []
+
+  afterEach(async () => {
+    for (const dir of dirs) {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+    dirs = []
+  })
+
+  async function makeSpoolDir(): Promise<string> {
+    const dir = await fs.mkdtemp(path.join(tmpdir(), 'wacrm-sink-spool-test-'))
+    dirs.push(dir)
+    return dir
+  }
+
+  function makeSpool(
+    dir: string,
+    overrides: Partial<Parameters<typeof createLocalEventSpool>[0]> = {}
+  ): LocalEventSpool {
+    const { logger } = testLogger('sink-spool')
+    return createLocalEventSpool({
+      dir,
+      logger,
+      now: () => 1_700_000_000_000,
+      ...overrides,
+    })
+  }
+
+  it('spools the batch before the DB persist and acks it after success', async () => {
+    const dir = await makeSpoolDir()
+    const spool = makeSpool(dir)
+    const ctx = setup({ spool })
+    ctx.outbox.failPersist = true
+    await ctx.sink.enqueue([messageEvent('M1')])
+    expect(ctx.outbox.rows).toHaveLength(0)
+    expect(ctx.lines.join('\n')).toContain('persisting inbound events failed')
+    // The batch is durable on disk even though the database write failed.
+    const onDisk = await makeSpool(dir).load()
+    expect(onDisk.map((record) => record.event.providerMessageId)).toEqual(['M1'])
+    expect(ctx.sink.stats?.()).toMatchObject({ unpersisted: 1, spoolEvents: 1 })
+
+    ctx.outbox.failPersist = false
+    await ctx.clock.advance(1000)
+    await ctx.sink.flush()
+    expect(ctx.delivered).toEqual([['M1']])
+    expect(ctx.outbox.rows[0].status).toBe('processed')
+    expect(await makeSpool(dir).load()).toEqual([])
+    expect(ctx.sink.stats?.()).toMatchObject({ unpersisted: 0, spoolEvents: 0 })
+    await spool.close()
+  })
+
+  it('replays spooled events after a crash before the retry', async () => {
+    const dir = await makeSpoolDir()
+    const crashed = makeSpool(dir)
+    const ctx1 = setup({ spool: crashed })
+    ctx1.outbox.failPersist = true
+    await ctx1.sink.enqueue([messageEvent('M1'), messageEvent('M2')])
+    expect(ctx1.outbox.rows).toHaveLength(0)
+    // Simulate a crash: the process dies without stop(); only the spool file remains.
+    await crashed.close()
+
+    const restarted = makeSpool(dir)
+    const ctx2 = setup({ spool: restarted })
+    await ctx2.sink.flush()
+    // Same chat: the claim RPC returns the head event first, then the next one.
+    expect(ctx2.delivered).toEqual([['M1'], ['M2']])
+    expect(ctx2.outbox.rows.map((row) => row.status)).toEqual([
+      'processed',
+      'processed',
+    ])
+    expect(await makeSpool(dir).load()).toEqual([])
+    await restarted.close()
+  })
+
+  it('does not duplicate rows or deliveries when replaying duplicate dedupe keys', async () => {
+    const dir = await makeSpoolDir()
+    const spool = makeSpool(dir)
+    await spool.append([messageEvent('M1')])
+    await spool.append([messageEvent('M1')])
+    expect(await spool.load()).toHaveLength(2)
+    const ctx = setup({ spool })
+    await ctx.sink.flush()
+    expect(ctx.outbox.rows).toHaveLength(1)
+    expect(ctx.delivered).toEqual([['M1']])
+    expect(await spool.load()).toEqual([])
+    await spool.close()
+  })
+
+  it('applies backpressure and rejects the batch when the spool stays full', async () => {
+    const dir = await makeSpoolDir()
+    const spool = makeSpool(dir, { maxEvents: 1 })
+    await spool.append([messageEvent('HELD')])
+    const ctx = setup({ spool, spoolFullWaitMs: 30 })
+    // The database is down, so the replayed HELD record stays in the spool
+    // and the spool remains full while M1 is offered.
+    ctx.outbox.failPersist = true
+    await expect(ctx.sink.enqueue([messageEvent('M1')])).rejects.toBeInstanceOf(
+      EventSpoolFullError
+    )
+    expect(ctx.outbox.rows).toHaveLength(0)
+    expect(ctx.lines.join('\n')).toContain('rejecting event batch')
+
+    ctx.outbox.failPersist = false
+    await ctx.clock.advance(1000)
+    await ctx.sink.flush()
+    expect(ctx.delivered).toEqual([['HELD']])
+    await ctx.sink.enqueue([messageEvent('M1')])
+    await ctx.sink.flush()
+    expect(ctx.outbox.rows).toHaveLength(2)
+    expect(ctx.delivered).toEqual([['HELD'], ['M1']])
+    await spool.close()
+  })
+
+  it('degrades to the in-memory path when the spool cannot write', async () => {
+    const broken: LocalEventSpool = {
+      append: async () => {
+        throw new Error('ENOSPC: no space left on device')
+      },
+      ack: async () => undefined,
+      load: async () => [],
+      stats: () => ({ events: 0, bytes: 0, maxEvents: 10, maxBytes: 1024 }),
+      waitForCapacity: async () => false,
+      close: async () => undefined,
+    }
+    const ctx = setup({ spool: broken })
+    await ctx.sink.enqueue([messageEvent('M1')])
+    await ctx.sink.flush()
+    expect(ctx.outbox.rows).toHaveLength(1)
+    expect(ctx.delivered).toEqual([['M1']])
+    expect(ctx.lines.join('\n')).toContain(
+      'local inbound event spool failed; continuing in memory'
+    )
+  })
+
+  it('leaves failed-persist events in the spool on stop and reports them', async () => {
+    const dir = await makeSpoolDir()
+    const spool = makeSpool(dir)
+    const ctx = setup({ spool })
+    ctx.outbox.failPersist = true
+    await ctx.sink.enqueue([messageEvent('M1')])
+    await ctx.sink.stop()
+    expect(ctx.lines.join('\n')).toContain(
+      'inbound events left in the local spool for replay'
+    )
+    const remaining = await makeSpool(dir).load()
+    expect(remaining.map((record) => record.event.providerMessageId)).toEqual(['M1'])
   })
 })

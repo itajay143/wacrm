@@ -207,10 +207,13 @@ export interface ProviderKeyLookupResult {
   whatsapp_message_key?: unknown
   whatsapp_message_parts?: unknown
   interactive_payload?: unknown
+  /** Broadcast message rows (migration 095) link back to their recipient/broadcast. */
+  broadcast_id?: string | null
+  broadcast_recipient_id?: string | null
 }
 
 const LOOKUP_COLUMNS =
-  'id, message_id, sender_type, whatsapp_message_key, whatsapp_message_parts, interactive_payload'
+  'id, message_id, sender_type, whatsapp_message_key, whatsapp_message_parts, interactive_payload, broadcast_id, broadcast_recipient_id'
 
 /**
  * Resolve a provider message id to the stored message row in one

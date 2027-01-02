@@ -4,6 +4,7 @@ import {
   BROADCAST_REPLY_WINDOW_MS,
   applyBroadcastRecipientStatus,
   flagBroadcastReply,
+  flagBroadcastReplyForRecipient,
   isReplyAttributable,
 } from './broadcast-recipient-webhook';
 
@@ -271,5 +272,62 @@ describe('flagBroadcastReply', () => {
     expect(updates[0].filters).toEqual({ id: 'r1' });
     expect(updates[0].allowed).not.toContain('replied');
     expect(updates[0].patch).toEqual({ status: 'replied', replied_at: NOW.toISOString() });
+  });
+});
+
+describe('flagBroadcastReplyForRecipient (explicit quote of a broadcast message)', () => {
+  it('marks the quoted recipient replied even outside the 7-day window', async () => {
+    const rows = [
+      {
+        id: 'r1',
+        status: 'delivered',
+        sent_at: hoursAgo(24 * 30),
+        account_id: 'acc-1',
+      },
+    ];
+    const { db, updates } = makeDb(rows);
+    await expect(
+      flagBroadcastReplyForRecipient(db, 'acc-1', 'r1', NOW)
+    ).resolves.toEqual({ outcome: 'updated', matched: true });
+    expect(updates[0].filters).toEqual({ id: 'r1' });
+    expect(updates[0].patch).toEqual({
+      status: 'replied',
+      replied_at: NOW.toISOString(),
+    });
+    expect(rows[0].status).toBe('replied');
+  });
+
+  it('reports matched=false when the recipient is unknown so callers can fall back to the heuristic', async () => {
+    const { db, updates } = makeDb([]);
+    await expect(
+      flagBroadcastReplyForRecipient(db, 'acc-1', 'missing', NOW)
+    ).resolves.toEqual({ outcome: 'skipped', matched: false });
+    expect(updates).toHaveLength(0);
+  });
+
+  it('does not touch a recipient that is already replied or failed', async () => {
+    const rows = [
+      { id: 'r1', status: 'replied', sent_at: hoursAgo(1), account_id: 'acc-1' },
+    ];
+    const { db, updates } = makeDb(rows);
+    await expect(
+      flagBroadcastReplyForRecipient(db, 'acc-1', 'r1', NOW)
+    ).resolves.toEqual({ outcome: 'skipped', matched: true });
+    expect(updates).toHaveLength(0);
+  });
+
+  it('reports an error outcome when the update fails', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const rows = [
+        { id: 'r1', status: 'sent', sent_at: hoursAgo(1), account_id: 'acc-1' },
+      ];
+      const { db } = makeDb(rows, { failUpdate: true });
+      await expect(
+        flagBroadcastReplyForRecipient(db, 'acc-1', 'r1', NOW)
+      ).resolves.toEqual({ outcome: 'error', matched: true });
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+const messageRecorder = vi.hoisted(() => ({
+  recordBroadcastMessage: vi.fn(async () => ({
+    id: 'msg-1',
+    conversationId: 'conv-1',
+    created: true,
+  })),
+}))
+
+vi.mock('../src/lib/whatsapp/broadcast-message', () => messageRecorder)
+
 import { WorkerError } from './errors'
 import { OutboundQueueConsumer, type OutboundQueueRow } from './outbound-queue'
 import { TokenBucketPacer } from './pacer'
@@ -312,6 +322,58 @@ describe('OutboundQueueConsumer.pollOnce', () => {
     await ctx.consumer.pollOnce()
     expect(deferCalls(ctx.db)).toHaveLength(1)
     expect(completionCalls(ctx.db)).toEqual([])
+  })
+
+  it('sends a deferred row once the session reconnects', async () => {
+    const row = queueRow({ id: 'row-1', attempts: 1 })
+    const ctx = setup({ rows: [row] })
+    ctx.manager.send.mockRejectedValueOnce(
+      new WorkerError('not_connected', 'session is pairing')
+    )
+    await ctx.consumer.pollOnce()
+    expect(deferCalls(ctx.db)).toHaveLength(1)
+    expect(completionCalls(ctx.db)).toEqual([])
+
+    // Reconnect: the next claim hands the same row back and the send succeeds.
+    await ctx.consumer.pollOnce()
+    expect(ctx.manager.send).toHaveBeenCalledTimes(2)
+    expect(completionCalls(ctx.db)).toEqual([
+      expect.objectContaining({ p_id: 'row-1', p_status: 'sent' }),
+    ])
+    expect(deferCalls(ctx.db)).toHaveLength(1)
+  })
+
+  it('warns when a not_connected deferral outlives the stall threshold', async () => {
+    let nowMs = 1_700_000_000_000
+    const createdAt = new Date(nowMs - 16 * 60 * 1000).toISOString()
+    const ctx = setup({
+      rows: [queueRow({ id: 'row-1', created_at: createdAt })],
+      now: () => nowMs,
+    })
+    ctx.manager.send.mockRejectedValue(
+      new WorkerError('not_connected', 'session is pairing')
+    )
+    await ctx.consumer.pollOnce()
+    expect(ctx.lines.join('\n')).toContain(
+      'outbound queue row stalled while session is disconnected'
+    )
+
+    nowMs += 1000
+    const fresh = setup({
+      rows: [
+        queueRow({
+          id: 'row-2',
+          created_at: new Date(nowMs - 60 * 1000).toISOString(),
+        }),
+      ],
+      now: () => nowMs,
+    })
+    fresh.manager.send.mockRejectedValue(
+      new WorkerError('not_connected', 'session is pairing')
+    )
+    await fresh.consumer.pollOnce()
+    expect(deferCalls(fresh.db)).toHaveLength(1)
+    expect(fresh.lines.join('\n')).not.toContain('stalled while session is disconnected')
   })
 
   it('fails permanently on a non-retryable send failure without burning attempts', async () => {
@@ -938,5 +1000,50 @@ describe('OutboundQueueConsumer.stats', () => {
       pacer: new TokenBucketPacer({ ratePerSec: 10, burst: 10 }),
     })
     await expect(consumer.stats()).resolves.toBeNull()
+  })
+})
+
+describe('OutboundQueueConsumer broadcast message rows (Phase 22.4)', () => {
+  it('records a broadcast template send in the contact conversation before completing the row', async () => {
+    messageRecorder.recordBroadcastMessage.mockClear()
+    const tables = broadcastTables()
+    const ctx = setup({ rows: [templateQueueRow()], tables })
+    const processed = await ctx.consumer.pollOnce()
+    expect(processed).toBe(1)
+    expect(messageRecorder.recordBroadcastMessage).toHaveBeenCalledTimes(1)
+    expect(messageRecorder.recordBroadcastMessage).toHaveBeenCalledWith(
+      ctx.db.client,
+      expect.objectContaining({
+        accountId: 'acc-1',
+        broadcastId: 'bc-1',
+        recipientId: 'rec-1',
+        providerMessageId: 'OUT-1',
+        templateName: 'promo',
+        templateParams: ['Ada'],
+        messageParams: { headerText: 'Hello' },
+        template: expect.objectContaining({ id: 'tpl-1' }),
+      })
+    )
+    expect(completionCalls(ctx.db)).toHaveLength(1)
+    expect(ctx.db.tables.broadcast_recipients[0].status).toBe('sent')
+  })
+
+  it('still completes the row when recording the message row throws', async () => {
+    messageRecorder.recordBroadcastMessage.mockClear()
+    messageRecorder.recordBroadcastMessage.mockRejectedValueOnce(new Error('db down'))
+    const tables = broadcastTables()
+    const ctx = setup({ rows: [templateQueueRow()], tables })
+    const processed = await ctx.consumer.pollOnce()
+    expect(processed).toBe(1)
+    expect(completionCalls(ctx.db)).toHaveLength(1)
+    expect(ctx.db.tables.broadcast_recipients[0].status).toBe('sent')
+    expect(ctx.lines.join('\n')).toContain('recording broadcast message row failed')
+  })
+
+  it('does not record message rows for non-broadcast queue rows', async () => {
+    messageRecorder.recordBroadcastMessage.mockClear()
+    const ctx = setup({ rows: [queueRow()] })
+    await ctx.consumer.pollOnce()
+    expect(messageRecorder.recordBroadcastMessage).not.toHaveBeenCalled()
   })
 })

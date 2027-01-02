@@ -28,6 +28,7 @@ import type {
   WorkerSendResult,
 } from '../src/lib/whatsapp/worker-protocol'
 import type { BroadcastTemplateQueuePayload } from '../src/lib/whatsapp/broadcast-queue'
+import { recordBroadcastMessage } from '../src/lib/whatsapp/broadcast-message'
 import { normalizeProviderMessageKey } from '../src/lib/whatsapp/message-keys'
 import { resolveTemplateRow } from '../src/lib/whatsapp/template-body'
 import { isMessageTemplate } from '../src/lib/whatsapp/template-row-guard'
@@ -49,6 +50,8 @@ export interface OutboundQueueRow {
   result?: unknown
   error?: string | null
   sent_at?: string | null
+  /** Set by the table; returned by claim_whatsapp_outbound_queue (q.*). */
+  created_at?: string | null
 }
 
 export interface OutboundQueueConsumerDeps {
@@ -66,6 +69,15 @@ export interface OutboundQueueConsumerDeps {
 }
 
 const TERMINAL_ERROR_CODES = new Set(['bad_request', 'unsupported', 'not_configured'])
+
+/**
+ * A row deferred with `not_connected` never consumes an attempt, so a
+ * long disconnect can leave it pending silently. After this age the
+ * worker logs a warning on every deferral (one per retry backoff) so the
+ * stall is visible in worker logs; the UI's force-resume/cancel remains
+ * the operator action.
+ */
+const STALLED_DISCONNECT_ALERT_MS = 15 * 60 * 1000
 
 function formatQueueError(err: unknown): string {
   if (err instanceof WorkerError && err.failure) {
@@ -237,6 +249,53 @@ export class OutboundQueueConsumer {
       'unsupported',
       `Queued ${row.kind} messages are not supported yet in this phase`
     )
+  }
+
+  /**
+   * Persist the sent broadcast template as an outbound `messages` row in
+   * the contact's conversation (Phase 22.4). Best-effort: a failure is
+   * logged and never fails the queue row (the send already happened).
+   */
+  private async recordBroadcastMessageFor(
+    row: OutboundQueueRow,
+    result: WorkerSendResult,
+    request: WorkerSendRequest
+  ): Promise<void> {
+    const broadcastId = this.broadcastIdFor(row)
+    const recipientId = this.recipientIdFor(row)
+    if (!broadcastId || !recipientId) return
+    try {
+      const templateRequest = request.kind === 'template' ? request : null
+      const recorded = await recordBroadcastMessage(this.supabase, {
+        accountId: row.account_id,
+        broadcastId,
+        recipientId,
+        providerMessageId: result.providerMessageId,
+        providerMessageKey:
+          (result.key as Record<string, unknown> | undefined) ?? null,
+        parts: result.parts ?? null,
+        template: templateRequest?.template ?? null,
+        templateName: templateRequest?.templateName ?? '',
+        templateParams: templateRequest?.params ?? [],
+        ...(templateRequest?.messageParams
+          ? { messageParams: templateRequest.messageParams }
+          : {}),
+      })
+      if (!recorded) {
+        this.logger.warn('broadcast message row was not recorded', {
+          rowId: row.id,
+          broadcastId,
+          recipientId,
+        })
+      }
+    } catch (err) {
+      this.logger.warn('recording broadcast message row failed', {
+        rowId: row.id,
+        broadcastId,
+        recipientId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
   }
 
   private retryDelayMs(attempts: number): number {
@@ -525,6 +584,10 @@ export class OutboundQueueConsumer {
           const request = await this.buildRequest(row)
           const result = await this.manager.send(row.account_id, request)
           clearRenewal(row.id)
+          // Record the broadcast message in the contact's conversation
+          // before completing the row so a crash after the send still
+          // leaves the Inbox row behind (deduped by recipient).
+          await this.recordBroadcastMessageFor(row, result, request)
           const completed = await this.complete(row, 'sent', {
             result,
             recipientStatus: 'sent',
@@ -564,12 +627,26 @@ export class OutboundQueueConsumer {
             const delay = this.retryDelayMs(row.attempts)
             const retryAt = new Date(this.now() + delay).toISOString()
             await this.defer(row, message, retryAt)
+            const createdAt =
+              typeof row.created_at === 'string' ? Date.parse(row.created_at) : NaN
+            const ageMs = Number.isFinite(createdAt)
+              ? Math.max(0, this.now() - createdAt)
+              : 0
             this.logger.info('outbound queue row deferred until session connects', {
               rowId: row.id,
               accountId: row.account_id,
               kind: row.kind,
               retryAt,
             })
+            if (ageMs >= STALLED_DISCONNECT_ALERT_MS) {
+              this.logger.warn('outbound queue row stalled while session is disconnected', {
+                rowId: row.id,
+                accountId: row.account_id,
+                kind: row.kind,
+                ageMs,
+                retryAt,
+              })
+            }
           } else if (terminal) {
             const completed = await this.complete(row, 'failed', {
               error: message,

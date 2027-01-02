@@ -8,6 +8,7 @@ let ownedBroadcast: Record<string, unknown> | null = {
   account_id: 'acct-1',
 };
 let ownedRecipientIds: string[] = ['r-1', 'r-2'];
+let ownedRecipientContacts: Record<string, Record<string, unknown>> = {};
 
 const h = vi.hoisted(() => ({
   enqueueBroadcastRecipients: vi.fn(async () => ({
@@ -90,7 +91,10 @@ function makeSupabaseMock() {
           return resolve({
             data: ownedRecipientIds
               .filter((id) => inIds.includes(id))
-              .map((id) => ({ id })),
+              .map((id) => ({
+                id,
+                contact: ownedRecipientContacts[id] ?? null,
+              })),
             error: null,
           });
         }
@@ -140,6 +144,7 @@ beforeEach(() => {
   templateRows = [LOCAL_TEMPLATE];
   ownedBroadcast = { id: 'bc-1', account_id: 'acct-1' };
   ownedRecipientIds = ['r-1', 'r-2'];
+  ownedRecipientContacts = {};
   h.enqueueBroadcastRecipients.mockClear();
   h.sendTemplate.mockClear();
   h.getTransport.mockReset();
@@ -231,6 +236,65 @@ describe('POST /api/whatsapp/broadcast — Baileys queue path', () => {
     });
     expect(res.status).toBe(404);
     expect(h.enqueueBroadcastRecipients).not.toHaveBeenCalled();
+  });
+
+  it('queues a LID-only recipient through its WhatsApp Web JID when no phone is usable', async () => {
+    ownedRecipientIds = ['r-1'];
+    ownedRecipientContacts = {
+      'r-1': {
+        id: 'contact-1',
+        phone: null,
+        wa_jid: null,
+        wa_lid: '1234567890@lid',
+        wa_user_id: null,
+      },
+    };
+    const res = await post({
+      broadcast_id: 'bc-1',
+      template_name: 'promo',
+      template_language: 'en_US',
+      recipients: [{ phone: '', recipient_id: 'r-1', params: ['Ann'] }],
+    });
+    const body = await res.json();
+    expect(res.status).toBe(202);
+    expect(body).toMatchObject({ success: true, queued: 1, failed: 0 });
+    expect(body.results).toEqual([{ phone: '1234567890@lid', status: 'queued' }]);
+    expect(h.enqueueBroadcastRecipients).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        recipients: [
+          expect.objectContaining({
+            recipientRowId: 'r-1',
+            phone: '',
+            target: '1234567890@lid',
+            params: ['Ann'],
+          }),
+        ],
+      }),
+    );
+  });
+
+  it('still fails a recipient with no phone and no WhatsApp address', async () => {
+    ownedRecipientIds = ['r-1'];
+    ownedRecipientContacts = {
+      'r-1': { id: 'contact-1', phone: null, wa_jid: null, wa_lid: null, wa_user_id: null },
+    };
+    const res = await post({
+      broadcast_id: 'bc-1',
+      template_name: 'promo',
+      template_language: 'en_US',
+      recipients: [{ phone: '', recipient_id: 'r-1', params: [] }],
+    });
+    const body = await res.json();
+    expect(res.status).toBe(202);
+    expect(body.failed).toBe(1);
+    expect(body.results).toEqual([
+      { phone: '', status: 'failed', error: expect.any(String) },
+    ]);
+    expect(h.enqueueBroadcastRecipients).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ recipients: [] }),
+    );
   });
 
   it('rejects a recipient_id that does not belong to the broadcast', async () => {

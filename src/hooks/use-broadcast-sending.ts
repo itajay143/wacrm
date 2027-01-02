@@ -80,6 +80,11 @@ const QUEUE_POLL_INTERVAL_MS = 2000;
  * closing no longer strands a campaign.
  */
 const QUEUE_POLL_TIMEOUT_MS = 5 * 60 * 1000;
+/**
+ * Upper bound on enqueue pages (each POST queues at most 5,000 pending
+ * recipients) — 200 pages covers 1,000,000 recipients.
+ */
+const ENQUEUE_MAX_PAGES = 200;
 const QUEUE_POLL_MAX_ERRORS = 5;
 
 function sleep(ms: number) {
@@ -438,7 +443,11 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
       setProgress(30);
       // The queue endpoint is idempotent (one queue row per recipient),
       // so retrying a 429 is safe.
-      let enqueueData: { error?: string; queued?: number } = {};
+      let enqueueData: {
+        error?: string;
+        queued?: number;
+        remaining?: number;
+      } = {};
       for (let attempt = 1; ; attempt++) {
         const res = await fetch(
           `/api/whatsapp/broadcast/${broadcast.id}/queue`,
@@ -460,6 +469,33 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
           throw new Error(enqueueData.error || t('apiRequestFailed'));
         }
         await sleep(retryIn);
+      }
+      // One POST enqueues at most ENQUEUE_MAX_PER_REQUEST pending
+      // recipients; keep paging (the endpoint is idempotent, one queue row
+      // per recipient) until every pending recipient has a queue row.
+      let remaining =
+        typeof enqueueData.remaining === 'number' ? enqueueData.remaining : 0;
+      for (
+        let page = 1;
+        remaining > 0 && page < ENQUEUE_MAX_PAGES;
+        page++
+      ) {
+        const res = await fetch(
+          `/api/whatsapp/broadcast/${broadcast.id}/queue`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(
+              sendMessageParams ? { messageParams: sendMessageParams } : {},
+            ),
+          },
+        );
+        const pageData = await res.json().catch(() => ({}));
+        if (!res.ok) break;
+        const nextRemaining =
+          typeof pageData.remaining === 'number' ? pageData.remaining : 0;
+        if (nextRemaining >= remaining) break;
+        remaining = nextRemaining;
       }
 
       const totalRecipients = contacts.length;

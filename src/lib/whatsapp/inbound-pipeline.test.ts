@@ -10,10 +10,11 @@ const h = vi.hoisted(() => ({
   applyMessageStatus: vi.fn(),
   applyBroadcastRecipientStatus: vi.fn(),
   flagBroadcastReply: vi.fn(),
+  flagBroadcastReplyForRecipient: vi.fn(),
   findExistingContact: vi.fn(),
   state: {
     messageUpsertResult: [{ id: 'msg-1' }] as { id: string }[],
-    lookupMessage: null as { id: string } | null,
+    lookupMessage: null as { id: string; broadcast_recipient_id?: string | null } | null,
     conversation: {
       id: 'conv-1',
       status: 'open',
@@ -55,6 +56,7 @@ vi.mock('./message-status-sync', () => ({
 vi.mock('./broadcast-recipient-webhook', () => ({
   applyBroadcastRecipientStatus: h.applyBroadcastRecipientStatus,
   flagBroadcastReply: h.flagBroadcastReply,
+  flagBroadcastReplyForRecipient: h.flagBroadcastReplyForRecipient,
 }))
 
 import { processInboundEvent, processStatusUpdate } from './inbound-pipeline'
@@ -316,9 +318,34 @@ beforeEach(() => {
   h.applyMessageStatus.mockResolvedValue([])
   h.applyBroadcastRecipientStatus.mockResolvedValue('skipped')
   h.flagBroadcastReply.mockResolvedValue('skipped')
+  h.flagBroadcastReplyForRecipient.mockResolvedValue({ outcome: 'skipped', matched: false })
 })
 
 describe('inbound pipeline: normalized message events', () => {
+  it('attributes a quoted broadcast reply to the quoted recipient instead of the heuristic', async () => {
+    const db = makeDb()
+    h.state.lookupMessage = { id: 'parent-broadcast-msg', broadcast_recipient_id: 'rec-quoted' }
+    h.flagBroadcastReplyForRecipient.mockResolvedValueOnce({ outcome: 'updated', matched: true })
+    await processInboundEvent(
+      db,
+      messageEvent({ replyToProviderMessageId: 'BROADCAST-PART-1' })
+    )
+    expect(h.flagBroadcastReplyForRecipient).toHaveBeenCalledWith(db, 'acc-1', 'rec-quoted')
+    expect(h.flagBroadcastReply).not.toHaveBeenCalled()
+    expect(h.state.upserts[0].row.reply_to_message_id).toBe('parent-broadcast-msg')
+  })
+
+  it('falls back to the reply-window heuristic when the quoted message is not a broadcast row', async () => {
+    const db = makeDb()
+    h.state.lookupMessage = { id: 'parent-normal-msg' }
+    await processInboundEvent(
+      db,
+      messageEvent({ replyToProviderMessageId: 'NORMAL-PARENT' })
+    )
+    expect(h.flagBroadcastReplyForRecipient).not.toHaveBeenCalled()
+    expect(h.flagBroadcastReply).toHaveBeenCalledWith(db, 'acc-1', 'contact-1')
+  })
+
   it('persists a Baileys message with its key and fans out downstream', async () => {
     const db = makeDb()
     await processInboundEvent(db, messageEvent())

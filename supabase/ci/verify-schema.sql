@@ -1047,6 +1047,64 @@ BEGIN
       'messages.template_header_text is missing — migration 093 did not apply';
   END IF;
 
+  -- 095: broadcast messages in the contact's inbox history (columns,
+  -- one-row-per-recipient unique index, same-account link trigger).
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'messages'
+      AND column_name = 'broadcast_id'
+      AND data_type = 'uuid'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'messages'
+      AND column_name = 'broadcast_recipient_id'
+      AND data_type = 'uuid'
+  ) THEN
+    RAISE EXCEPTION
+      'messages.broadcast_id / broadcast_recipient_id missing — migration 095 did not apply';
+  END IF;
+  IF to_regclass('public.idx_messages_broadcast_recipient') IS NULL
+     OR to_regclass('public.idx_messages_broadcast') IS NULL THEN
+    RAISE EXCEPTION
+      'broadcast message indexes missing — migration 095 did not apply';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger
+    WHERE tgname = 'messages_broadcast_same_account'
+      AND tgrelid = 'public.messages'::regclass
+      AND NOT tgisinternal
+  ) THEN
+    RAISE EXCEPTION
+      'messages_broadcast_same_account trigger is missing — migration 095 did not apply';
+  END IF;
+  IF has_function_privilege(
+       'anon',
+       'public.record_broadcast_message(uuid,uuid,uuid,text,jsonb,jsonb,jsonb)',
+       'EXECUTE'
+     )
+     OR has_function_privilege(
+       'authenticated',
+       'public.record_broadcast_message(uuid,uuid,uuid,text,jsonb,jsonb,jsonb)',
+       'EXECUTE'
+     )
+     OR NOT has_function_privilege(
+       'service_role',
+       'public.record_broadcast_message(uuid,uuid,uuid,text,jsonb,jsonb,jsonb)',
+       'EXECUTE'
+     )
+     OR NOT (
+       SELECT prosecdef FROM pg_proc
+       WHERE oid = 'public.record_broadcast_message(uuid,uuid,uuid,text,jsonb,jsonb,jsonb)'::regprocedure
+     )
+     OR NOT EXISTS (
+       SELECT 1 FROM pg_proc
+       WHERE oid = 'public.record_broadcast_message(uuid,uuid,uuid,text,jsonb,jsonb,jsonb)'::regprocedure
+         AND 'search_path=public' = ANY(proconfig)
+     ) THEN
+    RAISE EXCEPTION
+      'record_broadcast_message definer/grant settings are wrong — migration 095';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

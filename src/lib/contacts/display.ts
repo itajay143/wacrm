@@ -10,13 +10,10 @@
  * handles through these helpers so a raw LID/JID never leaks.
  */
 
-import { isBusinessScopedUserId } from '@/lib/whatsapp/wa-identity';
-
 export interface ContactDisplayLike {
   name?: string | null;
   phone?: string | null;
   wa_username?: string | null;
-  wa_user_id?: string | null;
   wa_jid?: string | null;
   wa_lid?: string | null;
 }
@@ -39,15 +36,14 @@ export function cleanContactName(value: string | null | undefined): string | nul
   return trimmed;
 }
 
-/** True when the contact carries any WhatsApp identity (BSUID, username,
- *  phone-number JID or LID) — enough to reach it without a phone number. */
+/** True when the contact carries a WhatsApp username, phone-number JID
+ *  or LID — a WhatsApp Web identity beyond a bare phone number. */
 export function hasWhatsAppIdentity(
   contact: ContactDisplayLike | null | undefined,
 ): boolean {
   if (!contact) return false;
   return Boolean(
-    contact.wa_user_id?.trim() ||
-      contact.wa_username?.trim() ||
+    contact.wa_username?.trim() ||
       contact.wa_jid?.trim() ||
       contact.wa_lid?.trim(),
   );
@@ -55,8 +51,8 @@ export function hasWhatsAppIdentity(
 
 /**
  * What to render where a contact's phone number / handle goes: the
- * phone, then `@username`, then a BSUID, then the caller's translated
- * fallback. Never a raw LID/JID.
+ * phone, then `@username`, then the caller's translated fallback.
+ * Never a raw LID/JID.
  */
 export function contactDisplayHandle(
   contact: ContactDisplayLike | null | undefined,
@@ -67,8 +63,6 @@ export function contactDisplayHandle(
   if (phone && !isRawWhatsAppAddress(phone)) return phone;
   const username = contact.wa_username?.trim().replace(/^@/, '');
   if (username) return `@${username}`;
-  const bsuid = contact.wa_user_id?.trim();
-  if (bsuid && isBusinessScopedUserId(bsuid)) return bsuid;
   return fallback;
 }
 
@@ -83,12 +77,10 @@ export function contactDisplayName(
 ): string {
   if (!contact) return fallback;
   const name = cleanContactName(contact.name);
-  // A stored name equal to the contact's own routing/BSUID identity is a
+  // A stored name equal to the contact's own routing identity is a
   // machine identifier, not a name — fall through to the handle chain.
   const isIdentityValue =
     name != null &&
-    (name === contact.wa_lid?.trim() ||
-      name === contact.wa_jid?.trim() ||
-      name === contact.wa_user_id?.trim());
+    (name === contact.wa_lid?.trim() || name === contact.wa_jid?.trim());
   return (!isIdentityValue ? name : null) ?? contactDisplayHandle(contact, fallback);
 }

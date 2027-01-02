@@ -13,8 +13,6 @@ import {
 
 const identity = {
   phone: '15551230000',
-  waUserId: null,
-  waParentUserId: null,
   waUsername: null,
   name: 'Ada',
 }

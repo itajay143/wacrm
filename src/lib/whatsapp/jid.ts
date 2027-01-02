@@ -206,8 +206,7 @@ export interface ContactJidTarget {
  *   3. stored `wa_lid` (LID JID — the only address a LID-only contact has).
  *
  * Returns null when the contact carries no usable WhatsApp Web address
- * (e.g. a Meta BSUID-only contact that has never been seen on a Baileys
- * session).
+ * (no phone number, JID or LID).
  */
 export function resolveContactSendJid(
   contact:

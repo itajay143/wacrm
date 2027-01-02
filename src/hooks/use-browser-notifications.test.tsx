@@ -59,7 +59,7 @@ function installNotification(state: NotificationState) {
 function setupSupabase(contact: Record<string, unknown> | null = {
   name: '123456789012345@lid',
   wa_username: 'sweta_wa',
-  wa_user_id: null,
+  wa_lid: '123456789012345@lid',
   phone: null,
 }) {
   const supabase = createSupabaseMock({

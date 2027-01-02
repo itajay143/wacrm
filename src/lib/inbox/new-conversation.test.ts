@@ -58,7 +58,7 @@ describe("searchNewConversationContacts", () => {
 
     expect(calls).toContainEqual({
       method: "or",
-      args: ["name.ilike.*555*,phone.ilike.*555*,wa_jid.ilike.*555*,wa_lid.ilike.*555*,wa_username.ilike.*555*,wa_user_id.ilike.*555*"],
+      args: ["name.ilike.*555*,phone.ilike.*555*,wa_jid.ilike.*555*,wa_lid.ilike.*555*,wa_username.ilike.*555*"],
     });
   });
 

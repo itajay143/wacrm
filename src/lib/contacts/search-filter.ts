@@ -46,7 +46,6 @@ export function contactSearchFilter(
     conditions.push(`wa_lid.ilike.*${textPattern}*`);
   }
   conditions.push(`wa_username.ilike.*${textPattern}*`);
-  conditions.push(`wa_user_id.ilike.*${textPattern}*`);
   if (includeEmail) conditions.push(`email.ilike.*${textPattern}*`);
   return conditions.join(',');
 }

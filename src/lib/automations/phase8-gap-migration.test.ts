@@ -25,9 +25,11 @@ function latestFunctionBody(functionName: string): { name: string; body: string 
 describe('Phase 8 gap-fix migration 083', () => {
   it('searches the WhatsApp identity columns in filter_contacts_by_tags', () => {
     const { body } = latestFunctionBody('filter_contacts_by_tags')
-    for (const column of ['wa_username', 'wa_user_id', 'wa_jid', 'wa_lid']) {
+    for (const column of ['wa_username', 'wa_jid', 'wa_lid']) {
       expect(body).toContain(`c.${column} ILIKE`)
     }
+    // Migration 097 dropped the obsolete Meta BSUID column.
+    expect(body).not.toContain('wa_user_id')
   })
 
   it('counts bot sends as replies in the conversation times trigger', () => {

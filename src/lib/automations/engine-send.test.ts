@@ -25,7 +25,6 @@ vi.mock('./admin-client', () => ({
               data: {
                 id: 'ct-1',
                 phone: '15551234567',
-                wa_user_id: null,
                 wa_jid: null,
                 wa_lid: null,
               },

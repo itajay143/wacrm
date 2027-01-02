@@ -458,14 +458,11 @@ describe('sendMessageToConversation — template persistence (#483)', () => {
 });
 
 // ============================================================
-// Send target resolution (phone / WhatsApp Web JID / legacy BSUID)
+// Send target resolution (phone / WhatsApp Web JID / LID)
 //
-// WhatsApp Web addresses contacts by phone number or JID/LID. A legacy
-// Meta BSUID is not an addressable target any more: a BSUID-only contact
-// fails with a clear 400 until the data migration resolves it.
+// WhatsApp Web addresses contacts by phone number or JID/LID. A
+// contact with no usable address fails with a clear 400.
 // ============================================================
-
-const BSUID = 'US.13491208655302741918';
 
 describe('sendMessageToConversation — recipient resolution', () => {
   it('sends to the phone number when the contact has one', async () => {
@@ -476,7 +473,6 @@ describe('sendMessageToConversation — recipient resolution', () => {
       sendPathDb([], captured, {
         id: 'ct-1',
         phone: '+15551234567',
-        wa_user_id: BSUID,
       }),
       'acct-1',
       { conversationId: 'cv-1', messageType: 'text', contentText: 'hi' }
@@ -495,7 +491,6 @@ describe('sendMessageToConversation — recipient resolution', () => {
       sendPathDb([], captured, {
         id: 'ct-1',
         phone: '',
-        wa_user_id: BSUID,
         wa_jid: '15551234567@s.whatsapp.net',
       }),
       'acct-1',
@@ -526,15 +521,18 @@ describe('sendMessageToConversation — recipient resolution', () => {
     );
   });
 
-  it('400s for a BSUID-only contact with no phone or WhatsApp Web address', async () => {
+  it('does not treat a legacy BSUID-shaped phone value as a WhatsApp Web address', async () => {
     const captured: CapturedWrites = {};
     await expect(
       sendMessageToConversation(
-        sendPathDb([], captured, { id: 'ct-1', phone: '', wa_user_id: BSUID }),
+        sendPathDb([], captured, {
+          id: 'ct-1',
+          phone: 'US.13491208655302741918',
+        }),
         'acct-1',
         { conversationId: 'cv-1', messageType: 'text', contentText: 'hi' }
       )
-    ).rejects.toThrow(/no phone number or WhatsApp address/);
+    ).rejects.toThrow(/Invalid phone number format/);
   });
 
   it('400s when the contact has neither a usable phone nor a JID', async () => {

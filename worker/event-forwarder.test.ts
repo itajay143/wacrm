@@ -21,7 +21,7 @@ function event(id: string): NormalizedInboundEvent {
     timestamp: 1_700_000_000,
     rawType: 'text',
     contentType: 'text',
-    identity: { phone: '15551230000', waUserId: null, waParentUserId: null, waUsername: null, name: 'A' },
+    identity: { phone: '15551230000', waUsername: null, name: 'A' },
     contentText: 'hi',
     mediaUrl: null,
     mediaType: null,

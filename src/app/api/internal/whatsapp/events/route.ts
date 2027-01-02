@@ -80,13 +80,7 @@ function validateIdentity(value: Record<string, unknown>): string | null {
   if (value.name !== undefined && typeof value.name !== 'string') {
     return 'identity.name must be a string'
   }
-  for (const field of [
-    'waUserId',
-    'waParentUserId',
-    'waUsername',
-    'jid',
-    'lid',
-  ] as const) {
+  for (const field of ['waUsername', 'jid', 'lid'] as const) {
     if (!isOptionalStringOrNull(value[field])) {
       return `identity.${field} must be a string or null`
     }

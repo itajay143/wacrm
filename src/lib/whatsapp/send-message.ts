@@ -246,8 +246,8 @@ export async function sendMessageToConversation(
   const contact = conversation.contact;
 
   // A contact is addressable by phone number or by WhatsApp Web JID/LID
-  // (migration 081). Contacts that only carry a BSUID and no phone/JID
-  // have no WhatsApp Web address and fail with a clear error.
+  // (migration 081). A contact with none of those has no WhatsApp Web
+  // address and fails with a clear error.
   const resolvedTarget = resolveContactSendTarget(contact);
   if (!resolvedTarget) {
     throw new SendMessageError(

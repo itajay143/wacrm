@@ -6,8 +6,13 @@ import {
   type SessionHealthRow,
 } from '@/lib/health/whatsapp-health'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
+import { getContactIdentityHealth } from '@/lib/contacts/identity'
 
 const CACHE_HEADERS = { 'Cache-Control': 'private, max-age=300' }
+
+function withContactIdentityHealth<T extends object>(health: T) {
+  return { ...health, contactIdentity: getContactIdentityHealth() }
+}
 
 const SESSION_HEALTH_COLUMNS =
   'status, phone_e164, push_name, me_jid, last_connected_at, last_disconnect_code, last_error, reconnect_attempts'
@@ -16,8 +21,9 @@ const SESSION_HEALTH_COLUMNS =
  * GET /api/whatsapp/health
  *
  * Dashboard health chip: reports the WhatsApp Web session state from
- * `whatsapp_sessions` (worker-owned). Never returns credentials or auth
- * keys.
+ * `whatsapp_sessions` (worker-owned) plus the per-process contact
+ * identity resolution counters (alias-table fallbacks and failed
+ * auto-merges, LIM-022/LIM-023). Never returns credentials or auth keys.
  */
 export async function GET() {
   try {
@@ -37,7 +43,7 @@ export async function GET() {
 
     if (!config) {
       return NextResponse.json(
-        baileysHealthFromRow(null),
+        withContactIdentityHealth(baileysHealthFromRow(null)),
         { headers: CACHE_HEADERS }
       )
     }
@@ -49,7 +55,9 @@ export async function GET() {
       .maybeSingle()
 
     return NextResponse.json(
-      baileysHealthFromRow((session ?? null) as SessionHealthRow | null),
+      withContactIdentityHealth(
+        baileysHealthFromRow((session ?? null) as SessionHealthRow | null)
+      ),
       { headers: CACHE_HEADERS }
     )
   } catch (error) {

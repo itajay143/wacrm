@@ -57,7 +57,6 @@ interface RunRow {
     name: string | null;
     phone: string;
     wa_username?: string | null;
-    wa_user_id?: string | null;
     wa_jid?: string | null;
     wa_lid?: string | null;
   } | null;

@@ -159,8 +159,8 @@ export async function processStatusUpdate(
  * `conversation.created` when the thread is first opened.
  *
  * Shared by message and reaction events. Returns null when the delivery
- * carries neither a phone number nor a BSUID (nothing to key a contact
- * on), or when a DB write failed.
+ * carries neither a phone number nor a WhatsApp Web JID/LID (nothing to
+ * key a contact on), or when a DB write failed.
  */
 async function resolveThread(
   db: SupabaseClient,
@@ -173,14 +173,13 @@ async function resolveThread(
     timestamp: number
   }
 ): Promise<ResolvedThread | null> {
-  // Phone number OR business-scoped user ID — WhatsApp sends only the
-  // latter for a sender who has adopted a WhatsApp username (#519).
+  // Phone number, phone-number JID or LID — at least one is required.
   if (!hasUsableIdentity(args.identity)) {
-    // Neither key present. Creating a row anyway would mean an
-    // unreachable contact that can never be matched again, so drop the
-    // delivery loudly instead of silently accumulating them.
+    // No key present. Creating a row anyway would mean an unreachable
+    // contact that can never be matched again, so drop the delivery
+    // loudly instead of silently accumulating them.
     console.error(
-      '[webhook] inbound message carries neither a phone number nor a BSUID nor a JID; skipping:',
+      '[webhook] inbound message carries neither a phone number nor a JID/LID; skipping:',
       args.providerMessageId
     )
     return null
@@ -709,7 +708,7 @@ function contactIdentityPatch(
   const patch: Record<string, unknown> = {}
 
   // Only ever from a label WhatsApp actually supplied. `identityDisplayName`
-  // falls back to the phone number / BSUID, which is the right choice
+  // falls back to the phone number / username, which is the right choice
   // for a brand-new row but would clobber an agent's hand-edited name
   // on every inbound message from a contact with no WhatsApp profile
   // name.
@@ -718,15 +717,6 @@ function contactIdentityPatch(
     patch.name = name
   }
 
-  if (identity.waUserId && !String(existing.wa_user_id ?? '').trim()) {
-    patch.wa_user_id = identity.waUserId
-  }
-  if (
-    identity.waParentUserId &&
-    !String(existing.wa_parent_user_id ?? '').trim()
-  ) {
-    patch.wa_parent_user_id = identity.waParentUserId
-  }
   if (identity.waUsername && identity.waUsername !== existing.wa_username) {
     patch.wa_username = identity.waUsername
   }
@@ -835,10 +825,9 @@ async function findOrCreateContact(
   // has a single "user who created" it — we attribute to the
   // WhatsApp config owner as a stable default).
   //
-  // `phone` stays NOT NULL in the schema, so a BSUID-only sender is
+  // `phone` stays NOT NULL in the schema, so a LID-only sender is
   // stored with '' — which migration 022's partial unique index
-  // tolerates, and migration 040's BSUID index is what keeps them
-  // unique instead.
+  // tolerates; migrations 081's JID/LID indexes keep those unique.
   const { data: newContact, error: createError } = await db
     .from('contacts')
     .insert({
@@ -846,8 +835,6 @@ async function findOrCreateContact(
       user_id: configOwnerUserId,
       phone: identity.phone,
       name: identityDisplayName(identity),
-      wa_user_id: identity.waUserId,
-      wa_parent_user_id: identity.waParentUserId,
       wa_username: identity.waUsername,
       ...(identity.jid ? { wa_jid: identity.jid } : {}),
       ...(identity.lid ? { wa_lid: identity.lid } : {}),
@@ -858,9 +845,8 @@ async function findOrCreateContact(
   if (createError) {
     // Lost a race: a concurrent inbound delivery (or another path)
     // created this contact between our lookup and insert, and a unique
-    // index (022's phone, 040's BSUID, 081's JID/LID) rejected the
-    // duplicate. Re-resolve the existing row(s) instead of dropping the
-    // message.
+    // index (022's phone, 081's JID/LID) rejected the duplicate.
+    // Re-resolve the existing row(s) instead of dropping the message.
     if (isUniqueViolation(createError)) {
       const racedMatches = await findMatchingContacts(
         db,

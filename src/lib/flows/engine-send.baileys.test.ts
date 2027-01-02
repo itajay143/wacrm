@@ -15,7 +15,6 @@ const h = vi.hoisted(() => ({
   contact: {
     id: 'ct-1',
     phone: '',
-    wa_user_id: null,
     wa_jid: null,
     wa_lid: '123456789012345@lid',
   } as Record<string, unknown>,
@@ -101,7 +100,6 @@ beforeEach(() => {
   h.contact = {
     id: 'ct-1',
     phone: '',
-    wa_user_id: null,
     wa_jid: null,
     wa_lid: '123456789012345@lid',
   };

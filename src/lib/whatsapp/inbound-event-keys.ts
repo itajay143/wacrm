@@ -29,7 +29,6 @@ function chatIdentityForEvent(event: NormalizedInboundEvent): string {
     trimmed(identity.lid) ||
     trimmed(identity.jid) ||
     trimmed(event.providerMessageKey?.remoteJid) ||
-    trimmed(event.identity.waUserId) ||
     event.providerMessageId
   return `${event.accountId}:${chat}`
 }

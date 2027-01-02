@@ -48,8 +48,6 @@ describe('normalizeBaileysMessage — text', () => {
       timestamp: 1699999900,
       identity: {
         phone: '15551230000',
-        waUserId: null,
-        waParentUserId: null,
         waUsername: null,
         name: 'Ada',
         jid: PN,
@@ -152,8 +150,6 @@ describe('normalizeBaileysMessage — identity (JID / LID)', () => {
     )
     expect(event?.identity).toEqual({
       phone: '15551230000',
-      waUserId: null,
-      waParentUserId: null,
       waUsername: null,
       name: 'Lid Person',
       jid: PN,

@@ -1,30 +1,18 @@
 /**
- * Sender identity on an inbound WhatsApp webhook (issue #519).
+ * Sender identity for inbound WhatsApp Web (Baileys) messages.
  *
- * Until 2026 a customer was always a phone number: `messages[].from`
- * and `contacts[].wa_id`. With WhatsApp usernames, Meta assigns every
- * user a **business-scoped user ID** (BSUID) — an id that is unique to
- * one business portfolio — and once a user adopts a username and the
- * business has no recent interaction history with them, Meta **omits
- * the phone number entirely**:
+ * A WhatsApp Web chat is addressed either by a phone-number JID
+ * (`<digits>@s.whatsapp.net`) or by a privacy LID (`<digits>@lid`); the
+ * message key may also carry the *other* address (`remoteJidAlt` /
+ * `participantAlt`: the PN when the chat is a LID, or the LID when it
+ * is a PN). Both are captured so the contact can be keyed by either and
+ * backfilled with the other the moment WhatsApp discloses it. A profile
+ * username (`wa_username`) is display/search metadata only — usernames
+ * are user-changeable and must never key a contact.
  *
- *   contacts: [{ profile: { name, username }, user_id, parent_user_id }]
- *   messages: [{ from_user_id, from_parent_user_id, id, ... }]
- *
- * `wa_id` and `from` are simply absent. Keying a contact on the phone
- * alone therefore resolved to the empty string for those senders, and
- * because the account-wide unique index is partial
- * (`WHERE phone_normalized <> ''`) nothing stopped a fresh contact —
- * and a fresh conversation — being created for *every single inbound
- * message* from that person.
- *
- * A BSUID is stable per (user, business portfolio), so it is the
- * better key when present. Phone stays the fallback, and the inbound
- * pipeline backfills the BSUID onto an already-known phone contact the
- * first time WhatsApp sends one — which keeps a customer's history in
- * one place.
- *
- * Docs: https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids/
+ * Legacy Meta BSUIDs are not part of this model: the Cloud API is gone
+ * (migration 094) and a BSUID is not an addressable target on WhatsApp
+ * Web (migration 097 removed the columns and alias kind).
  */
 
 import {
@@ -41,126 +29,42 @@ import {
   type ContactJidTarget,
 } from './jid'
 
-/** The `contacts[]` entry Meta pairs with an inbound message. */
-export interface WaContactPayload {
-  profile?: { name?: string; username?: string }
-  /** Phone number. Absent for a username-only sender. */
-  wa_id?: string
-  /** BSUID, e.g. "US.13491208655302741918". */
-  user_id?: string
-  /** Portfolio-level BSUID, e.g. "US.ENT.11815799212886844830". */
-  parent_user_id?: string
-}
-
-/** The identity fields on a `messages[]` entry. */
-export interface WaMessageIdentityPayload {
-  /** Phone number. Absent for a username-only sender. */
-  from?: string
-  from_user_id?: string
-  from_parent_user_id?: string
-}
-
 export interface WaIdentity {
-  /** Digits-only phone, or `''` when Meta withheld it. */
+  /** Digits-only phone, or `''` when the delivery carried only a LID. */
   phone: string
-  /** Business-scoped user id, or null. */
-  waUserId: string | null
-  /** Portfolio-level BSUID, or null. */
-  waParentUserId: string | null
   /** WhatsApp username (no `@`), or null. */
   waUsername: string | null
   /** Profile display name, or `''`. */
   name: string
   /** WhatsApp Web phone-number JID (`<digits>@s.whatsapp.net`), when known.
-   *  Only set by the Baileys identity resolver (Meta payloads leave it
-   *  absent). Stored on `contacts.wa_jid` (migration 081). */
+   *  Stored on `contacts.wa_jid` (migration 081). */
   jid?: string | null
   /** WhatsApp Web LID JID (`<digits>@lid`), when known. Stored on
    *  `contacts.wa_lid` (migration 081). */
   lid?: string | null
 }
 
-/**
- * BSUIDs are `COUNTRY.digits` or `COUNTRY.ENT.digits`. The only
- * property we rely on elsewhere is that they contain a `.` and a phone
- * number never does — see `isBusinessScopedUserId`.
- */
-const BSUID_PATTERN = /^[A-Za-z]{2}\.(?:ENT\.)?[A-Za-z0-9]{4,}$/
-
-/**
- * True for a BSUID / parent BSUID, false for anything phone-shaped.
- *
- * The send path uses this to choose Meta's `recipient` field over `to`,
- * so it must never mistake a phone number for a BSUID. It can't: a
- * sanitized phone number is digits only, and every BSUID carries a
- * two-letter prefix and a dot.
- */
-export function isBusinessScopedUserId(value: string | null | undefined): boolean {
-  return !!value && BSUID_PATTERN.test(value.trim())
-}
-
-/** Drop a leading `@` if Meta ever starts sending one. */
+/** Drop a leading `@` if WhatsApp ever sends one. */
 function cleanUsername(value: string | undefined): string | null {
   const trimmed = value?.trim().replace(/^@/, '')
   return trimmed ? trimmed : null
 }
 
-function cleanBsuid(value: string | undefined): string | null {
-  const trimmed = value?.trim()
-  if (!trimmed) return null
-  // Refuse anything that doesn't look like a BSUID rather than storing
-  // it — a bad value in `wa_user_id` becomes a permanent wrong contact
-  // key, and the phone fallback is still available.
-  return isBusinessScopedUserId(trimmed) ? trimmed : null
-}
-
 /**
- * Collapse a message + its paired `contacts[]` entry into one identity.
- *
- * Both objects carry the same person under different field names; the
- * message-level fields (`from`, `from_user_id`) win when the two
- * disagree, since those describe the delivery we're processing.
- */
-export function resolveInboundIdentity(
-  message: WaMessageIdentityPayload,
-  contact?: WaContactPayload
-): WaIdentity {
-  return {
-    phone: normalizePhone(message.from ?? contact?.wa_id ?? ''),
-    waUserId: cleanBsuid(message.from_user_id) ?? cleanBsuid(contact?.user_id),
-    waParentUserId:
-      cleanBsuid(message.from_parent_user_id) ??
-      cleanBsuid(contact?.parent_user_id),
-    waUsername: cleanUsername(contact?.profile?.username),
-    name: contact?.profile?.name?.trim() ?? '',
-  }
-}
-
-/**
- * False when Meta gave us neither a phone nor a BSUID — there is no key
- * to find or create a contact under, so the delivery has to be dropped
- * rather than turned into an anonymous row.
+ * False when the delivery carries neither a phone number nor a JID/LID —
+ * there is no key to find or create a contact under, so the delivery is
+ * dropped rather than turned into an anonymous row.
  */
 export function hasUsableIdentity(identity: WaIdentity): boolean {
-  return (
-    !!identity.phone ||
-    !!identity.waUserId ||
-    !!identity.jid ||
-    !!identity.lid
-  )
+  return !!identity.phone || !!identity.jid || !!identity.lid
 }
 
 /**
  * Resolve the sender identity of a WhatsApp Web (Baileys) message or
  * reaction.
  *
- * Baileys chats are addressed either by phone-number JID or by LID; the
- * message key may also carry the *other* address (`remoteJidAlt` /
- * `participantAlt`: the PN when the chat is a LID, or the LID when it
- * is a PN). Both are captured so the contact can be keyed by either and
- * backfilled with the other the moment WhatsApp discloses it. In a
- * group the sender is `participant`; groups themselves are filtered out
- * upstream (`isIgnoredInboundChatJid`).
+ * In a group the sender is `participant`; groups themselves are
+ * filtered out upstream (`isIgnoredInboundChatJid`).
  */
 export interface BaileysIdentityInput {
   remoteJid?: string | null
@@ -207,8 +111,6 @@ export function resolveBaileysIdentity(input: BaileysIdentityInput): WaIdentity 
 
   return {
     phone,
-    waUserId: null,
-    waParentUserId: null,
     waUsername: cleanUsername(input.username ?? undefined),
     name: input.pushName?.trim() ?? '',
     jid,
@@ -219,15 +121,14 @@ export function resolveBaileysIdentity(input: BaileysIdentityInput): WaIdentity 
 /**
  * Best available label for a contact row's `name`, which is what the
  * inbox and contact list render. Prefers the profile name, then the
- * username, then the phone, and only falls back to the BSUID — an
- * opaque string, but better than a blank row. Raw WhatsApp Web
- * addresses (LID / JID) are never stored or shown as a name.
+ * username, then the phone. Raw WhatsApp Web addresses (LID / JID) are
+ * never stored or shown as a name.
  */
 export function identityDisplayName(identity: WaIdentity): string {
   if (identity.name) return identity.name
   if (identity.waUsername) return identity.waUsername
   if (identity.phone) return identity.phone
-  return identity.waUserId ?? ''
+  return ''
 }
 
 const PHONE_CHARACTERS_ONLY = /^[+\d\s().-]+$/
@@ -236,7 +137,6 @@ export function isPlaceholderContactName(contact: {
   name?: string | null
   phone?: string | null
   wa_username?: string | null
-  wa_user_id?: string | null
   wa_jid?: string | null
   wa_lid?: string | null
 }): boolean {
@@ -244,7 +144,6 @@ export function isPlaceholderContactName(contact: {
   if (!name) return true
   if (
     name === contact.wa_username ||
-    name === contact.wa_user_id ||
     name === contact.wa_jid ||
     name === contact.wa_lid
   ) {
@@ -257,23 +156,19 @@ export function isPlaceholderContactName(contact: {
 /**
  * What to render where a contact's phone number goes.
  *
- * A contact Meta only ever identified by BSUID has `phone = ''`, which
- * left the inbox's phone row and the contact detail's phone field
- * rendering as a blank line. Falls back to `@username`, then to the
- * BSUID itself, so the row always says something true about how to
- * recognise this person. WhatsApp Web LID/JID routing addresses are
- * never returned — callers show their own translated fallback instead.
+ * A LID-only contact has `phone = ''`, so the inbox's phone row and the
+ * contact detail's phone field fall back to `@username` when WhatsApp
+ * supplied one. WhatsApp Web LID/JID routing addresses are never
+ * returned — callers show their own translated fallback instead.
  */
 export function contactHandle(contact: {
   phone?: string | null
   wa_username?: string | null
-  wa_user_id?: string | null
   wa_jid?: string | null
   wa_lid?: string | null
 }): string {
   if (contact.phone?.trim()) return contact.phone
   if (contact.wa_username?.trim()) return `@${contact.wa_username.trim()}`
-  if (contact.wa_user_id?.trim()) return contact.wa_user_id.trim()
   return ''
 }
 
@@ -291,14 +186,9 @@ export interface WaSendTarget {
  * automations, reactions) used to demand a valid phone number and throw
  * otherwise, which made a LID-only customer unanswerable. Phone stays
  * preferred, then the stored WhatsApp Web JID/LID (migration 081).
- *
- * A BSUID (`wa_user_id`) is not an addressable target on WhatsApp Web:
- * a contact that only has a BSUID and no phone/JID returns null until
- * it is resolved by phone, JID or LID.
  */
 export function resolveContactSendTarget(contact: {
   phone?: string | null
-  wa_user_id?: string | null
   wa_jid?: string | null
   wa_lid?: string | null
 } | null | undefined): WaSendTarget | null {
@@ -316,13 +206,11 @@ export function resolveContactSendTarget(contact: {
 /**
  * Resolve a contact to the WhatsApp Web JID a Baileys session should
  * send to (stored `wa_jid` → phone → stored `wa_lid`). Null when the
- * contact has no address a Baileys session can use (e.g. a BSUID-only
- * Meta contact).
+ * contact has no address a Baileys session can use.
  */
 export function resolveBaileysSendTarget(
   contact: {
     phone?: string | null
-    wa_user_id?: string | null
     wa_jid?: string | null
     wa_lid?: string | null
   } | null | undefined

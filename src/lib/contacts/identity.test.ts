@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import {
@@ -11,6 +11,7 @@ import {
   findContactByPhoneIdentity,
   findMatchingContacts,
   findPhoneIdentityMatch,
+  getContactIdentityHealth,
   identitiesFromContact,
   identitiesFromWaIdentity,
   lookupContactIdByIdentity,
@@ -21,6 +22,7 @@ import {
   recordLidMapping,
   recordLidMappingFromIdentity,
   registerContactIdentities,
+  resetContactIdentityHealth,
   searchContactIdsByIdentity,
 } from './identity';
 import { normalizePhone } from '@/lib/whatsapp/phone-utils';
@@ -80,15 +82,23 @@ function makeDb(options: FakeOptions = {}) {
     let upsertRows: Row[] = [];
     let ilikeValue: [string, string] | null = null;
     let limitCount: number | null = null;
+    let orderBy: { col: string; ascending: boolean } | null = null;
 
     const runSelect = () => {
       let matched = rows.filter((r) => matches(r, filters));
       if (ilikeValue) {
         const [col, pattern] = ilikeValue;
-        const needle = pattern.replace(/%/g, '').toLowerCase();
+        const needle = pattern.replace(/%/g, '').replace(/\\(.)/g, '$1').toLowerCase();
         matched = matched.filter((r) =>
           String(r[col] ?? '').toLowerCase().includes(needle)
         );
+      }
+      if (orderBy) {
+        const { col, ascending } = orderBy;
+        matched = [...matched].sort((a, b) => {
+          const cmp = String(a[col] ?? '').localeCompare(String(b[col] ?? ''));
+          return ascending ? cmp : -cmp;
+        });
       }
       if (limitCount !== null) matched = matched.slice(0, limitCount);
       return matched.map((r) => ({ ...r }));
@@ -109,10 +119,17 @@ function makeDb(options: FakeOptions = {}) {
       },
       ilike: (col: string, pattern: string) => {
         ilikeValue = [col, pattern];
+        queries.push({ table, filters, method: 'ilike', args: [col, pattern] });
+        return b;
+      },
+      order: (col: string, opts?: { ascending?: boolean }) => {
+        orderBy = { col, ascending: opts?.ascending !== false };
+        queries.push({ table, filters, method: 'order', args: [col, opts] });
         return b;
       },
       limit: (n: number) => {
         limitCount = n;
+        queries.push({ table, filters, method: 'limit', args: [n] });
         return b;
       },
       maybeSingle: async () => {
@@ -178,10 +195,9 @@ describe('canonicalContactIdentity', () => {
     expect(canonicalContactIdentity('phone', null)).toBeNull();
   });
 
-  it('accepts only BSUID-shaped values for bsuid', () => {
-    expect(canonicalContactIdentity('bsuid', ` ${BSUID} `)).toBe(BSUID);
-    expect(canonicalContactIdentity('bsuid', '15551230000')).toBeNull();
-    expect(canonicalContactIdentity('bsuid', 'garbage')).toBeNull();
+  it('returns null for the removed bsuid namespace', () => {
+    expect(canonicalContactIdentity('bsuid' as never, ` ${BSUID} `)).toBeNull();
+    expect(canonicalContactIdentity('bsuid' as never, 'garbage')).toBeNull();
   });
 
   it('canonicalizes PN JIDs and folds legacy @c.us / device suffixes', () => {
@@ -212,13 +228,11 @@ describe('identitiesFromContact / identitiesFromWaIdentity', () => {
   it('collects every stored identifier in lookup priority order', () => {
     expect(
       identitiesFromContact({
-        wa_user_id: BSUID,
         wa_jid: PN,
         phone: '+1 (555) 123-0000',
         wa_lid: LID,
       })
     ).toEqual([
-      { kind: 'bsuid', value: BSUID },
       { kind: 'jid', value: PN },
       { kind: 'phone', value: '15551230000' },
       { kind: 'lid', value: LID },
@@ -243,8 +257,6 @@ describe('identitiesFromContact / identitiesFromWaIdentity', () => {
     expect(
       identitiesFromWaIdentity({
         phone: '',
-        waUserId: null,
-        waParentUserId: null,
         waUsername: null,
         name: 'Ada',
         jid: null,
@@ -254,15 +266,12 @@ describe('identitiesFromContact / identitiesFromWaIdentity', () => {
     expect(
       identitiesFromWaIdentity({
         phone: '15551230000',
-        waUserId: BSUID,
-        waParentUserId: null,
         waUsername: null,
         name: '',
         jid: PN,
         lid: LID,
       })
     ).toEqual([
-      { kind: 'bsuid', value: BSUID },
       { kind: 'jid', value: PN },
       { kind: 'phone', value: '15551230000' },
       { kind: 'lid', value: LID },
@@ -328,7 +337,7 @@ describe('alias lookup and matching', () => {
     const { db } = makeDb({
       contacts: [
         { id: 'c-alias', account_id: 'acc', phone: '+15559990000', wa_lid: null },
-        { id: 'c-legacy', account_id: 'acc', phone: '', wa_user_id: BSUID },
+        { id: 'c-legacy', account_id: 'acc', phone: '', wa_jid: PN },
       ],
       identities: [
         { account_id: 'acc', contact_id: 'c-alias', kind: 'lid', value: LID },
@@ -338,7 +347,7 @@ describe('alias lookup and matching', () => {
       findContactByIdentity(db, 'acc', { kind: 'lid', value: LID })
     ).resolves.toMatchObject({ id: 'c-alias' });
     await expect(
-      findContactByIdentity(db, 'acc', { kind: 'bsuid', value: BSUID })
+      findContactByIdentity(db, 'acc', { kind: 'jid', value: PN })
     ).resolves.toMatchObject({ id: 'c-legacy' });
   });
 
@@ -407,14 +416,29 @@ describe('alias lookup and matching', () => {
     expect(queries.filter((q) => q.table === 'contact_identities')).toHaveLength(0);
   });
 
-  it('survives an unavailable alias table and still resolves legacy columns', async () => {
+  it('survives an unavailable alias table, resolves legacy columns and counts the failure', async () => {
+    resetContactIdentityHealth();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { db } = makeDb({
-      contacts: [{ id: 'c-legacy', account_id: 'acc', phone: '', wa_user_id: BSUID }],
+      contacts: [{ id: 'c-legacy', account_id: 'acc', phone: '', wa_jid: PN }],
       failTables: ['contact_identities'],
     });
     await expect(
-      findMatchingContacts(db, 'acc', [{ kind: 'bsuid', value: BSUID }])
+      findMatchingContacts(db, 'acc', [{ kind: 'jid', value: PN }])
     ).resolves.toMatchObject([{ id: 'c-legacy' }]);
+    const health = getContactIdentityHealth();
+    expect(health.aliasTableFailures).toBeGreaterThanOrEqual(1);
+    expect(health.failedOperations).toContain('lookup');
+    expect(health.lastFailure).toMatchObject({ operation: 'lookup' });
+    expect(warn).toHaveBeenCalledTimes(1);
+    // Further failures keep counting but do not re-log the same operation.
+    await findMatchingContacts(db, 'acc', [{ kind: 'jid', value: PN }]);
+    expect(getContactIdentityHealth().aliasTableFailures).toBeGreaterThan(
+      health.aliasTableFailures
+    );
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+    resetContactIdentityHealth();
   });
 });
 
@@ -429,7 +453,7 @@ describe('registerContactIdentities', () => {
       { kind: 'phone', value: '+1 (555) 123-0000' },
       { kind: 'phone', value: '15551230000' },
       { kind: 'lid', value: LID },
-      { kind: 'bsuid', value: 'garbage' },
+      { kind: 'jid', value: 'garbage' },
     ]);
     expect(upserts).toHaveLength(1);
     expect(upserts[0].rows).toEqual([
@@ -453,6 +477,31 @@ describe('registerContactIdentities', () => {
         { kind: 'phone', value: '15551230000' },
       ])
     ).resolves.toBeUndefined();
+  });
+
+  it('converges after an alias-table failure: the next registration lands and lookups use it', async () => {
+    resetContactIdentityHealth();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const broken = makeDb({ failTables: ['contact_identities'] });
+      await registerContactIdentities(broken.db, 'acc', 'c-1', [
+        { kind: 'lid', value: LID },
+      ]);
+      expect(getContactIdentityHealth().aliasTableFailures).toBe(1);
+
+      const healthy = makeDb({
+        contacts: [{ id: 'c-1', account_id: 'acc', phone: '', wa_lid: null }],
+      });
+      await registerContactIdentities(healthy.db, 'acc', 'c-1', [
+        { kind: 'lid', value: LID },
+      ]);
+      await expect(
+        lookupContactIdByIdentity(healthy.db, 'acc', { kind: 'lid', value: LID })
+      ).resolves.toBe('c-1');
+    } finally {
+      warn.mockRestore();
+      resetContactIdentityHealth();
+    }
   });
 });
 
@@ -504,15 +553,12 @@ describe('LID mappings', () => {
     });
     const enriched = await enrichIdentityWithLidMapping(db, 'acc', {
       phone: '',
-      waUserId: null,
-      waParentUserId: null,
       waUsername: null,
       name: 'Ada',
       jid: null,
       lid: LID,
     });
     expect(enriched).toMatchObject({ phone: '15551230000', jid: PN, lid: LID });
-    expect(enriched.waUserId).toBeNull();
   });
 
   it('enriches a PN-only identity with the mapped LID', async () => {
@@ -523,8 +569,6 @@ describe('LID mappings', () => {
     });
     const enriched = await enrichIdentityWithLidMapping(db, 'acc', {
       phone: '15551230000',
-      waUserId: null,
-      waParentUserId: null,
       waUsername: null,
       name: 'Ada',
       jid: PN,
@@ -537,8 +581,6 @@ describe('LID mappings', () => {
     const { db } = makeDb({ failTables: ['contact_lid_mappings'] });
     const identity = {
       phone: '',
-      waUserId: null,
-      waParentUserId: null,
       waUsername: null,
       name: 'Ada',
       jid: null,
@@ -615,8 +657,38 @@ describe('merge helpers', () => {
     });
   });
 
-  it('reports a failed merge without throwing', async () => {
-    const { db } = makeDb({
+  it('retries a failed merge once and succeeds when the retry lands', async () => {
+    resetContactIdentityHealth();
+    let attempts = 0;
+    const { db, rpcCalls } = makeDb({
+      contacts: [
+        { id: 'c-old', account_id: 'acc', created_at: OLD },
+        { id: 'c-new', account_id: 'acc', created_at: NEW },
+      ],
+      rpc: (name, args) => {
+        if (name !== 'merge_contacts') return { data: null };
+        attempts += 1;
+        if (attempts === 1) return { error: { message: 'lock timeout' } };
+        return { data: { merged: true, ...args } };
+      },
+    });
+    const result = await mergeMatchedContacts(db, 'acc', [
+      { id: 'c-new', created_at: NEW },
+      { id: 'c-old', created_at: OLD },
+    ]);
+    expect(result).toMatchObject({ merged: 1, failed: false });
+    expect(result.survivor.id).toBe('c-old');
+    expect(rpcCalls).toHaveLength(2);
+    const health = getContactIdentityHealth();
+    expect(health.mergeFailures).toBe(0);
+    expect(health.mergesSucceeded).toBe(1);
+    resetContactIdentityHealth();
+  });
+
+  it('fails open to the survivor after a retry and counts the failure', async () => {
+    resetContactIdentityHealth();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { db, rpcCalls } = makeDb({
       rpc: () => ({ error: { message: 'boom' } }),
     });
     const result = await mergeMatchedContacts(db, 'acc', [
@@ -628,6 +700,14 @@ describe('merge helpers', () => {
       failed: true,
       survivor: { id: 'c-old' },
     });
+    // One immediate retry, then fail open leaving the duplicate in place.
+    expect(rpcCalls).toHaveLength(2);
+    const health = getContactIdentityHealth();
+    expect(health.mergeFailures).toBe(1);
+    expect(health.lastFailure).toMatchObject({ operation: 'merge', message: 'boom' });
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+    resetContactIdentityHealth();
   });
 });
 
@@ -687,11 +767,76 @@ describe('alias-aware search helpers', () => {
     );
   });
 
-  it('returns [] when the alias table is unavailable', async () => {
+  it('returns every distinct alias-matched contact ordered by id', async () => {
+    const id1 = 'c0000000-0000-4000-8000-000000000001';
+    const id2 = 'c0000000-0000-4000-8000-000000000002';
+    const id3 = 'c0000000-0000-4000-8000-000000000003';
+    const { db } = makeDb({
+      identities: [
+        { account_id: 'acc', contact_id: id3, kind: 'phone', value: '15551230000' },
+        { account_id: 'acc', contact_id: id1, kind: 'phone', value: '15551230000' },
+        // Same contact matched twice (two aliases) — de-duplicated.
+        { account_id: 'acc', contact_id: id1, kind: 'jid', value: PN },
+        // Different number — not a match for the search term.
+        {
+          account_id: 'acc',
+          contact_id: id2,
+          kind: 'jid',
+          value: '447700900123@s.whatsapp.net',
+        },
+      ],
+    });
+    await expect(searchContactIdsByIdentity(db, 'acc', '1555')).resolves.toEqual([
+      id1,
+      id3,
+    ]);
+  });
+
+  it('truncates deterministically at the limit and clamps oversized limits', async () => {
+    const ids = [
+      'c0000000-0000-4000-8000-000000000003',
+      'c0000000-0000-4000-8000-000000000001',
+      'c0000000-0000-4000-8000-000000000002',
+    ];
+    const { db, queries } = makeDb({
+      identities: ids.map((contact_id) => ({
+        account_id: 'acc',
+        contact_id,
+        kind: 'phone',
+        value: '15551230000',
+      })),
+    });
+    await expect(
+      searchContactIdsByIdentity(db, 'acc', '15551230000', 2)
+    ).resolves.toEqual([ids[1], ids[2]]);
+    await searchContactIdsByIdentity(db, 'acc', '15551230000', 9999);
+    const limits = queries
+      .filter((q) => q.method === 'limit')
+      .map((q) => q.args[0]);
+    expect(limits).toEqual([2, 200]);
+    expect(
+      queries.find((q) => q.method === 'order')?.args[0]
+    ).toBe('contact_id');
+  });
+
+  it('escapes LIKE metacharacters in the search term', async () => {
+    const { db, queries } = makeDb();
+    await searchContactIdsByIdentity(db, 'acc', 'jane_doe');
+    const ilike = queries.find((q) => q.method === 'ilike');
+    expect(ilike?.args).toEqual(['value', '%jane\\_doe%']);
+  });
+
+  it('returns [] and counts the failure when the alias table is unavailable', async () => {
+    resetContactIdentityHealth();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { db } = makeDb({ failTables: ['contact_identities'] });
     await expect(searchContactIdsByIdentity(db, 'acc', 'Ada')).resolves.toEqual(
       []
     );
+    expect(getContactIdentityHealth().aliasTableFailures).toBe(1);
+    expect(getContactIdentityHealth().lastFailure?.operation).toBe('search');
+    warn.mockRestore();
+    resetContactIdentityHealth();
   });
 
   it('appends validated id.in clauses to a PostgREST filter', () => {

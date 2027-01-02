@@ -28,8 +28,6 @@ function messageEvent(id: string, overrides: Partial<NormalizedInboundEvent> = {
     contentType: 'text',
     identity: {
       phone: '15551230000',
-      waUserId: null,
-      waParentUserId: null,
       waUsername: null,
       name: 'Ada',
     },

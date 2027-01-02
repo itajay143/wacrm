@@ -253,7 +253,7 @@ export const FEATURE_SCHEMA_PROBES = [
     kind: 'rpc',
     name: 'canonical_contact_identity',
     migration: '086_contact_identity_map.sql',
-    description: 'canonical phone/BSUID/JID/LID identity form',
+    description: 'canonical phone/JID/LID identity form (BSUID removed by migration 097)',
   },
   {
     key: 'rpc.merge_contacts',

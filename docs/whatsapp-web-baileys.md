@@ -142,8 +142,8 @@ replica only** (with a startup warning and a DB lease).
 - **Identity** — `src/lib/whatsapp/jid.ts` (PN/LID parsing,
   `areJidsSameUser`, target resolution), `wa-identity.ts` (contact
   send-target resolution: phone → PN JID → stored LID), `phone-utils.ts`
-  JID helpers, and `src/lib/contacts/identity.ts` (canonical BSUID /
-  phone / PN JID / LID identities, account-scoped alias resolution
+  JID helpers, and `src/lib/contacts/identity.ts` (canonical phone /
+  PN JID / LID identities, account-scoped alias resolution
   through `contact_identities`, persisted LID ↔ PN mappings, and
   transactional auto-merge of distinct matched contacts via
   `merge_contacts`). Inbound deliveries enrich from known LID mappings,
@@ -665,9 +665,11 @@ The browser never drives broadcast batches:
   created before provider ids were stored) still logs a warning and
   sends the reply without quote context.
 - **Contact identity map.** See `src/lib/contacts/identity.ts` and
-  migration 086: canonical phone/BSUID/JID/LID forms, account-scoped
-  aliases, persisted LID ↔ PN mappings, transactional `merge_contacts`
-  (no data loss), placeholder-name sanitization and alias-aware search.
+  migration 086: canonical phone/JID/LID forms, account-scoped aliases,
+  persisted LID ↔ PN mappings, transactional `merge_contacts` (no data
+  loss), placeholder-name sanitization and alias-aware search. Migration
+  097 removed the obsolete Meta BSUID columns, alias kind and helper
+  branches (see "Contact identity: Baileys-only rules" below).
 - **Queue schema hardening.** Outbound queue kinds are narrowed to the
   dispatched `text`/`template`/`reaction` set (historical terminal
   `media`/`interactive` rows stay readable and are never re-sent), and
@@ -675,6 +677,56 @@ The browser never drives broadcast batches:
   plus a same-account trigger so cross-account broadcast/recipient
   references are rejected and deleting a broadcast clears the queue link
   without deleting the row.
+
+### Contact identity: Baileys-only rules (Phase 22.3)
+
+WhatsApp Web identity is the phone number, the phone-number JID
+(`wa_jid`) and the privacy LID (`wa_lid`); `wa_username` is display and
+search metadata only. Meta's business-scoped user ID (BSUID) is gone:
+migration 094 removed the Cloud API and migration 097 dropped
+`contacts.wa_user_id` / `contacts.wa_parent_user_id`, the
+`idx_contacts_account_wa_user_id` index, the `'bsuid'` alias kind and
+the `bsuid` branches in `canonical_contact_identity`,
+`is_placeholder_contact_name`, `sync_contact_identity_rows`,
+`merge_contacts` and `filter_contacts_by_tags`. `wa-identity.ts` no
+longer parses BSUID payloads or maps a BSUID to a JID on send.
+
+- **Protocol limitation (LIM-021 / LIM-046).** A legacy Meta contact
+  identified only by a BSUID and a LID-only Baileys contact share no
+  identifier that WhatsApp exposes, so nothing links them automatically;
+  they link only after WhatsApp discloses a phone number / PN JID on a
+  later delivery, or by a manual merge. BSUID-only contacts no longer
+  exist in the schema, and a contact with no phone, JID or LID is not
+  addressable on WhatsApp Web (sends fail with a clear "no WhatsApp
+  address" error).
+- **Alias-table fallback is observable (LIM-022).** Alias lookups stay
+  best-effort: when `contact_identities` / `contact_lid_mappings` is
+  unavailable the lookup falls back to the contact columns and inbound
+  processing continues. Every failure increments
+  `aliasTableFailures` and records `lastFailure` in
+  `getContactIdentityHealth()`, the first failure per operation logs a
+  warning, and the counters are exposed as `contactIdentity` on
+  `GET /api/whatsapp/health`. The next successful delivery re-registers
+  the aliases (the contacts trigger also syncs them), so a transient
+  failure converges.
+- **Auto-merge survivor rule and fail-open (LIM-023 / LIM-024).** When
+  one delivery matches several contacts they are merged into the oldest
+  one (`created_at`, then id — `pickMergeSurvivor`). Each loser merge
+  runs through the transactional `merge_contacts` RPC, which re-points
+  conversations, messages, notes, tags, deals, automations, flow runs,
+  notifications and aliases to the survivor and keeps the loser's
+  identifiers as aliases; there is no undo beyond the RPC transaction,
+  and each successful auto-merge logs a structured
+  `[identity] contact auto-merge: survivor=<id> loser=<id>` line. A
+  failed merge is retried once; if it still fails the merge fails open
+  to the survivor, the duplicate stays for a later delivery to merge,
+  and `mergeFailures` is incremented.
+- **Alias-aware search cap (LIM-025).** `searchContactIdsByIdentity`
+  returns up to 100 alias-matched contact ids by default (clamped to
+  200), escapes LIKE metacharacters so `_`/`%` match literally, and
+  orders by contact id so a truncated result set is stable across
+  requests. Alias matches are appended to the primary-column filter as
+  `id.in.(...)`; the search surfaces' own page limit still applies.
 
 ## Wiring status (complete)
 

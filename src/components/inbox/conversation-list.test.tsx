@@ -117,12 +117,12 @@ describe('ConversationList', () => {
         }),
       }),
       makeConversation({
-        id: 'conv-bsuid',
+        id: 'conv-jid',
         contact: makeContact({
-          id: 'c-bsuid',
-          name: undefined,
+          id: 'c-jid',
+          name: '15550001111@s.whatsapp.net',
           phone: '',
-          wa_user_id: 'US.1349120865',
+          wa_jid: '15550001111@s.whatsapp.net',
         }),
       }),
       makeConversation({
@@ -135,9 +135,9 @@ describe('ConversationList', () => {
     const { view, onSelect } = renderList({ conversations })
 
     await waitFor(() => expect(screen.getByText('@sweta_wa')).toBeTruthy())
-    expect(screen.getByText('US.1349120865')).toBeTruthy()
-    expect(screen.getByText('Unknown')).toBeTruthy()
+    expect(screen.getAllByText('Unknown')).toHaveLength(2)
     expect(screen.queryByText(/@lid/)).toBeNull()
+    expect(screen.queryByText(/@s\.whatsapp\.net/)).toBeNull()
     expect(screen.getByText('4')).toBeTruthy()
 
     fireEvent.click(screen.getByText('@sweta_wa'))

@@ -44,12 +44,20 @@ BEGIN
     RAISE EXCEPTION 'public.accounts is missing — migration 017 did not apply';
   END IF;
 
-  -- The BSUID index (040) is the only thing stopping a username-only
-  -- WhatsApp sender from forking a new contact per inbound message. A
-  -- typo in its name would apply cleanly and guarantee nothing.
-  IF to_regclass('public.idx_contacts_account_wa_user_id') IS NULL THEN
+  -- Phase 22.3 (097): the obsolete Meta BSUID columns/index must be
+  -- gone. A guarded DROP that silently no-ops (or a re-added column)
+  -- would leave dead identity keys behind.
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'contacts'
+      AND column_name IN ('wa_user_id', 'wa_parent_user_id')
+  ) THEN
     RAISE EXCEPTION
-      'idx_contacts_account_wa_user_id is missing — migration 040 did not apply';
+      'contacts.wa_user_id/wa_parent_user_id still exist — migration 097 did not apply';
+  END IF;
+  IF to_regclass('public.idx_contacts_account_wa_user_id') IS NOT NULL THEN
+    RAISE EXCEPTION
+      'idx_contacts_account_wa_user_id still exists — migration 097 did not apply';
   END IF;
 
   -- 041 repairs create_broadcast_with_recipients, which 037/038 shipped
@@ -787,6 +795,18 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'contact_identities account-scoped contact FK is missing — migration 086';
   END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.contact_identities'::regclass
+      AND conname = 'contact_identities_kind_check'
+      AND contype = 'c'
+      AND pg_get_constraintdef(oid) LIKE '%jid%'
+      AND pg_get_constraintdef(oid) LIKE '%lid%'
+      AND pg_get_constraintdef(oid) LIKE '%phone%'
+      AND pg_get_constraintdef(oid) NOT LIKE '%bsuid%'
+  ) THEN
+    RAISE EXCEPTION 'contact_identities kind CHECK still allows bsuid — migration 097 did not apply';
+  END IF;
   IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.contact_identities'::regclass) THEN
     RAISE EXCEPTION 'contact_identities has RLS disabled — migration 086';
   END IF;
@@ -830,8 +850,14 @@ BEGIN
   IF to_regprocedure('public.merge_contacts(uuid,uuid,uuid)') IS NULL
      OR to_regprocedure('public.record_contact_lid_mapping(uuid,text,text)') IS NULL
      OR to_regprocedure('public.canonical_contact_identity(text,text)') IS NULL
-     OR to_regprocedure('public.is_placeholder_contact_name(text,text,text,text,text,text)') IS NULL THEN
-    RAISE EXCEPTION 'contact identity RPC/helper functions are missing — migration 086';
+     OR to_regprocedure('public.is_placeholder_contact_name(text,text,text,text,text)') IS NULL THEN
+    RAISE EXCEPTION 'contact identity RPC/helper functions are missing — migration 086/097';
+  END IF;
+  IF to_regprocedure('public.is_placeholder_contact_name(text,text,text,text,text,text)') IS NOT NULL THEN
+    RAISE EXCEPTION '6-arg is_placeholder_contact_name still exists — migration 097 did not apply';
+  END IF;
+  IF public.canonical_contact_identity('bsuid', 'US.1234567890') IS NOT NULL THEN
+    RAISE EXCEPTION 'canonical_contact_identity still accepts bsuid — migration 097 did not apply';
   END IF;
   IF has_function_privilege('anon', 'public.merge_contacts(uuid,uuid,uuid)', 'EXECUTE')
      OR has_function_privilege('authenticated', 'public.merge_contacts(uuid,uuid,uuid)', 'EXECUTE')

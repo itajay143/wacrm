@@ -1,11 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import type { SupabaseClient } from '@supabase/supabase-js'
-
 import {
   BaileysTransportError,
   createBaileysTransport,
-  resolveBaileysRecipient,
 } from './transport-baileys'
 import {
   WorkerClientError,
@@ -18,176 +15,43 @@ const KEY = {
   fromMe: true,
 }
 
-const BSUID = 'US.13491208655302741918'
-
-function fakeContactsDb(row: Record<string, unknown> | null, error: unknown = null) {
-  const calls: Array<{ method: string; args: unknown[] }> = []
-  const chain: Record<string, unknown> = {}
-  for (const method of ['select', 'eq', 'limit']) {
-    chain[method] = (...args: unknown[]) => {
-      calls.push({ method, args })
-      return chain
-    }
-  }
-  chain.maybeSingle = async () => ({ data: row, error })
-  return {
-    db: {
-      from: (table: string) => {
-        calls.push({ method: 'from', args: [table] })
-        return chain
-      },
-    } as unknown as SupabaseClient,
-    calls,
-  }
-}
-
-describe('Baileys recipient resolution', () => {
-  it('maps a BSUID to the contact WhatsApp Web JID via the account-scoped lookup', async () => {
-    const { db, calls } = fakeContactsDb({
-      phone: '',
-      wa_user_id: BSUID,
-      wa_jid: null,
-      wa_lid: '998877665544@lid',
-    })
-    await expect(resolveBaileysRecipient(db, 'acc-1', BSUID)).resolves.toBe(
-      '998877665544@lid'
-    )
-    expect(calls).toContainEqual({ method: 'from', args: ['contacts'] })
-    expect(calls).toContainEqual({ method: 'eq', args: ['account_id', 'acc-1'] })
-    expect(calls).toContainEqual({ method: 'eq', args: ['wa_user_id', BSUID] })
-  })
-
-  it('prefers a stored phone JID when the contact has both phone and LID', async () => {
-    const { db } = fakeContactsDb({
-      phone: '+15551230000',
-      wa_user_id: BSUID,
-      wa_jid: null,
-      wa_lid: '998877665544@lid',
-    })
-    await expect(resolveBaileysRecipient(db, 'acc-1', BSUID)).resolves.toBe(
-      '15551230000@s.whatsapp.net'
-    )
-  })
-
-  it('returns null for a BSUID-only contact with no WhatsApp Web address', async () => {
-    const { db } = fakeContactsDb({
-      phone: '',
-      wa_user_id: BSUID,
-      wa_jid: null,
-      wa_lid: null,
-    })
-    await expect(resolveBaileysRecipient(db, 'acc-1', BSUID)).resolves.toBeNull()
-  })
-
-  it('falls back to a contact_identities alias when wa_user_id was moved by a merge', async () => {
-    const calls: Array<{ table: string; filters: Array<[string, unknown]> }> = [];
-    const db = {
-      from(table: string) {
-        const filters: Array<[string, unknown]> = [];
-        calls.push({ table, filters });
-        const chain: Record<string, unknown> = {
-          select: () => chain,
-          eq: (col: string, val: unknown) => {
-            filters.push([col, val]);
-            return chain;
-          },
-          limit: () => chain,
-          maybeSingle: async () => {
-            if (table === 'contacts') {
-              if (filters.some(([c]) => c === 'id')) {
-                return {
-                  data: {
-                    id: 'c-alias',
-                    phone: '',
-                    wa_jid: null,
-                    wa_lid: '998877665544@lid',
-                    wa_user_id: 'US.99999999999999999999',
-                  },
-                  error: null,
-                };
-              }
-              return { data: null, error: null };
-            }
-            if (table === 'contact_identities') {
-              return { data: { contact_id: 'c-alias' }, error: null };
-            }
-            return { data: null, error: null };
-          },
-        };
-        return chain;
-      },
-    } as unknown as SupabaseClient;
-
-    await expect(resolveBaileysRecipient(db, 'acc-1', BSUID)).resolves.toBe(
-      '998877665544@lid'
-    );
-    expect(
-      calls.some(
-        (c) =>
-          c.table === 'contact_identities' &&
-          c.filters.some(([k, v]) => k === 'account_id' && v === 'acc-1') &&
-          c.filters.some(([k, v]) => k === 'kind' && v === 'bsuid') &&
-          c.filters.some(([k, v]) => k === 'value' && v === BSUID)
-      )
-    ).toBe(true);
-  });
-
-  it('passes phone numbers and JIDs through without querying the database', async () => {
-    const { db, calls } = fakeContactsDb(null)
-    await expect(resolveBaileysRecipient(db, 'acc-1', '15551230000')).resolves.toBe(
-      '15551230000'
-    )
-    await expect(resolveBaileysRecipient(db, 'acc-1', '998877665544@lid')).resolves.toBe(
-      '998877665544@lid'
-    )
-    expect(calls).toEqual([])
-  })
-
-  it('rewrites a BSUID recipient before calling the worker', async () => {
+describe('Baileys recipient pass-through', () => {
+  it('forwards phone numbers, JIDs and LIDs to the worker unchanged', async () => {
     const send = vi.fn(async () => ({ providerMessageId: 'OUT-1', key: KEY }))
-    const resolveRecipient = vi.fn(async () => '998877665544@lid')
-    const transport = createBaileysTransport({
+    const transport = createBaileysTransport({ accountId: 'acc-1', send })
+    await transport.sendText({ to: '15551230000', text: 'hi' })
+    await transport.sendText({ to: '15551230000@s.whatsapp.net', text: 'hi' })
+    await transport.sendText({ to: '998877665544@lid', text: 'hi' })
+    expect(send).toHaveBeenNthCalledWith(1, {
       accountId: 'acc-1',
-      send,
-      resolveRecipient,
+      kind: 'text',
+      to: '15551230000',
+      text: 'hi',
     })
-    await transport.sendText({ to: BSUID, text: 'hello' })
-    expect(resolveRecipient).toHaveBeenCalledWith(BSUID)
-    expect(send).toHaveBeenCalledWith({
+    expect(send).toHaveBeenNthCalledWith(2, {
+      accountId: 'acc-1',
+      kind: 'text',
+      to: '15551230000@s.whatsapp.net',
+      text: 'hi',
+    })
+    expect(send).toHaveBeenNthCalledWith(3, {
       accountId: 'acc-1',
       kind: 'text',
       to: '998877665544@lid',
-      text: 'hello',
+      text: 'hi',
     })
   })
 
-  it('rejects a BSUID with no WhatsApp Web address instead of stripping it to digits', async () => {
-    const send = vi.fn(async () => ({ providerMessageId: 'OUT-1' }))
-    const transport = createBaileysTransport({
+  it('does not rewrite a legacy BSUID-shaped recipient client-side (the worker rejects it)', async () => {
+    const send = vi.fn(async () => ({ providerMessageId: 'OUT-1', key: KEY }))
+    const transport = createBaileysTransport({ accountId: 'acc-1', send })
+    await transport.sendText({ to: 'US.13491208655302741918', text: 'hi' })
+    expect(send).toHaveBeenCalledWith({
       accountId: 'acc-1',
-      send,
-      resolveRecipient: async () => null,
+      kind: 'text',
+      to: 'US.13491208655302741918',
+      text: 'hi',
     })
-    await expect(transport.sendText({ to: BSUID, text: 'hello' })).rejects.toMatchObject({
-      name: 'BaileysTransportError',
-      code: 'bad_request',
-      httpStatus: 400,
-    })
-    expect(send).not.toHaveBeenCalled()
-  })
-
-  it('does not consult the resolver for ordinary phone numbers or JIDs', async () => {
-    const send = vi.fn(async () => ({ providerMessageId: 'OUT-1' }))
-    const resolveRecipient = vi.fn(async () => null)
-    const transport = createBaileysTransport({
-      accountId: 'acc-1',
-      send,
-      resolveRecipient,
-    })
-    await transport.sendText({ to: '15551230000', text: 'hi' })
-    await transport.sendText({ to: '998877665544@lid', text: 'hi' })
-    expect(resolveRecipient).not.toHaveBeenCalled()
-    expect(send).toHaveBeenCalledTimes(2)
   })
 })
 

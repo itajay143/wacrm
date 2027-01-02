@@ -413,7 +413,7 @@ describe('inbound pipeline — Baileys JID/LID identity', () => {
     expect(h.state.contactUpdates[0].phone).toBeUndefined()
   })
 
-  it('drops a delivery with no phone, BSUID, JID or LID', async () => {
+  it('drops a delivery with no phone, JID or LID', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       const event = normalizeBaileysMessage(
@@ -434,8 +434,6 @@ describe('inbound pipeline — Baileys JID/LID identity', () => {
         contentType: 'text',
         identity: {
           phone: '',
-          waUserId: null,
-          waParentUserId: null,
           waUsername: null,
           name: '',
           jid: null,
@@ -452,7 +450,7 @@ describe('inbound pipeline — Baileys JID/LID identity', () => {
       expect(h.state.contactInserts).toHaveLength(0)
       expect(h.state.messageUpserts).toHaveLength(0)
       expect(error).toHaveBeenCalledWith(
-        expect.stringContaining('neither a phone number nor a BSUID'),
+        expect.stringContaining('neither a phone number nor a JID/LID'),
         '3EB0NONE'
       )
     } finally {

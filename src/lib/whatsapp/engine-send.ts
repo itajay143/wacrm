@@ -18,7 +18,6 @@ const t = getT('LibErrors');
 export interface EngineContact {
   id: string;
   phone: string | null;
-  wa_user_id: string | null;
   wa_jid?: string | null;
   wa_lid?: string | null;
 }
@@ -39,7 +38,7 @@ export async function resolveEngineRecipient(
   // so nobody can send to another tenant's contact.
   const { data: contact, error: contactErr } = await db
     .from('contacts')
-    .select('id, phone, wa_user_id, wa_jid, wa_lid')
+    .select('id, phone, wa_jid, wa_lid')
     .eq('id', args.contactId)
     .eq('account_id', args.accountId)
     .maybeSingle();
@@ -50,7 +49,7 @@ export async function resolveEngineRecipient(
   // Same for the conversation (GHSA-m4fx-g6pr-hrw8).
   await assertConversationInAccount(db, args.conversationId, args.accountId);
 
-  // Phone number, or the business-scoped user ID if Meta gave none (#519).
+  // Phone number, or the stored WhatsApp Web JID/LID when there is none.
   const sendTarget = resolveContactSendTarget(contact);
   if (!sendTarget) {
     throw new Error(

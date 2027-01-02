@@ -315,8 +315,6 @@ function legacyContact(): Row {
     user_id: 'user-1',
     phone: '15551230000',
     name: 'Ada',
-    wa_user_id: null,
-    wa_parent_user_id: null,
     wa_username: null,
     wa_jid: null,
     wa_lid: null,
@@ -354,8 +352,6 @@ function event(
     contentType: 'text',
     identity: {
       phone: '',
-      waUserId: null,
-      waParentUserId: null,
       waUsername: null,
       name: 'Ada',
       jid: null,
@@ -429,8 +425,6 @@ describe('inbound pipeline: contact identity resolution', () => {
         user_id: 'user-1',
         phone: '',
         name: 'Ada',
-        wa_user_id: null,
-        wa_parent_user_id: null,
         wa_username: null,
         wa_jid: null,
         wa_lid: LID,
@@ -452,8 +446,6 @@ describe('inbound pipeline: contact identity resolution', () => {
       event({
         identity: {
           phone: '15551230000',
-          waUserId: null,
-          waParentUserId: null,
           waUsername: null,
           name: 'Ada',
           jid: PN,
@@ -526,8 +518,6 @@ describe('inbound pipeline: contact identity resolution', () => {
       event({
         identity: {
           phone: '15551230000',
-          waUserId: null,
-          waParentUserId: null,
           waUsername: null,
           name: 'Ada',
           jid: PN,
@@ -543,8 +533,10 @@ describe('inbound pipeline: contact identity resolution', () => {
     ])
     expect(h.state.messages).toHaveLength(1)
     expect(h.state.messages[0].conversation_id).toBe('conv-legacy')
+    // The merge is retried once before failing open to the oldest contact.
     expect(h.state.rpcs.map((r) => r.name)).toEqual([
       'record_contact_lid_mapping',
+      'merge_contacts',
       'merge_contacts',
       'bump_conversation_on_inbound',
     ])

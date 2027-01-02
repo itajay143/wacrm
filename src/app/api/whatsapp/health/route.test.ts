@@ -41,10 +41,16 @@ vi.mock('@/lib/flows/admin-client', () => ({
 }))
 
 import { GET } from './route'
+import {
+  getContactIdentityHealth,
+  resetContactIdentityHealth,
+  searchContactIdsByIdentity,
+} from '@/lib/contacts/identity'
 
 beforeEach(() => {
   storedConfig = null
   storedSession = null
+  resetContactIdentityHealth()
 })
 
 describe('GET /api/whatsapp/health', () => {
@@ -73,6 +79,41 @@ describe('GET /api/whatsapp/health', () => {
       quality: 'GREEN',
       session: { status: 'connected', pushName: 'Acme' },
     })
+  })
+
+  it('surfaces contact identity resolution counters (alias-table fallbacks)', async () => {
+    storedConfig = { account_id: 'acct-1' }
+    storedSession = { status: 'connected' }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const brokenDb = {
+        from: () => {
+          throw new Error('contact_identities unavailable')
+        },
+      } as unknown as Parameters<typeof searchContactIdsByIdentity>[0]
+      await expect(
+        searchContactIdsByIdentity(brokenDb, 'acct-1', 'Ada')
+      ).resolves.toEqual([])
+      expect(getContactIdentityHealth().aliasTableFailures).toBe(1)
+
+      const res = await GET()
+      expect(await res.json()).toMatchObject({
+        state: 'connected',
+        contactIdentity: {
+          aliasTableFailures: 1,
+          mergeFailures: 0,
+          mergesSucceeded: 0,
+          failedOperations: ['search'],
+          lastFailure: {
+            operation: 'search',
+            message: 'contact_identities unavailable',
+            at: expect.any(String),
+          },
+        },
+      })
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   it('surfaces a session fault as disconnected with the session status', async () => {

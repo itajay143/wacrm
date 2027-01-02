@@ -5,6 +5,7 @@ import {
   EXIT_USAGE,
   FEATURE_SCHEMA_PROBES,
   GUARD_PROBES,
+  MIGRATION_EXPECTATIONS,
   buildSmokeText,
   classifyRestProbe,
   describeGuardExpectation,
@@ -98,6 +99,10 @@ const ALL_MIGRATION_VERSIONS = [
   '092',
   '093',
   '094',
+  '095',
+  '096',
+  '097',
+  '098',
   ];
 
 function makeDbProbe(overrides: Record<string, unknown> = {}) {
@@ -114,6 +119,8 @@ function makeDbProbe(overrides: Record<string, unknown> = {}) {
         sessionProvider: { exists: false },
         templateSource: { exists: false },
         templateStatus: { exists: true, defaultValue: "'APPROVED'::text" },
+        contactWaUserId: { exists: false },
+        contactWaParentUserId: { exists: false },
       },
     }),
     tables: async () => ({
@@ -135,7 +142,13 @@ function makeDbProbe(overrides: Record<string, unknown> = {}) {
       probes: Array<{ key: string }> = FEATURE_SCHEMA_PROBES
     ) => ({
       ok: true,
-      probed: { columns: true, tables: true, rpcs: true, constraints: true },
+      probed: {
+        columns: true,
+        tables: true,
+        rpcs: true,
+        constraints: true,
+        indexes: true,
+      },
       results: Object.fromEntries(probes.map((probe) => [probe.key, true])),
     }),
     recovery: async () => ({
@@ -415,6 +428,10 @@ describe('pure helpers', () => {
       '092',
       '093',
       '094',
+      '095',
+      '096',
+      '097',
+      '098',
           ]);
     expect(
       findMissingMigrations(['075', '076', '078', '080']).filter(
@@ -435,6 +452,10 @@ describe('pure helpers', () => {
       '092',
       '093',
       '094',
+      '095',
+      '096',
+      '097',
+      '098',
           ]);
     expect(
       findMissingMigrations(['075'], [
@@ -442,7 +463,7 @@ describe('pure helpers', () => {
         { version: '076', file: '076_x.sql', requirement: 'expected', description: '' },
       ]).map((m) => `${m.version}:${m.requirement}`)
     ).toEqual(['076:expected']);
-    expect(migrationRangeLabel()).toBe('075–094');
+    expect(migrationRangeLabel()).toBe('075–098');
   });
 
   it('evaluates endpoint guard responses and recovery snapshots', () => {
@@ -1040,6 +1061,36 @@ describe('runVerification — read-only checks', () => {
     expect(check.hint).toContain('094_whatsapp_cloud_api_removal.sql');
   });
 
+  it('fails db.schema_columns when legacy BSUID columns still exist', async () => {
+    const { fetchImpl } = makeFetch(healthyHandler);
+    const dbProbe = makeDbProbe({
+      columns: async () => ({
+        ok: true,
+        columns: {
+          configProvider: { exists: false },
+          enforce24hWindow: { exists: true, defaultValue: 'true' },
+          messagesProvider: { exists: false },
+          messagesKey: { exists: true },
+          sessionProvider: { exists: false },
+          templateSource: { exists: false },
+          templateStatus: { exists: true, defaultValue: "'APPROVED'::text" },
+          contactWaUserId: { exists: true },
+          contactWaParentUserId: { exists: false },
+        },
+      }),
+    });
+    const result = await runVerification({
+      env: HEALTHY_ENV,
+      fetchImpl,
+      dbProbe,
+      log: () => {},
+    });
+    const check = checkById(result, 'db.schema_columns');
+    expect(check.status).toBe('fail');
+    expect(check.detail).toContain('contacts.wa_user_id');
+    expect(check.hint).toContain('097_remove_legacy_bsuid.sql');
+  });
+
   it('fails db.worker_tables when required tables are missing', async () => {
     const { fetchImpl } = makeFetch(healthyHandler);
     const dbProbe = makeDbProbe({
@@ -1269,7 +1320,13 @@ describe('runVerification — read-only checks', () => {
       mode: 'rest',
       featureSchema: async (probes: Array<{ key: string; kind: string }>) => ({
         ok: true,
-        probed: { columns: true, tables: true, rpcs: false, constraints: false },
+        probed: {
+          columns: true,
+          tables: true,
+          rpcs: false,
+          constraints: false,
+          indexes: false,
+        },
         results: Object.fromEntries(
           probes
             .filter((probe) => probe.kind === 'column' || probe.kind === 'table')
@@ -1287,6 +1344,28 @@ describe('runVerification — read-only checks', () => {
     expect(check.status).toBe('pass');
     expect(check.detail).toContain('RPC probe(s) need direct Postgres');
     expect(check.detail).toContain('constraint probe(s) need direct Postgres');
+    expect(check.detail).toContain('index probe(s) need direct Postgres');
+  });
+
+  it('covers migrations 095-098 with schema probes', () => {
+    const keys = FEATURE_SCHEMA_PROBES.map((probe) => probe.key);
+    for (const key of [
+      'column.messages.broadcast_id',
+      'column.messages.broadcast_recipient_id',
+      'rpc.record_broadcast_message',
+      'column.whatsapp_message_cache.from_me',
+      'column.whatsapp_message_cache.participant',
+      'rpc.put_whatsapp_message_cache',
+      'index.idx_messages_conversation_created_id',
+      'index.idx_conversations_account_created_id',
+      'index.idx_contacts_account_created_id',
+      'index.idx_broadcasts_account_created_id',
+    ]) {
+      expect(keys).toContain(key);
+    }
+    expect(
+      MIGRATION_EXPECTATIONS.slice(-4).map((m) => m.version)
+    ).toEqual(['095', '096', '097', '098']);
   });
 
   it('warns db.recovery on a backlog and fails on probe errors', async () => {

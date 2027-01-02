@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useCallback, useState, useEffect } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
 import { addContactTag, deleteContactTag } from '@/lib/contacts/tag-api';
@@ -30,6 +30,10 @@ import { Label } from '@/components/ui/label';
 import { Loader2, AlertTriangle } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
+// Stable empty default so the tag-sync effect below doesn't re-run on
+// every render when the parent omits `contactTags`.
+const EMPTY_CONTACT_TAGS: ContactTag[] = [];
+
 interface ContactFormProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -45,7 +49,7 @@ export function ContactForm({
   open,
   onOpenChange,
   contact,
-  contactTags = [],
+  contactTags = EMPTY_CONTACT_TAGS,
   onSaved,
   onViewExisting,
 }: ContactFormProps) {
@@ -84,19 +88,39 @@ export function ContactForm({
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [loadingTags, setLoadingTags] = useState(false);
 
+  const fetchTags = useCallback(async () => {
+    setLoadingTags(true);
+    const { data } = await supabase
+      .from('tags')
+      .select('*')
+      .order('name');
+    if (data) setTags(data);
+    setLoadingTags(false);
+  }, [supabase]);
+
+  // Reset the editable fields whenever the dialog opens or switches
+  // contact. Kept apart from the tag sync below so a late-arriving
+  // `contactTags` prop can't clobber what the user has typed.
   useEffect(() => {
-    if (open) {
-      setName(cleanContactName(contact?.name) ?? '');
-      setPhone(
-        isRawWhatsAppAddress(contact?.phone) ? '' : (contact?.phone ?? ''),
-      );
-      setEmail(contact?.email ?? '');
-      setCompany(contact?.company ?? '');
-      setSelectedTagIds(contactTags.map((ct) => ct.tag_id));
-      setDupMatch(null);
-      fetchTags();
-    }
+    if (!open) return;
+    setName(cleanContactName(contact?.name) ?? '');
+    setPhone(
+      isRawWhatsAppAddress(contact?.phone) ? '' : (contact?.phone ?? ''),
+    );
+    setEmail(contact?.email ?? '');
+    setCompany(contact?.company ?? '');
+    setDupMatch(null);
   }, [open, contact]);
+
+  // Sync the selected tags from the prop and refresh the tag list. The
+  // parent loads a contact's tags after the dialog opens, so
+  // `contactTags` can arrive a tick later and must be applied without
+  // resetting the fields the user is already editing.
+  useEffect(() => {
+    if (!open) return;
+    setSelectedTagIds(contactTags.map((ct) => ct.tag_id));
+    void fetchTags();
+  }, [open, contact, contactTags, fetchTags]);
 
   // Look up an existing contact with this number (new contacts only).
   // Runs on blur so we don't query on every keystroke.
@@ -124,16 +148,6 @@ export function ContactForm({
     } finally {
       setCheckingDup(false);
     }
-  }
-
-  async function fetchTags() {
-    setLoadingTags(true);
-    const { data } = await supabase
-      .from('tags')
-      .select('*')
-      .order('name');
-    if (data) setTags(data);
-    setLoadingTags(false);
   }
 
   function toggleTag(tagId: string) {

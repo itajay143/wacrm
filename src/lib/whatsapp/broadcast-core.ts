@@ -18,10 +18,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import {
-  normalizeProvider,
-  type WhatsAppProvider,
-} from '@/lib/whatsapp/transport';
-import {
   normalizePhone,
   parseInternationalPhone,
   phoneVariants,
@@ -74,7 +70,6 @@ interface PlannedRecipient {
 export interface BroadcastPlan {
   broadcastId: string;
   accountId: string;
-  provider: WhatsAppProvider;
   templateName: string;
   templateLanguage: string;
   templateRow: MessageTemplate | null;
@@ -260,21 +255,13 @@ export async function createBroadcast(
   // by the caller).
   const { data: config, error: configError } = await db
     .from('whatsapp_config')
-    .select('*')
+    .select('account_id')
     .eq('account_id', accountId)
     .single();
   if (configError || !config) {
     throw new BroadcastError(
       'whatsapp_not_configured',
       'WhatsApp not configured. Please set up your WhatsApp integration first.',
-      400
-    );
-  }
-  const provider = normalizeProvider(config.provider);
-  if (provider !== 'baileys') {
-    throw new BroadcastError(
-      'whatsapp_not_configured',
-      'WhatsApp Cloud API is no longer supported. Connect your WhatsApp number via WhatsApp Web in Settings → WhatsApp.',
       400
     );
   }
@@ -408,7 +395,6 @@ export async function createBroadcast(
   return {
     broadcastId,
     accountId,
-    provider,
     templateName,
     templateLanguage: resolvedTemplate.language,
     templateRow,

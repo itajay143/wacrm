@@ -20,9 +20,6 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { BroadcastError, type BroadcastPlan } from '@/lib/whatsapp/broadcast-core';
 import { finalizeBroadcastStatus } from '@/lib/whatsapp/broadcast-status';
-import {
-  normalizeProvider,
-} from '@/lib/whatsapp/transport';
 import { DELIVERY_LOCK_STALE_MS } from '@/lib/whatsapp/broadcast-delivery-lease';
 import { chunk } from '@/lib/supabase/paged-query';
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body';
@@ -206,21 +203,13 @@ export async function planBroadcastResume(
 
   const { data: config, error: configError } = await db
     .from('whatsapp_config')
-    .select('*')
+    .select('account_id')
     .eq('account_id', accountId)
     .single();
   if (configError || !config) {
     throw new BroadcastError(
       'whatsapp_not_configured',
       'WhatsApp not configured. Please set up your WhatsApp integration first.',
-      400
-    );
-  }
-  const provider = normalizeProvider(config.provider);
-  if (provider !== 'baileys') {
-    throw new BroadcastError(
-      'whatsapp_not_configured',
-      'WhatsApp Cloud API is no longer supported. Connect your WhatsApp number via WhatsApp Web in Settings → WhatsApp.',
       400
     );
   }
@@ -336,7 +325,6 @@ export async function planBroadcastResume(
   const plan: BroadcastPlan = {
     broadcastId,
     accountId,
-    provider,
     templateName: broadcast.template_name,
     templateLanguage: resolvedTemplate.language,
     templateRow: resolvedTemplate.row,

@@ -139,7 +139,7 @@ export async function POST(request: Request) {
     // WhatsApp config. Account-scoped post-multi-user.
     const { data: config, error: configError } = await supabaseAdmin()
       .from('whatsapp_config')
-      .select('provider')
+      .select('account_id')
       .eq('account_id', accountId)
       .single();
 

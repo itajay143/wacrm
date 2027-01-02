@@ -39,7 +39,7 @@ export function renderTemplateBody(body: string, params: string[]): string {
  * Positional body values out of either param shape a caller may send:
  * the structured `{ body: [...] }` object the composer posts, or the
  * legacy flat array. Structured wins — `sendTemplateMessage` merges
- * them the same way, so what we render matches what Meta is sent.
+ * them the same way, so what we render matches what is sent.
  */
 export function templateBodyParams(
   templateParams?: string[] | null,
@@ -58,7 +58,7 @@ export function templateBodyParams(
   return Array.isArray(templateParams) ? templateParams : [];
 }
 
-/** `en_US` → `en`; used to match a request against a synced row. */
+/** `en_US` → `en`; used to match a request against a stored row. */
 function baseLanguage(language: string): string {
   return language.toLowerCase().split(/[_-]/)[0];
 }
@@ -73,10 +73,8 @@ export interface ResolvedTemplate {
    */
   malformed: boolean;
   /**
-   * The language code to send to Meta: the caller's when they named
-   * one, otherwise the matched row's, otherwise `en_US`. Callers that
-   * pinned `en_US` unconditionally could not send an `en` template at
-   * all — Meta rejects the pair as a missing translation.
+   * The language code to send: the caller's when they named one,
+   * otherwise the matched row's, otherwise `en_US`.
    */
   language: string;
 }
@@ -85,11 +83,10 @@ export interface ResolvedTemplate {
  * Look up the `message_templates` row for a send, tolerant of the
  * `en` / `en_US` split.
  *
- * The old lookup was `.eq('language', requested || 'en_US')`. Templates
- * synced from Meta commonly carry the bare `en`, so a caller that
- * omitted the language matched no row: no header components, and no
- * body to persist. Matching falls back through
- * exact → same base language → a sensible default.
+ * Templates may carry the bare `en` or a regional form, so a caller
+ * that omitted or regionalised the language must still match the right
+ * row. Matching falls back through exact → same base language → a
+ * sensible default.
  */
 export async function resolveTemplateRow(
   db: SupabaseClient,
@@ -106,16 +103,11 @@ export async function resolveTemplateRow(
   // Sorted here rather than with `.order()` so the only query-builder
   // surface this helper depends on is select + eq — the same shape the
   // callers' existing fakes implement.
-  let rows = ((Array.isArray(data) ? data : []) as {
+  const rows = ((Array.isArray(data) ? data : []) as {
     language?: string;
-    source?: string | null;
   }[])
     .slice()
     .sort((a, b) => (a.language ?? '').localeCompare(b.language ?? ''));
-
-  // Templates are local-only on WhatsApp Web: archived legacy Meta rows
-  // (`source='meta'`, DISABLED) must never be offered for sending.
-  rows = rows.filter((r) => r.source === 'local');
   const fallbackLanguage = requestedLanguage || 'en_US';
 
   if (rows.length === 0) {
@@ -133,7 +125,7 @@ export async function resolveTemplateRow(
       );
     }
     // No language asked for: prefer the historical default, then the
-    // bare form Meta's sync produces, then whatever exists.
+    // bare form, then whatever exists.
     return (
       rows.find((r) => r.language === 'en_US') ??
       rows.find((r) => r.language === 'en') ??
@@ -144,8 +136,7 @@ export async function resolveTemplateRow(
   const chosen = pick();
   if (!chosen) {
     // Rows exist but none in the requested language — the caller pinned
-    // a translation this account hasn't synced. Send it anyway; Meta is
-    // the authority on which translations are approved.
+    // a translation this account doesn't have. Return no row.
     return { row: null, malformed: false, language: fallbackLanguage };
   }
 

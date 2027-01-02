@@ -37,7 +37,6 @@ const qrToDataUrl = vi.mocked(QRCode.toDataURL)
 function snapshot(overrides: Partial<WorkerSessionSnapshot> = {}): WorkerSessionSnapshot {
   return {
     accountId: 'acct-1',
-    provider: 'baileys',
     status: 'disconnected',
     qr: null,
     meJid: null,
@@ -65,9 +64,8 @@ const READY_WORKER: WorkerStatusFixture = { configured: true, reachable: true, e
 function statusResponse(
   session: WorkerSessionSnapshot | null,
   worker = READY_WORKER,
-  provider: 'baileys' | 'cloud_api' = 'baileys',
 ) {
-  return jsonResponse({ provider, session, worker })
+  return jsonResponse({ session, worker })
 }
 
 function stubFetch(
@@ -330,27 +328,6 @@ describe('WhatsAppConnect', () => {
 
     await waitFor(() => expect(screen.getByText('Could not load session status')).toBeTruthy())
     expect(screen.getByText('session lookup failed')).toBeTruthy()
-  })
-
-  it('shows a removal alert for legacy cloud_api accounts without worker or connect controls', async () => {
-    stubFetch(() =>
-      jsonResponse({
-        provider: 'cloud_api',
-        session: null,
-        worker: { configured: true, reachable: false, error: null },
-        reason: 'cloud_api_removed',
-        message: 'WhatsApp Cloud API is no longer supported. Connect your WhatsApp number via WhatsApp Web in Settings → WhatsApp.',
-      }),
-    )
-    renderWithIntl(<WhatsAppConnect isAdmin />)
-    await waitFor(() =>
-      expect(screen.getByText('WhatsApp Cloud API was removed')).toBeTruthy(),
-    )
-    expect(
-      screen.getByText(/WhatsApp Cloud API is no longer supported/),
-    ).toBeTruthy()
-    expect(screen.queryByText('WhatsApp worker unreachable')).toBeNull()
-    expect(screen.queryByRole('button', { name: /Connect WhatsApp/ })).toBeNull()
   })
 
   it('shows worker not-configured and unreachable banners', async () => {

@@ -24,8 +24,8 @@ BEGIN
   VALUES ('d0000000-0000-4000-8000-00000000000a', 'a0000000-0000-4000-8000-000000000001', v_a, 'c0000000-0000-4000-8000-00000000000a');
   INSERT INTO messages (id, conversation_id, sender_type, content_text)
   VALUES ('e0000000-0000-4000-8000-00000000000a', 'd0000000-0000-4000-8000-00000000000a', 'customer', 'original');
-  INSERT INTO whatsapp_config (user_id, account_id, phone_number_id, access_token)
-  VALUES ('a0000000-0000-4000-8000-000000000001', v_a, '100000000000001', 'enc');
+  INSERT INTO whatsapp_config (user_id, account_id)
+  VALUES ('a0000000-0000-4000-8000-000000000001', v_a);
   INSERT INTO pipelines (id, user_id, account_id, name)
   VALUES ('f0000000-0000-4000-8000-00000000000a', 'a0000000-0000-4000-8000-000000000001', v_a, 'A pipeline'),
          ('f0000000-0000-4000-8000-00000000000b', 'b0000000-0000-4000-8000-000000000002', v_b, 'B pipeline');
@@ -46,7 +46,6 @@ SET LOCAL ROLE authenticated;
 
 DO $$
 DECLARE
-  v_count INTEGER;
   v_pipeline JSONB;
   v_table TEXT;
 BEGIN
@@ -79,27 +78,21 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
 
-  UPDATE whatsapp_config SET mirror_inbound_media = true WHERE account_id = current_setting('ci.account_a')::uuid;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  IF v_count <> 1 THEN
-    RAISE EXCEPTION 'an admin could not change the media retention setting';
-  END IF;
-
   BEGIN
-    UPDATE whatsapp_config SET phone_number_id = '100000000000002' WHERE account_id = current_setting('ci.account_a')::uuid;
-    RAISE EXCEPTION 'an admin changed phone_number_id without Meta verification';
+    UPDATE whatsapp_config SET status = 'connected' WHERE account_id = current_setting('ci.account_a')::uuid;
+    RAISE EXCEPTION 'an admin changed the WhatsApp config status directly';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
 
   BEGIN
-    UPDATE whatsapp_config SET provider = 'baileys' WHERE account_id = current_setting('ci.account_a')::uuid;
-    RAISE EXCEPTION 'an admin changed the WhatsApp provider directly';
+    UPDATE whatsapp_config SET enforce_24h_window = false WHERE account_id = current_setting('ci.account_a')::uuid;
+    RAISE EXCEPTION 'an admin changed the 24h guardrail directly';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
 
   BEGIN
-    INSERT INTO whatsapp_config (user_id, account_id, phone_number_id, access_token)
-    VALUES ('a0000000-0000-4000-8000-000000000001', current_setting('ci.account_a')::uuid, '100000000000003', 'x');
+    INSERT INTO whatsapp_config (user_id, account_id)
+    VALUES ('a0000000-0000-4000-8000-000000000001', current_setting('ci.account_a')::uuid);
     RAISE EXCEPTION 'an admin inserted a whatsapp_config row directly';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;

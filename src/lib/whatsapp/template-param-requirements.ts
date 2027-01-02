@@ -2,7 +2,7 @@
  * Send-time template parameter requirements derived from the stored
  * template row. Shared by the broadcast wizard and the automation
  * builder so both collect the same header-text / URL-button /
- * COPY_CODE values that the Meta send-builder and the local Baileys
+ * COPY_CODE values that the local Baileys
  * renderer demand before sending.
  */
 

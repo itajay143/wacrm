@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
-import { normalizeProvider } from '@/lib/whatsapp/transport'
 import type { SendTimeParams } from '@/lib/whatsapp/send-time-params'
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body'
 import {
@@ -69,9 +68,8 @@ export async function POST(request: Request) {
     // viewers are read-only.
     //
     // Starting a broadcast persists the broadcast/recipient rows and
-    // enqueues them for the worker (legacy `cloud_api` accounts fail
-    // closed). Resolving `account_id` off the profile (which any viewer
-    // has) must not be the only gate: a viewer could otherwise blast a
+    // enqueues them for the worker. Resolving `account_id` off the
+    // profile (which any viewer has) must not be the only gate: a viewer could otherwise blast a
     // template to arbitrary phone numbers, and that cannot be undone —
     // so the role check belongs here.
     const { supabase, accountId, userId } = await requireRole('agent')
@@ -125,7 +123,7 @@ export async function POST(request: Request) {
 
     const { data: config, error: configError } = await supabaseAdmin()
       .from('whatsapp_config')
-      .select('provider')
+      .select('account_id')
       .eq('account_id', accountId)
       .single()
 
@@ -136,13 +134,6 @@ export async function POST(request: Request) {
             t('common.whatsappNotConfiguredSetup'),
         },
         { status: 400 }
-      )
-    }
-
-    if (normalizeProvider(config.provider) !== 'baileys') {
-      return NextResponse.json(
-        { error: t('whatsappConfig.cloudApiRemoved') },
-        { status: 400 },
       )
     }
 

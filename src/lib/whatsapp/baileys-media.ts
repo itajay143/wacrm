@@ -3,9 +3,8 @@
  *
  * Baileys media is encrypted inside the message and can only be
  * downloaded with that message's keys, so the worker downloads the
- * bytes at ingest and stores them in the private `chat-media` bucket
- * (the same bucket the Meta mirror writes to). These helpers are the
- * provider-neutral rules for that path, shared by the worker
+ * bytes at ingest and stores them in the private `chat-media` bucket.
+ * These helpers are the provider-neutral rules for that path, shared by the worker
  * (`worker/media.ts`) and the app-side normalizer (`baileys-events.ts`):
  *
  *   - content unwrapping + MIME/size/caption extraction,
@@ -343,7 +342,7 @@ export function mediaInfoFromContent(
   }
 }
 
-/** Caption stored as `content_text`: a document falls back to its filename (mirrors the Meta path). */
+/** Caption stored as `content_text`: a document falls back to its filename. */
 export function defaultMediaCaption(info: BaileysMediaInfo): string | null {
   if (info.kind === 'document') return info.caption ?? info.fileName ?? null
   return info.caption ?? null
@@ -377,7 +376,7 @@ export function checkBaileysMediaSize(
  * Prefixed with the message key id so a redelivery rewrites the same
  * object instead of orphaning a copy. Rules match `buildMediaPath`
  * (safe `[A-Za-z0-9_-]`, basename capped at 40 chars, lower-case
- * extension) so paths look identical to Meta-mirrored media.
+ * extension) so stored media paths stay consistent.
  */
 export function buildBaileysMediaObjectName(args: {
   messageId: string

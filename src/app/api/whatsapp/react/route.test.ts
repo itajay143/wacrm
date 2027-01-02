@@ -6,9 +6,7 @@ const h = vi.hoisted(() => ({
   setBusinessReaction: vi.fn(),
   removeBusinessReaction: vi.fn(),
   config: {
-    provider: 'baileys',
-    phone_number_id: null,
-    access_token: null,
+    account_id: 'acct-1',
   } as Record<string, unknown> | null,
   targetMessage: {
     id: 'msg-1',
@@ -111,7 +109,7 @@ beforeEach(() => {
   h.getTransport.mockReset()
   h.setBusinessReaction.mockClear()
   h.removeBusinessReaction.mockClear()
-  h.config = { provider: 'baileys', phone_number_id: null, access_token: null }
+  h.config = { account_id: 'acct-1' }
   h.targetMessage = {
     id: 'msg-1',
     message_id: '3EB0ABC',
@@ -129,7 +127,6 @@ beforeEach(() => {
     contact: { phone: '+15551230000', wa_jid: null, wa_lid: null },
   }
   h.getTransport.mockResolvedValue({
-    provider: 'baileys',
     sendReaction: h.sendReaction,
   })
 })
@@ -152,7 +149,7 @@ describe('POST /api/whatsapp/react — WhatsApp Web (Baileys)', () => {
     expect(h.setBusinessReaction).toHaveBeenCalledTimes(1)
   })
 
-  it('maps a disconnected session to 503 with the provider message', async () => {
+  it('maps a disconnected session to 503 with the transport message', async () => {
     h.sendReaction.mockRejectedValue(
       new BaileysTransportError(
         'not_connected',
@@ -199,12 +196,12 @@ describe('POST /api/whatsapp/react — WhatsApp Web (Baileys)', () => {
   })
 
   it('wraps unexpected transport errors in the 502 error envelope', async () => {
-    h.sendReaction.mockRejectedValue(new Error('Meta down'))
+    h.sendReaction.mockRejectedValue(new Error('socket down'))
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const res = await POST(request({ message_id: 'msg-1', emoji: '👍' }))
     expect(res.status).toBe(502)
     expect(await res.json()).toEqual({
-      error: 'Failed to send reaction: Meta down',
+      error: 'Failed to send reaction: socket down',
     })
   })
 })

@@ -41,7 +41,6 @@ describe('normalizeBaileysMessage — text', () => {
   it('maps a plain conversation into a normalized inbound message event', () => {
     expect(normalizeBaileysMessage(message(), ctx)).toEqual({
       kind: 'message',
-      provider: 'baileys',
       accountId: 'acc-1',
       configOwnerUserId: 'user-1',
       providerMessageId: '3EB0MSG1',
@@ -488,7 +487,6 @@ describe('normalizeBaileysReaction', () => {
     )
     expect(event).toMatchObject({
       kind: 'reaction',
-      provider: 'baileys',
       accountId: 'acc-1',
       configOwnerUserId: 'user-1',
       providerMessageId: '3EB0REACT',

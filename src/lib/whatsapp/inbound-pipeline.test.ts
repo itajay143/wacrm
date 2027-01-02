@@ -255,7 +255,6 @@ function messageEvent(
 ): NormalizedInboundMessageEvent {
   return {
     kind: 'message',
-    provider: 'baileys',
     accountId: 'acc-1',
     configOwnerUserId: 'user-1',
     providerMessageId: '3EB0ABC123',
@@ -320,7 +319,7 @@ beforeEach(() => {
 })
 
 describe('inbound pipeline: normalized message events', () => {
-  it('persists a Baileys message with its provider + key and fans out downstream', async () => {
+  it('persists a Baileys message with its key and fans out downstream', async () => {
     const db = makeDb()
     await processInboundEvent(db, messageEvent())
 
@@ -344,7 +343,6 @@ describe('inbound pipeline: normalized message events', () => {
       error_code: null,
       error_title: null,
       error_details: null,
-      provider: 'baileys',
       whatsapp_message_key: {
         remoteJid: '15551230000@s.whatsapp.net',
         id: '3EB0ABC123',
@@ -367,7 +365,6 @@ describe('inbound pipeline: normalized message events', () => {
         message: {
           kind: 'text',
           text: 'hello',
-          meta_message_id: '3EB0ABC123',
           provider_message_id: '3EB0ABC123',
         },
       })
@@ -399,14 +396,12 @@ describe('inbound pipeline: normalized message events', () => {
     )
   })
 
-  it('stamps Cloud API rows with provider cloud_api and a null key', async () => {
-    const event = messageEvent({ provider: 'cloud_api', providerMessageKey: undefined })
+  it('persists a null Baileys key without stamping a removed provider column', async () => {
+    const event = messageEvent({ providerMessageKey: undefined })
     await processInboundEvent(makeDb(), event)
 
-    expect(h.state.upserts[0].row).toMatchObject({
-      provider: 'cloud_api',
-      whatsapp_message_key: null,
-    })
+    expect(h.state.upserts[0].row.whatsapp_message_key).toBeNull()
+    expect(h.state.upserts[0].row).not.toHaveProperty('provider')
   })
 
   it('treats a replayed delivery as a no-op', async () => {
@@ -464,7 +459,6 @@ describe('inbound pipeline: normalized message events', () => {
           kind: 'interactive_reply',
           reply_id: 'btn-1',
           reply_title: 'Yes',
-          meta_message_id: '3EB0ABC123',
           provider_message_id: '3EB0ABC123',
         },
       })
@@ -534,7 +528,6 @@ describe('inbound pipeline: normalized reaction events', () => {
   ): NormalizedInboundReactionEvent {
     return {
       kind: 'reaction',
-      provider: 'baileys',
       accountId: 'acc-1',
       configOwnerUserId: 'user-1',
       providerMessageId: '3EB0REACT',
@@ -686,7 +679,6 @@ describe('inbound pipeline: normalized reaction events', () => {
 describe('inbound pipeline: normalized status events', () => {
   const FAILED: NormalizedStatusEvent = {
     kind: 'status',
-    provider: 'cloud_api',
     accountId: 'acc-1',
     providerMessageId: 'wamid.OUT1',
     status: 'failed',
@@ -736,7 +728,6 @@ describe('inbound pipeline: normalized status events', () => {
     ]);
     const baileysStatus: NormalizedStatusEvent = {
       kind: 'status',
-      provider: 'baileys',
       accountId: 'acc-1',
       providerMessageId: '3EB0STATUS1',
       status: 'read',

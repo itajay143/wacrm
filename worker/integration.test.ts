@@ -151,7 +151,6 @@ async function createHarness(options: HarnessOptions = {}) {
     whatsapp_config: [
       {
         account_id: ACCOUNT,
-        provider: 'baileys',
         user_id: 'owner-1',
         status: 'disconnected',
       },
@@ -391,7 +390,6 @@ describe('end-to-end inbound: Baileys events → normalizer → HTTP sink → in
     const textEvent = messageEvents.find((e) => e.providerMessageId === 'IN-TEXT')!
     expect(textEvent).toMatchObject({
       kind: 'message',
-      provider: 'baileys',
       accountId: ACCOUNT,
       configOwnerUserId: 'owner-1',
       contentType: 'text',
@@ -443,7 +441,6 @@ describe('end-to-end inbound: Baileys events → normalizer → HTTP sink → in
     const reactionEvent = events.find((e) => e.kind === 'reaction')!
     expect(reactionEvent).toMatchObject({
       kind: 'reaction',
-      provider: 'baileys',
       accountId: ACCOUNT,
       targetProviderMessageId: 'IN-TEXT',
       emoji: '👍',
@@ -453,7 +450,6 @@ describe('end-to-end inbound: Baileys events → normalizer → HTTP sink → in
     expect(statusEvents).toHaveLength(2)
     expect(statusEvents[0]).toMatchObject({
       kind: 'status',
-      provider: 'baileys',
       accountId: ACCOUNT,
       providerMessageId: 'OUT-1',
       status: 'failed',

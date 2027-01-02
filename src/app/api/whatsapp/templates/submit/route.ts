@@ -36,8 +36,8 @@ function buildTemplateRow(accountId: string, payload: TemplatePayload) {
 /**
  * Create a local template (WhatsApp Web / Baileys): validate against the
  * product limits, reject a duplicate name+language, and insert the row
- * as active (`APPROVED`, source `local`, no Meta id). Saved templates
- * are usable immediately — there is no approval lifecycle.
+ * as active (`APPROVED`). Saved templates are usable immediately —
+ * there is no approval lifecycle.
  */
 async function createLocalTemplate(
   supabase: SupabaseClient,
@@ -78,7 +78,6 @@ async function createLocalTemplate(
     .from('message_templates')
     .insert({
       ...buildTemplateRow(accountId, payload),
-      source: 'local',
       user_id: userId,
     })
     .select()

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { fireEvent, jsonResponse, renderWithIntl, screen, waitFor } from '@/test/dom'
+import { fireEvent, renderWithIntl, screen, waitFor } from '@/test/dom'
 import {
   createSupabaseMock,
   hasOp,
@@ -23,17 +23,10 @@ function template(overrides: Partial<MessageTemplate> = {}): MessageTemplate {
     header_type: null,
     header_content: null,
     header_media_url: null,
-    header_handle: null,
     body_text: 'Summer sale!',
     footer_text: null,
     buttons: null,
-    sample_values: null,
     status: 'APPROVED',
-    source: 'local',
-    meta_template_id: null,
-    rejection_reason: null,
-    submission_error: null,
-    quality_score: null,
     created_at: '2027-01-01T10:00:00.000Z',
     updated_at: '2027-01-01T10:00:00.000Z',
     user_id: 'user-1',
@@ -43,8 +36,6 @@ function template(overrides: Partial<MessageTemplate> = {}): MessageTemplate {
 
 function setup(options: {
   templates?: MessageTemplate[]
-  localTemplates?: boolean
-  providerFails?: boolean
   queryError?: { message: string } | null
 } = {}) {
   const supabase = createSupabaseMock({
@@ -57,20 +48,6 @@ function setup(options: {
     },
   })
   mocks.createClient.mockReturnValue(supabase.client)
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === '/api/whatsapp/provider') {
-        if (options.providerFails) return jsonResponse({ error: 'down' }, 500)
-        return jsonResponse({
-          provider: options.localTemplates === false ? 'cloud_api' : 'baileys',
-          local_templates: options.localTemplates !== false,
-          enforce_24h_window: true,
-        })
-      }
-      return jsonResponse({})
-    }),
-  )
   return supabase
 }
 
@@ -104,7 +81,7 @@ afterEach(() => {
 
 describe('Step1ChooseTemplate', () => {
   it('loads local templates for Baileys accounts and uses local copy', async () => {
-    const supabase = setup({ templates: [template()], localTemplates: true })
+    const supabase = setup({ templates: [template()] })
     const { onSelect } = renderStep()
 
     await waitFor(() => expect(screen.getByText('summer_promo')).toBeTruthy())
@@ -117,14 +94,13 @@ describe('Step1ChooseTemplate', () => {
 
     const query = supabase.calls.find((call) => call.table === 'message_templates')
     expect(hasOp(query!, 'eq', 'status', 'APPROVED')).toBe(true)
-    expect(hasOp(query!, 'eq', 'source', 'local')).toBe(true)
 
     fireEvent.click(screen.getByText('summer_promo'))
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'tpl-1' }))
   })
 
   it('shows the local empty state when there are no active templates', async () => {
-    setup({ templates: [], localTemplates: true })
+    setup({ templates: [] })
     renderStep()
 
     await waitFor(() => expect(screen.getByText('No templates available yet.')).toBeTruthy())

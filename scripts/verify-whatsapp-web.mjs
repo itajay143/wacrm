@@ -6,19 +6,18 @@
 //   1. App   GET {app}/api/health
 //   2. Worker GET {worker}/health (sessions + queue snapshot)
 //   3. Endpoint guards: unauthenticated GETs are rejected (session,
-//      provider health/settings, legacy media compat proxy, internal
-//      events, API v1)
-//   4. Database schema facts for the WhatsApp Web migrations (provider
-//      + guardrail columns, session/command/queue tables, auth-state
-//      store, feature schema/RPCs/constraints, migration history,
-//      recovery state) when a direct Postgres/REST connection exists
-//   5. Per-account provider + session status
+//      health, config/guardrail, internal events, API v1)
+//   4. Database schema facts for the WhatsApp Web migrations (guardrail
+//      + message-key columns, final 094 removal of Meta/provider/source
+//      columns, session/command/queue tables, auth-state store, feature
+//      schema/RPCs/constraints, migration history, recovery state) when
+//      a direct Postgres/REST connection exists
+//   5. Per-account session status
 //   6. Optional, guarded API v1 smoke test: send ONE clearly tagged
 //      text message to an explicitly configured test phone
 //      (WACRM_SMOKE_TO), confirm it persisted, optionally wait for a
 //      delivery receipt and an inbound reply, and confirm the stored
-//      outbound and inbound rows carry the right provider + Baileys
-//      message key.
+//      outbound and inbound rows carry the Baileys message key.
 //
 // Read-only by default. Nothing is ever deleted, no contacts or
 // conversations are modified beyond the single smoke message to the
@@ -63,7 +62,7 @@ export const MIGRATION_EXPECTATIONS = [
     version: '075',
     file: '075_whatsapp_provider.sql',
     requirement: 'required',
-    description: 'whatsapp_config.provider',
+    description: 'whatsapp_config provider column (removed by 094)',
   },
   {
     version: '076',
@@ -93,7 +92,7 @@ export const MIGRATION_EXPECTATIONS = [
     version: '080',
     file: '080_messages_provider_key.sql',
     requirement: 'required',
-    description: 'messages.provider + whatsapp_message_key',
+    description: 'messages.whatsapp_message_key (provider column removed by 094)',
   },
   {
     version: '081',
@@ -153,7 +152,7 @@ export const MIGRATION_EXPECTATIONS = [
     version: '092',
     file: '092_dashboard_overview_cancelled_and_setup.sql',
     requirement: 'required',
-    description: 'dashboard cancelled KPIs + provider-aware setup connectivity',
+    description: 'dashboard cancelled KPIs + setup connectivity',
   },
   {
     version: '093',
@@ -163,14 +162,14 @@ export const MIGRATION_EXPECTATIONS = [
   },
   {
     version: '094',
-    file: '094_whatsapp_provider_default.sql',
+    file: '094_whatsapp_cloud_api_removal.sql',
     requirement: 'required',
-    description: 'provider defaults flipped to baileys',
+    description: 'final Baileys-only schema (Meta/provider/source columns removed)',
   },
 ];
 
 // Schema objects the deployed app/worker code relies on beyond the
-// columns/tables checked by `db.provider_columns` and `db.worker_tables`.
+// columns/tables checked by `db.schema_columns` and `db.worker_tables`.
 // Direct Postgres probes all kinds; Supabase REST can only probe columns
 // and tables (RPC/constraint probes are reported as skipped notes).
 export const FEATURE_SCHEMA_PROBES = [
@@ -403,17 +402,12 @@ export const GUARD_PROBES = [
   {
     path: '/api/whatsapp/health',
     accepted: [401],
-    description: 'provider-aware WhatsApp health requires auth',
+    description: 'WhatsApp health requires auth',
   },
   {
-    path: '/api/whatsapp/provider',
+    path: '/api/whatsapp/config',
     accepted: [401],
-    description: 'provider settings endpoint requires auth',
-  },
-  {
-    path: '/api/whatsapp/media/1234567890',
-    accepted: [401],
-    description: 'legacy media route requires auth before provider checks',
+    description: 'WhatsApp config/guardrail endpoint requires auth',
   },
   {
     path: '/api/internal/whatsapp/events',
@@ -823,31 +817,20 @@ export function summarizeAccounts(configRows, sessionRows) {
   }
   const accounts = (configRows ?? []).map((config) => {
     const accountId = String(config.account_id ?? config.accountId ?? '');
-    const provider =
-      typeof config.provider === 'string' ? config.provider : 'cloud_api';
     return {
       accountId,
-      provider,
       session: sessionsByAccount.get(accountId) ?? null,
     };
   });
   const summary = {
     total: accounts.length,
-    cloudApi: 0,
-    baileys: 0,
     connected: [],
     unpaired: [],
     attention: [],
     missingSession: [],
     accounts,
-    hasBaileys: false,
   };
   for (const account of accounts) {
-    if (account.provider !== 'baileys') {
-      summary.cloudApi += 1;
-      continue;
-    }
-    summary.baileys += 1;
     if (!account.session) {
       summary.missingSession.push(account);
     } else if (ATTENTION_SESSION_STATUSES.has(account.session.status)) {
@@ -858,18 +841,16 @@ export function summarizeAccounts(configRows, sessionRows) {
       summary.unpaired.push(account);
     }
   }
-  summary.hasBaileys = summary.baileys > 0;
   return summary;
 }
 
 export function describeAccount(account) {
   const session = account.session;
-  if (!session)
-    return `${account.accountId} (${account.provider}: no session row)`;
+  if (!session) return `${account.accountId} (no session row)`;
   const code = session.lastDisconnectCode
     ? `, code ${session.lastDisconnectCode}`
     : '';
-  return `${account.accountId} (${account.provider}: ${session.status ?? 'unknown'}${code})`;
+  return `${account.accountId} (${session.status ?? 'unknown'}${code})`;
 }
 
 /**
@@ -1007,15 +988,13 @@ export function hintForSendError(code) {
     case 'rate_limited':
       return 'Wait for Retry-After and run the harness again.';
     case 'whatsapp_not_configured':
-      return 'Configure the account under Settings → WhatsApp and confirm whatsapp_config.provider.';
+      return 'Configure the account under Settings → WhatsApp and confirm a whatsapp_config row exists.';
     case 'whatsapp_provider_unavailable':
-      return 'The account is on Baileys but the worker/transport is unreachable — check WHATSAPP_WORKER_URL, WHATSAPP_WORKER_SECRET and worker /health.';
+      return 'The WhatsApp Web worker/transport is unreachable — check WHATSAPP_WORKER_URL, WHATSAPP_WORKER_SECRET and worker /health.';
     case 'whatsapp_not_connected':
       return 'The Baileys session is not connected — pair the number in Settings → WhatsApp (or wait for the worker to reconnect) and re-run.';
     case 'window_expired':
       return 'The 24-hour customer-service window is closed: have the test phone message the business first, or disable the guardrail for this test account (enforce_24h_window=false) / set WHATSAPP_ENFORCE_24H_WINDOW=false.';
-    case 'meta_error':
-      return 'Legacy Cloud API error — Cloud API has been removed. Run the data migration to move this account to WhatsApp Web (baileys), then reconnect.';
     default:
       return undefined;
   }
@@ -1113,6 +1092,8 @@ async function createPgProbe(connectionString, timeoutMs) {
               AND (
                 (table_name = 'whatsapp_config' AND column_name IN ('provider', 'enforce_24h_window'))
                 OR (table_name = 'messages' AND column_name IN ('provider', 'whatsapp_message_key'))
+                OR (table_name = 'whatsapp_sessions' AND column_name = 'provider')
+                OR (table_name = 'message_templates' AND column_name IN ('source', 'status'))
               )`
         );
         const find = (table, column) =>
@@ -1126,6 +1107,9 @@ async function createPgProbe(connectionString, timeoutMs) {
             ),
             messagesProvider: mapPgColumn(find('messages', 'provider')),
             messagesKey: mapPgColumn(find('messages', 'whatsapp_message_key')),
+            sessionProvider: mapPgColumn(find('whatsapp_sessions', 'provider')),
+            templateSource: mapPgColumn(find('message_templates', 'source')),
+            templateStatus: mapPgColumn(find('message_templates', 'status')),
           },
         };
       } catch (err) {
@@ -1359,7 +1343,7 @@ async function createPgProbe(connectionString, timeoutMs) {
     async accounts() {
       try {
         const configs = await query(
-          `SELECT account_id, provider FROM whatsapp_config ORDER BY account_id`
+          `SELECT account_id FROM whatsapp_config ORDER BY account_id`
         );
         let sessions = [];
         try {
@@ -1376,7 +1360,7 @@ async function createPgProbe(connectionString, timeoutMs) {
     async message(id) {
       try {
         const { rows } = await query(
-          `SELECT provider, whatsapp_message_key, message_id, status
+          `SELECT whatsapp_message_key, message_id, status
              FROM messages WHERE id = $1 LIMIT 1`,
           [id]
         );
@@ -1446,17 +1430,26 @@ function createRestProbe(supabaseUrl, serviceKey, fetchImpl, timeoutMs) {
         enforce24hWindow,
         messagesProvider,
         messagesKey,
+        sessionProvider,
+        templateSource,
+        templateStatus,
       ] = await Promise.all([
         probeColumn('whatsapp_config', 'provider'),
         probeColumn('whatsapp_config', 'enforce_24h_window'),
         probeColumn('messages', 'provider'),
         probeColumn('messages', 'whatsapp_message_key'),
+        probeColumn('whatsapp_sessions', 'provider'),
+        probeColumn('message_templates', 'source'),
+        probeColumn('message_templates', 'status'),
       ]);
       const probes = {
         configProvider,
         enforce24hWindow,
         messagesProvider,
         messagesKey,
+        sessionProvider,
+        templateSource,
+        templateStatus,
       };
       const errored = Object.entries(probes).filter(
         ([, probe]) => probe.state === 'error'
@@ -1476,6 +1469,9 @@ function createRestProbe(supabaseUrl, serviceKey, fetchImpl, timeoutMs) {
           enforce24hWindow: { exists: enforce24hWindow.state === 'present' },
           messagesProvider: { exists: messagesProvider.state === 'present' },
           messagesKey: { exists: messagesKey.state === 'present' },
+          sessionProvider: { exists: sessionProvider.state === 'present' },
+          templateSource: { exists: templateSource.state === 'present' },
+          templateStatus: { exists: templateStatus.state === 'present' },
         },
       };
     },
@@ -1549,7 +1545,7 @@ function createRestProbe(supabaseUrl, serviceKey, fetchImpl, timeoutMs) {
     async accounts() {
       try {
         const cfgRes = await get(
-          'whatsapp_config?select=account_id,provider&order=account_id.asc'
+          'whatsapp_config?select=account_id&order=account_id.asc'
         );
         if (cfgRes.status !== 200 || !Array.isArray(cfgRes.body)) {
           return {
@@ -1576,7 +1572,7 @@ function createRestProbe(supabaseUrl, serviceKey, fetchImpl, timeoutMs) {
         const res = await get(
           `messages?id=eq.${encodeURIComponent(
             id
-          )}&select=provider,whatsapp_message_key,message_id,status&limit=1`
+          )}&select=whatsapp_message_key,message_id,status&limit=1`
         );
         if (res.status === 200 && Array.isArray(res.body) && res.body[0]) {
           return res.body[0];
@@ -1875,8 +1871,8 @@ export async function runVerification(input = {}) {
         ? undefined
         : 'Set SUPABASE_DB_URL (direct Postgres) or NEXT_PUBLIC_SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY for schema checks.';
       push(
-        'db.provider_columns',
-        'Provider columns (migrations 075/079/080)',
+        'db.schema_columns',
+        'WhatsApp schema columns (migrations 079/080/094)',
         status,
         detail,
         hint
@@ -1904,13 +1900,13 @@ export async function runVerification(input = {}) {
         hint
       );
     } else {
-      // 3a. Provider columns
+      // 3a. Final Baileys-only schema columns
       try {
         const result = await dbProbe.columns();
         if (!result.ok) {
           push(
-            'db.provider_columns',
-            'Provider columns (migrations 075/079/080)',
+            'db.schema_columns',
+            'WhatsApp schema columns (migrations 079/080/094)',
             'fail',
             `could not inspect columns: ${result.error}`,
             'Check the database credentials / connection.'
@@ -1921,53 +1917,67 @@ export async function runVerification(input = {}) {
             enforce24hWindow,
             messagesProvider,
             messagesKey,
+            sessionProvider,
+            templateSource,
+            templateStatus,
           } = result.columns;
+          const cleanDefault = (value) =>
+            String(value)
+              .replace(/::[a-z ]+$/, '')
+              .replace(/'/g, '');
           const missing = [];
-          if (!configProvider.exists) missing.push('whatsapp_config.provider');
-          if (!messagesProvider.exists) missing.push('messages.provider');
-          if (!messagesKey.exists)
+          if (!enforce24hWindow?.exists)
+            missing.push('whatsapp_config.enforce_24h_window');
+          if (!messagesKey?.exists)
             missing.push('messages.whatsapp_message_key');
+          const stale = [];
+          if (configProvider?.exists) stale.push('whatsapp_config.provider');
+          if (messagesProvider?.exists) stale.push('messages.provider');
+          if (sessionProvider?.exists) stale.push('whatsapp_sessions.provider');
+          if (templateSource?.exists) stale.push('message_templates.source');
           if (missing.length > 0) {
             push(
-              'db.provider_columns',
-              'Provider columns (migrations 075/079/080)',
+              'db.schema_columns',
+              'WhatsApp schema columns (migrations 079/080/094)',
               'fail',
               `missing column(s): ${missing.join(', ')}`,
-              'Apply migrations 075_whatsapp_provider.sql and 080_messages_provider_key.sql.'
+              'Apply migrations 079_whatsapp_templates_local.sql and 080_messages_provider_key.sql.'
+            );
+          } else if (stale.length > 0) {
+            push(
+              'db.schema_columns',
+              'WhatsApp schema columns (migrations 079/080/094)',
+              'fail',
+              `stale column(s) still present: ${stale.join(', ')}`,
+              'Apply 094_whatsapp_cloud_api_removal.sql (drops Meta/provider/source columns).'
             );
           } else {
-            const defaultNote = configProvider.defaultValue
-              ? ` (default ${String(configProvider.defaultValue)
-                  .replace(/::text$/, '')
-                  .replace(/'/g, '')})`
+            const guardrailDefault = enforce24hWindow?.defaultValue
+              ? ` (default ${cleanDefault(enforce24hWindow.defaultValue)})`
               : '';
-            const guardrailNote =
-              enforce24hWindow && !enforce24hWindow.exists
-                ? '; whatsapp_config.enforce_24h_window missing (apply 079_whatsapp_templates_local.sql)'
-                : enforce24hWindow?.defaultValue
-                  ? `; enforce_24h_window default ${String(
-                      enforce24hWindow.defaultValue
-                    )
-                      .replace(/::[a-z ]+$/, '')
-                      .replace(/'/g, '')}`
-                  : '';
-            const guardrailMissing =
-              enforce24hWindow && !enforce24hWindow.exists;
+            const statusDefault = templateStatus?.defaultValue
+              ? cleanDefault(templateStatus.defaultValue)
+              : '';
+            const statusBad = statusDefault && statusDefault !== 'APPROVED';
             push(
-              'db.provider_columns',
-              'Provider columns (migrations 075/079/080)',
-              guardrailMissing ? 'fail' : 'pass',
-              `whatsapp_config.provider${defaultNote}, messages.provider, messages.whatsapp_message_key present${guardrailNote}`,
-              guardrailMissing
-                ? 'Apply 079_whatsapp_templates_local.sql (local templates + enforce_24h_window column).'
+              'db.schema_columns',
+              'WhatsApp schema columns (migrations 079/080/094)',
+              statusBad ? 'fail' : 'pass',
+              `whatsapp_config.enforce_24h_window${guardrailDefault}, messages.whatsapp_message_key present; Meta/provider/source columns absent${
+                statusBad
+                  ? `; message_templates.status default ${statusDefault} (expected APPROVED)`
+                  : ''
+              }`,
+              statusBad
+                ? 'Apply 094_whatsapp_cloud_api_removal.sql (message_templates.status DEFAULT APPROVED).'
                 : undefined
             );
           }
         }
       } catch (err) {
         push(
-          'db.provider_columns',
-          'Provider columns (migrations 075/079/080)',
+          'db.schema_columns',
+          'WhatsApp schema columns (migrations 079/080/094)',
           'fail',
           `could not inspect columns: ${errorMessage(err)}`
         );
@@ -2244,7 +2254,7 @@ export async function runVerification(input = {}) {
       }
     }
 
-    // ---- 4. Accounts: provider + session status ----
+    // ---- 4. Accounts: session status ----
     let accountsError = null;
     if (dbProbe) {
       try {
@@ -2266,74 +2276,56 @@ export async function runVerification(input = {}) {
       if (accountsSummary.total === 0) {
         push(
           'accounts.sessions',
-          'Account providers and session status',
+          'Account session status',
           'warn',
           'no whatsapp_config rows found',
           'Connect a WhatsApp account in Settings → WhatsApp first.'
         );
-      } else if (!accountsSummary.hasBaileys) {
+      } else if (accountsSummary.attention.length > 0) {
+        const listed = accountsSummary.attention
+          .slice(0, 5)
+          .map(describeAccount)
+          .join(', ');
         push(
           'accounts.sessions',
-          'Account providers and session status',
+          'Account session status',
           'fail',
-          `${accountsSummary.total} account(s): all cloud_api — Cloud API was removed; run npm run migrate:cloud-api-data -- --apply and re-pair via QR`,
-          'Legacy cloud_api rows fail closed on the removal build. Run the data migration (dry-run first, then --apply) and pair each account in Settings → WhatsApp.'
+          `${accountsSummary.total} account(s); attention: ${listed}${
+            accountsSummary.attention.length > 5 ? ', …' : ''
+          }`,
+          'A Baileys session is in a terminal/attention state. Open Settings → WhatsApp for the account (or check worker logs) — banned/logged_out/conflict need action, not a restart loop.'
+        );
+      } else if (
+        accountsSummary.missingSession.length > 0 ||
+        accountsSummary.unpaired.length > 0
+      ) {
+        const pending = [
+          ...accountsSummary.missingSession,
+          ...accountsSummary.unpaired,
+        ]
+          .slice(0, 5)
+          .map(describeAccount)
+          .join(', ');
+        push(
+          'accounts.sessions',
+          'Account session status',
+          'warn',
+          `${accountsSummary.total} account(s); not connected: ${pending}${
+            accountsSummary.missingSession.length +
+              accountsSummary.unpaired.length >
+            5
+              ? ', …'
+              : ''
+          }`,
+          'Start the worker and pair the account via Settings → WhatsApp (session connect → scan QR).'
         );
       } else {
-        const counts = `${accountsSummary.total} account(s): ${accountsSummary.cloudApi} cloud_api, ${accountsSummary.baileys} baileys`;
-        const legacyNote =
-          accountsSummary.cloudApi > 0
-            ? '; legacy cloud_api account(s) need npm run migrate:cloud-api-data -- --apply'
-            : '';
-        if (accountsSummary.attention.length > 0) {
-          const listed = accountsSummary.attention
-            .slice(0, 5)
-            .map(describeAccount)
-            .join(', ');
-          push(
-            'accounts.sessions',
-            'Account providers and session status',
-            'fail',
-            `${counts}; attention: ${listed}${
-              accountsSummary.attention.length > 5 ? ', …' : ''
-            }`,
-            'A Baileys session is in a terminal/attention state. Open Settings → WhatsApp for the account (or check worker logs) — banned/logged_out/conflict need action, not a restart loop.'
-          );
-        } else if (
-          accountsSummary.missingSession.length > 0 ||
-          accountsSummary.unpaired.length > 0
-        ) {
-          const pending = [
-            ...accountsSummary.missingSession,
-            ...accountsSummary.unpaired,
-          ]
-            .slice(0, 5)
-            .map(describeAccount)
-            .join(', ');
-          push(
-            'accounts.sessions',
-            'Account providers and session status',
-            'warn',
-            `${counts}; not connected: ${pending}${
-              accountsSummary.missingSession.length +
-                accountsSummary.unpaired.length >
-              5
-                ? ', …'
-                : ''
-            }${legacyNote}`,
-            'Start the worker and pair the account via Settings → WhatsApp (session connect → scan QR).'
-          );
-        } else {
-          push(
-            'accounts.sessions',
-            'Account providers and session status',
-            accountsSummary.cloudApi > 0 ? 'warn' : 'pass',
-            `${counts}, all connected${legacyNote}`,
-            accountsSummary.cloudApi > 0
-              ? 'Legacy cloud_api rows fail closed on the removal build. Run the data migration (dry-run first, then --apply) and pair each account in Settings → WhatsApp.'
-              : undefined
-          );
-        }
+        push(
+          'accounts.sessions',
+          'Account session status',
+          'pass',
+          `${accountsSummary.total} account(s), all connected`
+        );
       }
     } else if (workerSessions.length > 0) {
       const attention = workerSessions.filter((s) =>
@@ -2349,19 +2341,19 @@ export async function runVerification(input = {}) {
       }`;
       push(
         'accounts.sessions',
-        'Account providers and session status',
+        'Account session status',
         attention.length > 0
           ? 'fail'
           : connected.length === workerSessions.length
             ? 'pass'
             : 'warn',
         detail,
-        'Database access was unavailable — provider breakdown and attention-state detail require SUPABASE_DB_URL or Supabase REST env.'
+        'Database access was unavailable — per-account attention-state detail requires SUPABASE_DB_URL or Supabase REST env.'
       );
     } else if (accountsError) {
       push(
         'accounts.sessions',
-        'Account providers and session status',
+        'Account session status',
         'fail',
         `could not read accounts: ${accountsError}`,
         'Check database access (SUPABASE_DB_URL or Supabase REST env).'
@@ -2369,7 +2361,7 @@ export async function runVerification(input = {}) {
     } else {
       push(
         'accounts.sessions',
-        'Account providers and session status',
+        'Account session status',
         'skip',
         'no database access and no worker session list available',
         'Configure SUPABASE_DB_URL or Supabase REST env, and set WHATSAPP_WORKER_URL.'
@@ -2425,7 +2417,7 @@ export async function runVerification(input = {}) {
       );
       push(
         'smoke.persistence',
-        'Stored provider + message key for smoke message',
+        'Stored message key for smoke message',
         'skip',
         'requires --smoke and database access'
       );
@@ -2729,14 +2721,14 @@ export async function runVerification(input = {}) {
       }
     }
 
-    // 5c. Persistence of provider + Baileys key
+    // 5c. Persistence of the Baileys message key
     if (!smokeResult) {
       if (!options.smoke) {
         // already pushed skip above
       } else {
         push(
           'smoke.persistence',
-          'Stored provider + message key for smoke message',
+          'Stored message key for smoke message',
           'skip',
           'smoke send did not complete'
         );
@@ -2744,7 +2736,7 @@ export async function runVerification(input = {}) {
     } else if (!dbProbe) {
       push(
         'smoke.persistence',
-        'Stored provider + message key for smoke message',
+        'Stored message key for smoke message',
         'skip',
         'requires database access (SUPABASE_DB_URL or Supabase REST env)'
       );
@@ -2754,58 +2746,39 @@ export async function runVerification(input = {}) {
         if (!row) {
           push(
             'smoke.persistence',
-            'Stored provider + message key for smoke message',
+            'Stored message key for smoke message',
             'fail',
             `messages row ${smokeResult.messageId} not found in the database`,
             'Check the app writes the sent message row (send-message.ts) and that the harness points at the same database.'
           );
+        } else if (!row.whatsapp_message_key) {
+          push(
+            'smoke.persistence',
+            'Stored message key for smoke message',
+            'warn',
+            'whatsapp_message_key is null',
+            'Baileys rows should keep the message key for reactions, quotes and receipts.'
+          );
         } else {
-          const expectedProvider = accountsSummary?.accounts.find(
-            (account) => account.accountId === smokeResult.accountId
-          )?.provider;
-          const provider = row.provider ?? null;
-          if (expectedProvider && provider !== expectedProvider) {
-            push(
-              'smoke.persistence',
-              'Stored provider + message key for smoke message',
-              'fail',
-              `messages.provider=${provider ?? 'null'}, expected ${expectedProvider} for account ${smokeResult.accountId}`,
-              'The send path must stamp messages.provider with the account provider.'
-            );
-          } else if (
-            expectedProvider === 'baileys' &&
-            !row.whatsapp_message_key
-          ) {
-            push(
-              'smoke.persistence',
-              'Stored provider + message key for smoke message',
-              'warn',
-              `messages.provider=baileys but whatsapp_message_key is null`,
-              'Baileys rows should keep the message key for reactions, quotes and receipts.'
-            );
-          } else {
-            push(
-              'smoke.persistence',
-              'Stored provider + message key for smoke message',
-              'pass',
-              `messages.provider=${provider ?? 'null'}${
-                row.whatsapp_message_key ? ', whatsapp_message_key present' : ''
-              }`
-            );
-          }
+          push(
+            'smoke.persistence',
+            'Stored message key for smoke message',
+            'pass',
+            'whatsapp_message_key present'
+          );
         }
       } catch (err) {
         push(
           'smoke.persistence',
-          'Stored provider + message key for smoke message',
+          'Stored message key for smoke message',
           'fail',
           `could not read the messages row: ${errorMessage(err)}`
         );
       }
     }
 
-    // 5d. Persistence of the inbound reply (provider + Baileys key)
-    const inboundTitle = 'Stored provider + message key for inbound reply';
+    // 5d. Persistence of the inbound reply (Baileys key)
+    const inboundTitle = 'Stored message key for inbound reply';
     if (!options.smoke) {
       push(
         'smoke.inbound_persistence',
@@ -2838,40 +2811,21 @@ export async function runVerification(input = {}) {
             `messages row ${smokeInbound.id} for the inbound reply not found in the database`,
             'Check the inbound pipeline persists worker events (POST /api/internal/whatsapp/events) against the same database.'
           );
+        } else if (!row.whatsapp_message_key) {
+          push(
+            'smoke.inbound_persistence',
+            inboundTitle,
+            'warn',
+            'inbound whatsapp_message_key is null',
+            'Baileys rows should keep the message key for reactions, quotes and replies.'
+          );
         } else {
-          const expectedProvider = accountsSummary?.accounts.find(
-            (account) => account.accountId === smokeResult?.accountId
-          )?.provider;
-          const provider = row.provider ?? null;
-          if (expectedProvider && provider !== expectedProvider) {
-            push(
-              'smoke.inbound_persistence',
-              inboundTitle,
-              'fail',
-              `inbound messages.provider=${provider ?? 'null'}, expected ${expectedProvider}`,
-              'The inbound pipeline must stamp messages.provider with the account provider.'
-            );
-          } else if (
-            expectedProvider === 'baileys' &&
-            !row.whatsapp_message_key
-          ) {
-            push(
-              'smoke.inbound_persistence',
-              inboundTitle,
-              'warn',
-              'inbound messages.provider=baileys but whatsapp_message_key is null',
-              'Baileys rows should keep the message key for reactions, quotes and replies.'
-            );
-          } else {
-            push(
-              'smoke.inbound_persistence',
-              inboundTitle,
-              'pass',
-              `inbound messages.provider=${provider ?? 'null'}${
-                row.whatsapp_message_key ? ', whatsapp_message_key present' : ''
-              }`
-            );
-          }
+          push(
+            'smoke.inbound_persistence',
+            inboundTitle,
+            'pass',
+            'inbound whatsapp_message_key present'
+          );
         }
       } catch (err) {
         push(

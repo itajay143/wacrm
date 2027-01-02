@@ -42,7 +42,6 @@ function localTemplate(overrides: Partial<MessageTemplate> = {}): MessageTemplat
     footer_text: null,
     buttons: null,
     status: 'APPROVED',
-    source: 'local',
     created_at: '2027-01-01T10:00:00.000Z',
     updated_at: '2027-01-01T10:00:00.000Z',
     user_id: 'user-1',
@@ -79,10 +78,8 @@ function setup(options: HarnessOptions = {}) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = (init?.method ?? 'GET').toUpperCase()
-    if (url === '/api/whatsapp/provider') {
+    if (url === '/api/whatsapp/config') {
       return jsonResponse({
-        provider: 'baileys',
-        local_templates: true,
         enforce_24h_window: true,
       })
     }
@@ -130,7 +127,7 @@ describe('TemplateManager', () => {
     ).toBeTruthy()
     expect(screen.queryByText('Sync from Meta')).toBeNull()
     expect(
-      fetchMock.mock.calls.some(([url]) => String(url) === '/api/whatsapp/provider'),
+      fetchMock.mock.calls.some(([url]) => String(url) === '/api/whatsapp/config'),
     ).toBe(false)
     const listCall = supabase.calls.find((c) => c.table === 'message_templates')
     expect(listCall).toBeTruthy()

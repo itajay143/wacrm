@@ -53,7 +53,6 @@ describe('GET /api/whatsapp/health', () => {
     expect(res.headers.get('Cache-Control')).toBe('private, max-age=300')
     expect(await res.json()).toMatchObject({
       state: 'disconnected',
-      provider: 'baileys',
       session: { status: 'disconnected' },
     })
   })
@@ -72,7 +71,6 @@ describe('GET /api/whatsapp/health', () => {
       state: 'connected',
       displayPhoneNumber: '+15551230000',
       quality: 'GREEN',
-      provider: 'baileys',
       session: { status: 'connected', pushName: 'Acme' },
     })
   })
@@ -84,7 +82,6 @@ describe('GET /api/whatsapp/health', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({
       state: 'disconnected',
-      provider: 'baileys',
       session: { status: 'logged_out', lastError: 'Logged out' },
     })
   })

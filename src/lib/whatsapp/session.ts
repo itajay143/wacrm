@@ -14,11 +14,10 @@ import type {
 import { isSessionStatus } from './worker-protocol'
 
 export const WHATSAPP_SESSION_COLUMNS =
-  'account_id, provider, status, me_jid, me_lid, phone_e164, push_name, last_connected_at, last_disconnect_code, last_error, reconnect_attempts, lock_owner, updated_at'
+  'account_id, status, me_jid, me_lid, phone_e164, push_name, last_connected_at, last_disconnect_code, last_error, reconnect_attempts, lock_owner, updated_at'
 
 export interface WhatsAppSessionRow {
   account_id: string
-  provider?: string | null
   status?: string | null
   me_jid?: string | null
   me_lid?: string | null
@@ -38,7 +37,6 @@ export function emptySessionSnapshot(
 ): WorkerSessionSnapshot {
   return {
     accountId,
-    provider: 'baileys',
     status: 'disconnected',
     qr: null,
     meJid: null,
@@ -64,7 +62,6 @@ export function sessionSnapshotFromRow(
     : 'disconnected'
   return {
     accountId: row.account_id || accountId,
-    provider: 'baileys',
     status,
     qr: null,
     meJid: row.me_jid ?? null,

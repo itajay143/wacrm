@@ -246,8 +246,8 @@ export async function sendMessageToConversation(
   const contact = conversation.contact;
 
   // A contact is addressable by phone number or by WhatsApp Web JID/LID
-  // (migration 081). Contacts that only ever carried a Meta BSUID and no
-  // phone/JID have no WhatsApp Web address and fail with a clear error.
+  // (migration 081). Contacts that only carry a BSUID and no phone/JID
+  // have no WhatsApp Web address and fail with a clear error.
   const resolvedTarget = resolveContactSendTarget(contact);
   if (!resolvedTarget) {
     throw new SendMessageError(
@@ -291,7 +291,6 @@ export async function sendMessageToConversation(
   // are rejected unless the account/env switch turns the product
   // guardrail off. Templates reopen the window and are exempt.
   const guardrail = checkFreeFormSendGuardrail({
-    provider: transport.provider,
     enforce24hWindow: config.enforce_24h_window,
     messageType,
     lastInboundAt: conversation.last_inbound_at,
@@ -299,7 +298,7 @@ export async function sendMessageToConversation(
   if (!guardrail.allowed) {
     throw new SendMessageError(
       'window_expired',
-      windowExpiredMessage(transport.provider),
+      windowExpiredMessage(),
       403
     );
   }
@@ -515,7 +514,6 @@ export async function sendMessageToConversation(
       message_id: waMessageId,
       status: 'sent',
       reply_to_message_id: replyToMessageId || null,
-      provider: transport.provider,
       whatsapp_message_key: messageKey,
       ...(messageParts ? { whatsapp_message_parts: messageParts } : {}),
     })

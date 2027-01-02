@@ -3,7 +3,7 @@
  *
  * A WhatsApp user can be addressed by several identifiers:
  *
- *   bsuid  business-scoped user id (legacy Meta `wa_user_id`)
+ *   bsuid  business-scoped user id (legacy `wa_user_id`)
  *   jid    phone-number JID (`<digits>@s.whatsapp.net`)
  *   phone  E.164 digits (`contacts.phone_normalized` form)
  *   lid    privacy LID (`<digits>@lid`)

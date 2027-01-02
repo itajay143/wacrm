@@ -204,7 +204,6 @@ describe('GET /api/whatsapp/broadcast/[id]/queue', () => {
   it('returns the poll view for members', async () => {
     callerRole = 'viewer';
     h.getBroadcastQueueStatus.mockResolvedValue({
-      provider: 'baileys',
       broadcast: { id: 'bc-1', status: 'sending' },
       queue: { queued: 2, processing: 1, sent: 0, failed: 0, cancelled: 0, total: 3 },
       pending_recipients: 3,
@@ -214,7 +213,6 @@ describe('GET /api/whatsapp/broadcast/[id]/queue', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
       success: true,
-      provider: 'baileys',
       queue: { queued: 2, processing: 1 },
       done: false,
     });

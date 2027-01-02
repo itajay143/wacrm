@@ -1144,8 +1144,7 @@
       "fetchRecipientsFailed": "No se pudieron obtener los destinatarios de la difusión",
       "apiRequestFailed": "Falló la solicitud a la API de difusión",
       "noPhoneOnContact": "El contacto no tiene número de teléfono",
-      "unknownError": "Error desconocido",
-      "providerLookupFailed": "No se pudo determinar el proveedor de WhatsApp. Revisa tu conexión e inténtalo de nuevo."
+      "unknownError": "Error desconocido"
     }
   },
   "Automations": {
@@ -1894,7 +1893,6 @@
     "whatsapp": {
       "title": "Conexión con WhatsApp",
       "description": "Conecta tu número de WhatsApp escaneando un código QR. El estado de la sesión y la configuración están aquí.",
-      "providerAdminOnly": "Solo los administradores de la cuenta pueden cambiar la configuración de WhatsApp.",
       "web": {
         "title": "Sesión de WhatsApp Web",
         "description": "Vincula un número de teléfono escaneando un código QR desde WhatsApp en tu teléfono. La sesión se ejecuta en el worker de WhatsApp y se reconecta automáticamente tras reinicios.",
@@ -1945,13 +1943,13 @@
         "updatedAt": "Última actualización",
         "workerUnreachableTitle": "Worker de WhatsApp inaccesible",
         "workerUnreachable": "No se puede acceder al servicio worker. Verifica que el contenedor worker esté en ejecución y que WHATSAPP_WORKER_URL / WHATSAPP_WORKER_SECRET estén configurados.",
-        "workerNotConfiguredTitle": "Worker de WhatsApp no configurado",
-        "cloudApiRemovedTitle": "La API de WhatsApp Cloud fue eliminada"
+        "workerNotConfiguredTitle": "Worker de WhatsApp no configurado"
       },
       "guardrailTitle": "Aplicar la ventana de respuesta de 24 horas",
       "guardrailDesc": "Solo permite respuestas libres dentro de las 24 horas posteriores al último mensaje del cliente. Después, las respuestas necesitan una plantilla. Desactívalo para permitir que los agentes respondan en cualquier momento.",
       "guardrailUpdated": "Configuración de la ventana de respuesta actualizada",
-      "guardrailUpdateFailed": "No se pudo actualizar la configuración de la ventana de respuesta"
+      "guardrailUpdateFailed": "No se pudo actualizar la configuración de la ventana de respuesta",
+      "adminOnly": "Solo los administradores de la cuenta pueden cambiar la configuración de WhatsApp."
     },
     "sections": {
       "overview": "Resumen",
@@ -2474,14 +2472,7 @@
     "COP": "Peso colombiano"
   },
   "TemplateStatus": {
-    "DRAFT": "Borrador",
-    "PENDING": "Pendiente",
-    "APPROVED": "Aprobada",
-    "REJECTED": "Rechazada",
-    "PAUSED": "Pausada",
-    "DISABLED": "Desactivada",
-    "IN_APPEAL": "En apelación",
-    "PENDING_DELETION": "Eliminación pendiente"
+    "APPROVED": "Aprobada"
   },
   "StarterAutomations": {
     "welcome_message": {
@@ -3003,13 +2994,11 @@
       "noConfig": "Aún no hay configuración de WhatsApp guardada. Conecta tu número de WhatsApp para empezar.",
       "saveFailed": "Error al guardar la configuración",
       "deleteFailed": "Error al eliminar la configuración",
-      "cloudApiRemoved": "La API de WhatsApp Cloud ya no es compatible. Conecta tu número de WhatsApp mediante WhatsApp Web en Configuración → WhatsApp."
+      "invalidGuardrailBody": "Cuerpo de solicitud no válido: se esperaba que enforce_24h_window fuera true o false.",
+      "guardrailUpdateFailed": "No se pudo actualizar la configuración de la ventana de respuesta."
     },
     "media": {
-      "idRequired": "El ID del archivo multimedia es obligatorio",
-      "fetchFailed": "Error al obtener el archivo multimedia",
-      "notFound": "Archivo multimedia no encontrado",
-      "legacyUnavailable": "Este enlace multimedia heredado de Meta solo está disponible para cuentas de Cloud API: los archivos de WhatsApp Web (Baileys) se sirven desde /api/media."
+      "notFound": "Archivo multimedia no encontrado"
     },
     "react": {
       "idEmojiRequired": "message_id y emoji son obligatorios",
@@ -3039,14 +3028,8 @@
       "submitFailed": "Error al enviar la plantilla."
     },
     "whatsappSession": {
-      "notBaileys": "Esta cuenta todavía usa el proveedor eliminado de WhatsApp Cloud API. Ejecuta npm run migrate:cloud-api-data -- --apply y vuelve a vincular esta cuenta mediante el código QR en Configuración → WhatsApp.",
       "notConnected": "La sesión de WhatsApp Web aún no está conectada.",
-      "invalidBody": "El cuerpo de la solicitud debe ser JSON válido.",
-      "invalidProvider": "provider debe ser baileys."
-    },
-    "provider": {
-      "invalidBody": "Cuerpo de solicitud no válido: se esperaba que enforce_24h_window fuera true o false.",
-      "updateFailed": "No se pudo actualizar la configuración del proveedor de WhatsApp."
+      "invalidBody": "El cuerpo de la solicitud debe ser JSON válido."
     }
   }
 }

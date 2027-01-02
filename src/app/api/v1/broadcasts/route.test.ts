@@ -60,7 +60,6 @@ function baileysPlan() {
   return {
     broadcastId: 'b1',
     accountId: 'account-1',
-    provider: 'baileys',
     templateName: 'promo_july',
     templateLanguage: 'en_US',
     phoneNumberId: null,

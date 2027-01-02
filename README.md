@@ -197,9 +197,14 @@ Key pages:
 - [WhatsApp Web (Baileys) provider](./docs/whatsapp-web-baileys.md) —
   QR pairing through the worker, auth state, local templates, broadcast
   pacing and ban/ToS risk
-- [Cloud API removal and data migration](./docs/whatsapp-web-baileys-cloud-api-removal.md)
-  — converting legacy Cloud API accounts, templates and media before
-  the removal build is deployed
+- [Cloud API removal notes](./docs/whatsapp-web-baileys-cloud-api-removal.md)
+  — final Baileys-only schema and the surfaces removed with the Meta
+  Cloud API provider
+- [Baileys quick-start](./docs/whatsapp-web-baileys-quickstart.md) and
+  [rollout guide](./docs/whatsapp-web-baileys-rollout.md) — setup,
+  soak checklist, monitoring and incidents
+- [Baileys verification](./docs/whatsapp-web-baileys-verification.md) —
+  local checks and the live verification harness
 - [Public API (`/api/v1`)](./docs/public-api.md) — API keys, scopes,
   messages, contacts, conversations, broadcasts and outbound webhooks
 - [MCP server](./docs/mcp.md) — drive your CRM from Claude, Cursor and

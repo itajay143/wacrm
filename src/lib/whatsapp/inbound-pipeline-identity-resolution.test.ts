@@ -345,7 +345,6 @@ function event(
 ): NormalizedInboundMessageEvent {
   return {
     kind: 'message',
-    provider: 'baileys',
     accountId: 'acc-1',
     configOwnerUserId: 'user-1',
     providerMessageId: 'msg-1',

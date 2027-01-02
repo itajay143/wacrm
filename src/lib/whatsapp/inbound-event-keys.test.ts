@@ -22,7 +22,6 @@ const identity = {
 function message(overrides: Partial<NormalizedInboundMessageEvent> = {}): NormalizedInboundMessageEvent {
   return {
     kind: 'message',
-    provider: 'baileys',
     accountId: 'acc-1',
     configOwnerUserId: 'owner-1',
     providerMessageId: 'IN-1',
@@ -51,7 +50,6 @@ function reaction(
 ): NormalizedInboundReactionEvent {
   return {
     kind: 'reaction',
-    provider: 'baileys',
     accountId: 'acc-1',
     configOwnerUserId: 'owner-1',
     providerMessageId: 'REACT-1',
@@ -71,7 +69,6 @@ function reaction(
 function status(overrides: Partial<NormalizedStatusEvent> = {}): NormalizedStatusEvent {
   return {
     kind: 'status',
-    provider: 'baileys',
     accountId: 'acc-1',
     providerMessageId: 'OUT-1',
     status: 'read',

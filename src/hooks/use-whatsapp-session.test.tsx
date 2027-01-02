@@ -8,7 +8,6 @@ import { useWhatsAppSession } from './use-whatsapp-session'
 function snapshot(overrides: Partial<WorkerSessionSnapshot> = {}): WorkerSessionSnapshot {
   return {
     accountId: 'acct-1',
-    provider: 'baileys',
     status: 'disconnected',
     qr: null,
     meJid: null,
@@ -28,7 +27,7 @@ function snapshot(overrides: Partial<WorkerSessionSnapshot> = {}): WorkerSession
 const READY_WORKER = { configured: true, reachable: true, error: null }
 
 function statusPayload(session: WorkerSessionSnapshot | null) {
-  return { provider: 'baileys', session, worker: READY_WORKER }
+  return { session, worker: READY_WORKER }
 }
 
 afterEach(() => {
@@ -53,28 +52,6 @@ describe('useWhatsAppSession', () => {
     expect(result.current.worker).toEqual(READY_WORKER)
     expect(result.current.error).toBeNull()
     expect(fetchMock).toHaveBeenCalledWith('/api/whatsapp/session/status', { cache: 'no-store' })
-    unmount()
-  })
-
-  it('exposes the provider and removal message for legacy cloud_api accounts', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        jsonResponse({
-          provider: 'cloud_api',
-          session: null,
-          worker: { configured: true, reachable: false, error: null },
-          reason: 'cloud_api_removed',
-          message: 'WhatsApp Cloud API is no longer supported.',
-        }),
-      ),
-    )
-
-    const { result, unmount } = renderHook(() => useWhatsAppSession(true))
-    await waitFor(() => expect(result.current.loading).toBe(false))
-    expect(result.current.provider).toBe('cloud_api')
-    expect(result.current.session).toBeNull()
-    expect(result.current.message).toBe('WhatsApp Cloud API is no longer supported.')
     unmount()
   })
 

@@ -6,8 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // Quoting and reacting to a bot/flow message later needs the exact
 // chat (PN vs LID) it went out on. The transport returns a
 // `ProviderMessageKey` for Baileys; the engine must store it in
-// `messages.whatsapp_message_key` (and leave Cloud API rows without
-// the column, exactly as before).
+// `messages.whatsapp_message_key`.
 // ============================================================
 
 const h = vi.hoisted(() => ({
@@ -21,12 +20,9 @@ const h = vi.hoisted(() => ({
     wa_lid: '123456789012345@lid',
   } as Record<string, unknown>,
   config: {
-    provider: 'baileys',
-    phone_number_id: null,
-    access_token: null,
+    account_id: 'acct-1',
   } as Record<string, unknown>,
   transport: {
-    provider: 'baileys',
     sendText: vi.fn(),
     sendMedia: vi.fn(),
     sendInteractiveButtons: vi.fn(),
@@ -109,8 +105,7 @@ beforeEach(() => {
     wa_jid: null,
     wa_lid: '123456789012345@lid',
   };
-  h.config = { provider: 'baileys', phone_number_id: null, access_token: null };
-  h.transport.provider = 'baileys';
+  h.config = { enforce_24h_window: true };
   h.transport.sendText = vi.fn(async (args: Record<string, unknown>) => {
     h.sent.push({ method: 'sendText', args });
     return { providerMessageId: KEY.id, key: KEY };
@@ -139,7 +134,6 @@ describe('flows engine sends — Baileys key persistence', () => {
     expect(h.inserted[0]).toMatchObject({
       content_type: 'text',
       message_id: KEY.id,
-      provider: 'baileys',
       whatsapp_message_key: KEY,
     });
   });
@@ -154,7 +148,6 @@ describe('flows engine sends — Baileys key persistence', () => {
 
     expect(h.inserted[0]).toMatchObject({
       content_type: 'image',
-      provider: 'baileys',
       whatsapp_message_key: KEY,
     });
   });
@@ -168,7 +161,6 @@ describe('flows engine sends — Baileys key persistence', () => {
 
     expect(h.inserted[0]).toMatchObject({
       content_type: 'interactive',
-      provider: 'baileys',
       whatsapp_message_key: KEY,
     });
   });
@@ -188,9 +180,7 @@ describe('flows engine sends — 24-hour guardrail', () => {
   it('allows a free-form send when the account switched the guardrail off', async () => {
     h.lastInboundAt = null;
     h.config = {
-      provider: 'baileys',
-      phone_number_id: null,
-      access_token: null,
+      account_id: 'acct-1',
       enforce_24h_window: false,
     };
     await engineSendText({ ...ARGS, text: 'Allowed' });

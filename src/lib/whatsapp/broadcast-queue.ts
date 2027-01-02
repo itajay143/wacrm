@@ -33,7 +33,6 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { MessageTemplate } from '@/types';
 import type { SendTimeParams } from '@/lib/whatsapp/send-time-params';
-import { normalizeProvider } from '@/lib/whatsapp/transport';
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body';
 import {
   isValidE164,
@@ -532,20 +531,13 @@ export async function enqueuePendingBroadcastRecipients(
 
   const { data: config, error: configError } = await db
     .from('whatsapp_config')
-    .select('provider')
+    .select('account_id')
     .eq('account_id', params.accountId)
     .maybeSingle();
   if (configError || !config) {
     throw new BroadcastQueueError(
       'whatsapp_not_configured',
       'WhatsApp not configured. Please set up your WhatsApp integration first.',
-      400,
-    );
-  }
-  if (normalizeProvider((config as { provider?: string | null }).provider) !== 'baileys') {
-    throw new BroadcastQueueError(
-      'not_baileys',
-      'Queued broadcast sending is only used for WhatsApp Web (Baileys) accounts',
       400,
     );
   }
@@ -696,7 +688,6 @@ export interface BroadcastQueueCounts {
 }
 
 export interface BroadcastQueueStatus {
-  provider: 'cloud_api' | 'baileys';
   broadcast: {
     id: string;
     status: string;
@@ -770,15 +761,6 @@ export async function getBroadcastQueueStatus(
     throw new BroadcastQueueError('not_found', 'Broadcast not found', 404);
   }
 
-  const { data: config } = await db
-    .from('whatsapp_config')
-    .select('provider')
-    .eq('account_id', accountId)
-    .maybeSingle();
-  const provider = normalizeProvider(
-    (config as { provider?: string | null } | null)?.provider,
-  );
-
   const counts: Record<QueueStatus, number> = {
     queued: 0,
     processing: 0,
@@ -826,7 +808,6 @@ export async function getBroadcastQueueStatus(
   }
 
   return {
-    provider,
     broadcast: {
       id: row.id,
       status: row.status,

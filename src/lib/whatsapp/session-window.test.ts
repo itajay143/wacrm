@@ -47,23 +47,15 @@ describe('customerServiceWindowState', () => {
 
 describe('resolveWindowGuardrail', () => {
   it('enforces by default', () => {
-    expect(resolveWindowGuardrail({ provider: 'baileys' }, {}).enforced).toBe(
-      true,
-    );
+    expect(resolveWindowGuardrail({}, {}).enforced).toBe(true);
   });
 
   it('honours the per-account off switch', () => {
     expect(
-      resolveWindowGuardrail(
-        { provider: 'baileys', enforce24hWindow: false },
-        {},
-      ).enforced,
+      resolveWindowGuardrail({ enforce24hWindow: false }, {}).enforced,
     ).toBe(false);
     expect(
-      resolveWindowGuardrail(
-        { provider: 'baileys', enforce24hWindow: true },
-        {},
-      ).enforced,
+      resolveWindowGuardrail({ enforce24hWindow: true }, {}).enforced,
     ).toBe(true);
   });
 
@@ -71,7 +63,7 @@ describe('resolveWindowGuardrail', () => {
     for (const value of ['false', '0', 'off', 'OFF', ' False ']) {
       expect(
         resolveWindowGuardrail(
-          { provider: 'baileys' },
+          {},
           { WHATSAPP_ENFORCE_24H_WINDOW: value },
         ).enforced,
       ).toBe(false);
@@ -79,17 +71,11 @@ describe('resolveWindowGuardrail', () => {
     for (const value of ['true', '1', 'on', '']) {
       expect(
         resolveWindowGuardrail(
-          { provider: 'baileys' },
+          {},
           { WHATSAPP_ENFORCE_24H_WINDOW: value },
         ).enforced,
       ).toBe(true);
     }
-  });
-
-  it('keeps the provider on the resolution for provider-aware copy', () => {
-    expect(
-      resolveWindowGuardrail({ provider: 'baileys' }, {}).provider,
-    ).toBe('baileys');
   });
 
   it('exposes the env helper', () => {
@@ -108,7 +94,6 @@ describe('checkFreeFormSendGuardrail', () => {
   it('always allows templates, even outside the window', () => {
     expect(
       checkFreeFormSendGuardrail({
-        provider: 'baileys',
         messageType: 'template',
         lastInboundAt: null,
         now,
@@ -117,33 +102,28 @@ describe('checkFreeFormSendGuardrail', () => {
     ).toBe(true);
   });
 
-  it('blocks free-form sends outside the window for both providers', () => {
-    for (const provider of ['cloud_api', 'baileys'] as const) {
-      expect(
-        checkFreeFormSendGuardrail({
-          provider,
-          messageType: 'text',
-          lastInboundAt: stale,
-          now,
-          env: {},
-        }),
-      ).toEqual({ allowed: false, reason: 'window_expired' });
-      expect(
-        checkFreeFormSendGuardrail({
-          provider,
-          messageType: 'image',
-          lastInboundAt: null,
-          now,
-          env: {},
-        }).allowed,
-      ).toBe(false);
-    }
+  it('blocks free-form sends outside the window', () => {
+    expect(
+      checkFreeFormSendGuardrail({
+        messageType: 'text',
+        lastInboundAt: stale,
+        now,
+        env: {},
+      }),
+    ).toEqual({ allowed: false, reason: 'window_expired' });
+    expect(
+      checkFreeFormSendGuardrail({
+        messageType: 'image',
+        lastInboundAt: null,
+        now,
+        env: {},
+      }).allowed,
+    ).toBe(false);
   });
 
   it('allows free-form sends inside the window', () => {
     expect(
       checkFreeFormSendGuardrail({
-        provider: 'baileys',
         messageType: 'text',
         lastInboundAt: fresh,
         now,
@@ -152,10 +132,9 @@ describe('checkFreeFormSendGuardrail', () => {
     ).toBe(true);
   });
 
-  it('honours the Baileys account switch and the env kill switch', () => {
+  it('honours the account switch and the env kill switch', () => {
     expect(
       checkFreeFormSendGuardrail({
-        provider: 'baileys',
         enforce24hWindow: false,
         messageType: 'text',
         lastInboundAt: stale,
@@ -165,7 +144,6 @@ describe('checkFreeFormSendGuardrail', () => {
     ).toBe(true);
     expect(
       checkFreeFormSendGuardrail({
-        provider: 'baileys',
         messageType: 'text',
         lastInboundAt: stale,
         now,
@@ -174,21 +152,8 @@ describe('checkFreeFormSendGuardrail', () => {
     ).toBe(true);
   });
 
-  it('keeps Cloud API enforced even when the account flag is false', () => {
-    expect(
-      checkFreeFormSendGuardrail({
-        provider: 'baileys',
-        enforce24hWindow: false,
-        messageType: 'text',
-        lastInboundAt: stale,
-        now,
-        env: {},
-      }).allowed,
-    ).toBe(true);
-  });
-
   it('returns WhatsApp Web copy', () => {
-    expect(windowExpiredMessage('baileys')).not.toContain('Meta');
-    expect(windowExpiredMessage('baileys')).toContain('template');
+    expect(windowExpiredMessage()).not.toContain('Meta');
+    expect(windowExpiredMessage()).toContain('template');
   });
 });

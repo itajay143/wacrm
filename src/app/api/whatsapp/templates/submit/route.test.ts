@@ -103,12 +103,11 @@ describe('POST /api/whatsapp/templates/submit (local templates)', () => {
       name: 'order_update',
       language: 'en_US',
       status: 'APPROVED',
-      source: 'local',
     })
   })
 
   it('refuses to create a duplicate name + language', async () => {
-    existingTemplate = { id: 'tpl-teammate', status: 'APPROVED', source: 'local' }
+    existingTemplate = { id: 'tpl-teammate', status: 'APPROVED' }
 
     const res = await submit()
 
@@ -118,8 +117,8 @@ describe('POST /api/whatsapp/templates/submit (local templates)', () => {
     expect(writes).toHaveLength(0)
   })
 
-  it('refuses a duplicate over a legacy row in any status', async () => {
-    existingTemplate = { id: 'tpl-2', status: 'DISABLED', source: 'meta' }
+  it('refuses a duplicate over a disabled row', async () => {
+    existingTemplate = { id: 'tpl-2', status: 'DISABLED' }
 
     const res = await submit()
 

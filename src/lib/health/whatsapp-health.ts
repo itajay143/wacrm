@@ -40,7 +40,6 @@ export interface WhatsAppHealth {
   state: 'connected' | 'disconnected';
   displayPhoneNumber: string | null;
   quality: QualityRating;
-  provider: 'baileys';
   session: WhatsAppSessionHealth;
 }
 
@@ -95,7 +94,6 @@ export function baileysHealthFromRow(
       state: 'connected',
       displayPhoneNumber: displayPhone(row),
       quality: 'GREEN',
-      provider: 'baileys',
       session,
     };
   }
@@ -104,7 +102,6 @@ export function baileysHealthFromRow(
     state: 'disconnected',
     displayPhoneNumber: null,
     quality: status === 'banned' ? 'RED' : 'UNKNOWN',
-    provider: 'baileys',
     session,
   };
 }

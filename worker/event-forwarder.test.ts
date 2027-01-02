@@ -15,7 +15,6 @@ function loggerWithSink() {
 function event(id: string): NormalizedInboundEvent {
   return {
     kind: 'message',
-    provider: 'baileys',
     accountId: 'acc-1',
     configOwnerUserId: 'owner-1',
     providerMessageId: id,

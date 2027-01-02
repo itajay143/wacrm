@@ -15,11 +15,8 @@ export interface SessionWorkerInfo {
 }
 
 export interface SessionStatusResponse {
-  provider: 'cloud_api' | 'baileys'
   session: WorkerSessionSnapshot | null
   worker: SessionWorkerInfo
-  reason?: string | null
-  message?: string | null
 }
 
 export interface SessionActionResult {
@@ -28,10 +25,8 @@ export interface SessionActionResult {
 }
 
 export interface UseWhatsAppSessionResult {
-  provider: 'cloud_api' | 'baileys'
   session: WorkerSessionSnapshot | null
   worker: SessionWorkerInfo | null
-  message: string | null
   loading: boolean
   error: string | null
   busy: boolean
@@ -57,10 +52,8 @@ function pollIntervalFor(status: SessionStatus | undefined): number {
 }
 
 export function useWhatsAppSession(enabled: boolean): UseWhatsAppSessionResult {
-  const [provider, setProvider] = useState<'cloud_api' | 'baileys'>('baileys')
   const [session, setSession] = useState<WorkerSessionSnapshot | null>(null)
   const [worker, setWorker] = useState<SessionWorkerInfo | null>(null)
-  const [message, setMessage] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -92,10 +85,8 @@ export function useWhatsAppSession(enabled: boolean): UseWhatsAppSessionResult {
       }
       const data = (await res.json()) as SessionStatusResponse
       if (!mountedRef.current) return
-      setProvider(data.provider ?? 'baileys')
       setSession(data.session)
       setWorker(data.worker)
-      setMessage(typeof data.message === 'string' ? data.message : null)
       statusRef.current = data.session?.status
       setError(null)
       setLoading(false)
@@ -182,10 +173,8 @@ export function useWhatsAppSession(enabled: boolean): UseWhatsAppSessionResult {
   )
 
   return {
-    provider,
     session,
     worker,
-    message,
     loading,
     error,
     busy,

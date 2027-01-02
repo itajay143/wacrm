@@ -5,7 +5,6 @@ import type { MessageTemplate } from '@/types';
 const h = vi.hoisted(() => ({
   getTransport: vi.fn(),
   transport: {
-    provider: 'baileys' as const,
     sendText: vi.fn(),
     sendMedia: vi.fn(),
     sendTemplate: vi.fn(),
@@ -16,9 +15,6 @@ const h = vi.hoisted(() => ({
   },
   config: {
     id: 'cfg-1',
-    provider: 'baileys',
-    phone_number_id: null,
-    access_token: null,
   } as Record<string, unknown>,
   captured: {
     message: null as Record<string, unknown> | null,
@@ -72,7 +68,6 @@ const TEMPLATE_ROW: MessageTemplate = {
   category: 'Utility',
   language: 'en_US',
   body_text: 'Your order {{1}} ships on {{2}}',
-  source: 'local',
   created_at: '2027-01-01T00:00:00Z',
 };
 
@@ -128,7 +123,7 @@ function baileysKey(id: string, to = '15551234567') {
 beforeEach(() => {
   h.captured.message = null;
   h.captured.conversation = null;
-  h.config = { id: 'cfg-1', provider: 'baileys', phone_number_id: null, access_token: null };
+  h.config = { id: 'cfg-1', account_id: 'acct-1' };
   for (const fn of Object.values(h.transport)) {
     if (typeof fn === 'function') fn.mockReset();
   }
@@ -157,7 +152,7 @@ beforeEach(() => {
 });
 
 describe('API v1 send path against a Baileys transport', () => {
-  it('sends text, persists provider=baileys with the opaque id + message key', async () => {
+  it('sends text and persists the opaque id + message key', async () => {
     const result = await sendMessageToConversation(fakeDb(), 'acct-1', {
       conversationId: 'cv-1',
       messageType: 'text',
@@ -177,7 +172,6 @@ describe('API v1 send path against a Baileys transport', () => {
       content_text: 'Hello from the API',
       message_id: '3EB0TEXT',
       status: 'sent',
-      provider: 'baileys',
       whatsapp_message_key: baileysKey('3EB0TEXT'),
     });
   });
@@ -209,7 +203,6 @@ describe('API v1 send path against a Baileys transport', () => {
       content_text: 'Your order A123 ships on Friday',
       template_name: 'order_update',
       message_id: '3EB0TPL',
-      provider: 'baileys',
       whatsapp_message_key: baileysKey('3EB0TPL'),
     });
   });
@@ -233,7 +226,6 @@ describe('API v1 send path against a Baileys transport', () => {
     expect(h.captured.message).toMatchObject({
       content_type: 'image',
       media_url: '/api/media/chat-media/account-1/inbound/photo.jpg',
-      provider: 'baileys',
       message_id: '3EB0MEDIA',
     });
 
@@ -263,7 +255,6 @@ describe('API v1 send path against a Baileys transport', () => {
     expect(h.captured.message).toMatchObject({
       content_type: 'interactive',
       content_text: 'Pick one',
-      provider: 'baileys',
       message_id: '3EB0BTN',
     });
   });
@@ -304,7 +295,7 @@ describe('API v1 send path against a Baileys transport', () => {
 
   it('still allows free-form text outside the 24h window (API guardrail is documented as UI-only)', async () => {
     // The API does not reject text sends based on the customer-service
-    // window; Cloud API lets Meta reject, WhatsApp Web delivers. This
+    // window; WhatsApp Web delivers the send itself. This
     // locks the documented public contract.
     const result = await sendMessageToConversation(fakeDb(), 'acct-1', {
       conversationId: 'cv-1',
@@ -352,7 +343,6 @@ describe('API v1 send path against a Baileys transport', () => {
       });
       expect(h.captured.message).toMatchObject({
         message_id: '3EB0RPC',
-        provider: 'baileys',
         whatsapp_message_key: baileysKey('3EB0RPC'),
       });
     } finally {
@@ -408,7 +398,7 @@ describe('API v1 send path against a Baileys transport', () => {
     'maps Baileys transport error %s (%i) to %s (%i)',
     async (transportCode, httpStatus, apiCode, apiStatus) => {
       h.transport.sendText.mockRejectedValue(
-        new BaileysTransportError(transportCode, 'provider said no', httpStatus)
+        new BaileysTransportError(transportCode, 'worker said no', httpStatus)
       );
       const err = await sendMessageToConversation(fakeDb(), 'acct-1', {
         conversationId: 'cv-1',

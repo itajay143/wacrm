@@ -42,7 +42,6 @@ vi.mock('./message-composer', () => ({
   CHAT_MEDIA_BUCKET: 'chat-media',
   MessageComposer: (props: {
     sessionExpired: boolean
-    provider: string
     replyTo?: { id: string; authorLabel: string; preview: string } | null
     onSend: (text: string, replyToId?: string) => void
     onSendInteractive: (payload: unknown, replyToId?: string) => void
@@ -51,7 +50,6 @@ vi.mock('./message-composer', () => ({
     <div
       data-testid="composer"
       data-expired={String(props.sessionExpired)}
-      data-provider={props.provider}
       data-reply-to={props.replyTo?.id ?? ''}
     >
       <button type="button" onClick={() => props.onSend('Hi there')}>
@@ -189,7 +187,7 @@ interface HarnessOptions {
   contact?: Contact | null
   conversation?: Conversation | null
   messages?: Message[]
-  providerView?: Record<string, unknown> | (() => Response)
+  configView?: Record<string, unknown> | (() => Response)
   sendResponse?: (init?: RequestInit) => Response
   reactResponse?: () => Response
   statusError?: unknown
@@ -239,12 +237,10 @@ function setup(options: HarnessOptions = {}) {
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url === '/api/whatsapp/provider') {
-      if (typeof options.providerView === 'function') return options.providerView()
+    if (url === '/api/whatsapp/config') {
+      if (typeof options.configView === 'function') return options.configView()
       return jsonResponse(
-        options.providerView ?? {
-          provider: 'cloud_api',
-          local_templates: false,
+        options.configView ?? {
           enforce_24h_window: true,
         },
       )
@@ -341,7 +337,7 @@ describe('MessageThread session guardrail', () => {
     const lastInboundAt = new Date(Date.now() - 25 * 3600 * 1000).toISOString()
     renderThread({
       conversation: makeConversation({ last_inbound_at: lastInboundAt }),
-      providerView: { provider: 'cloud_api', enforce_24h_window: true },
+      configView: { enforce_24h_window: true },
     })
 
     await waitFor(() => expect(screen.getByText('Expired')).toBeTruthy())
@@ -354,7 +350,7 @@ describe('MessageThread session guardrail', () => {
     const lastInboundAt = new Date(Date.now() - 2 * 3600 * 1000).toISOString()
     renderThread({
       conversation: makeConversation({ last_inbound_at: lastInboundAt }),
-      providerView: { provider: 'cloud_api', enforce_24h_window: true },
+      configView: { enforce_24h_window: true },
     })
 
     await waitFor(() => expect(screen.getByText('22h remaining')).toBeTruthy())
@@ -364,7 +360,7 @@ describe('MessageThread session guardrail', () => {
   it('shows No customer messages when there is no inbound timestamp', async () => {
     renderThread({
       conversation: makeConversation(),
-      providerView: { provider: 'cloud_api', enforce_24h_window: true },
+      configView: { enforce_24h_window: true },
     })
 
     await waitFor(() => expect(screen.getByText('No customer messages')).toBeTruthy())
@@ -376,7 +372,7 @@ describe('MessageThread session guardrail', () => {
     renderThread({
       conversation: makeConversation({ last_inbound_at: null }),
       messages: [makeMessage({ id: 'old-1', created_at: createdAt })],
-      providerView: { provider: 'cloud_api', enforce_24h_window: true },
+      configView: { enforce_24h_window: true },
     })
 
     await waitFor(() => expect(screen.getByText('Expired')).toBeTruthy())
@@ -386,7 +382,7 @@ describe('MessageThread session guardrail', () => {
     const lastInboundAt = new Date(Date.now() - 30 * 3600 * 1000).toISOString()
     renderThread({
       conversation: makeConversation({ last_inbound_at: lastInboundAt }),
-      providerView: { provider: 'baileys', enforce_24h_window: false },
+      configView: { enforce_24h_window: false },
     })
 
     await waitFor(() =>
@@ -399,18 +395,18 @@ describe('MessageThread session guardrail', () => {
     const lastInboundAt = new Date(Date.now() - 2 * 3600 * 1000).toISOString()
     renderThread({
       conversation: makeConversation({ last_inbound_at: lastInboundAt }),
-      providerView: { provider: 'baileys', enforce_24h_window: false },
+      configView: { enforce_24h_window: false },
     })
 
     await waitFor(() => expect(screen.getByText('22h remaining')).toBeTruthy())
     expect(screen.getByTestId('composer').getAttribute('data-expired')).toBe('false')
   })
 
-  it('fails safe to the enforced guardrail when the provider lookup fails', async () => {
+  it('fails safe to the enforced guardrail when the config lookup fails', async () => {
     const lastInboundAt = new Date(Date.now() - 30 * 3600 * 1000).toISOString()
     renderThread({
       conversation: makeConversation({ last_inbound_at: lastInboundAt }),
-      providerView: () => jsonResponse({ error: 'down' }, 500),
+      configView: () => jsonResponse({ error: 'down' }, 500),
     })
 
     await waitFor(() => expect(screen.getByText('Expired')).toBeTruthy())

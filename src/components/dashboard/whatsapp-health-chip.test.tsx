@@ -21,7 +21,6 @@ describe('WhatsAppHealthChip', () => {
       displayPhoneNumber: '+15551234567',
       quality: 'GREEN',
       limit: null,
-      provider: 'baileys',
       session: {
         status: 'connected',
         phoneE164: '+15551234567',
@@ -49,7 +48,6 @@ describe('WhatsAppHealthChip', () => {
       displayPhoneNumber: null,
       quality: 'UNKNOWN',
       limit: null,
-      provider: 'baileys',
       session: { status: 'pairing' },
     })
     const { container } = renderWithIntl(<WhatsAppHealthChip />)
@@ -72,7 +70,6 @@ describe('WhatsAppHealthChip', () => {
         displayPhoneNumber: null,
         quality: status === 'banned' ? 'RED' : 'UNKNOWN',
         limit: null,
-        provider: 'baileys',
         session: { status },
       })
       const { container, unmount } = renderWithIntl(<WhatsAppHealthChip />)

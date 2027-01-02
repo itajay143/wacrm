@@ -7,6 +7,10 @@ const migration092 = readFileSync(
   join(ROOT, 'supabase', 'migrations', '092_dashboard_overview_cancelled_and_setup.sql'),
   'utf8'
 );
+const migration094 = readFileSync(
+  join(ROOT, 'supabase', 'migrations', '094_whatsapp_cloud_api_removal.sql'),
+  'utf8'
+);
 const migration093 = readFileSync(
   join(ROOT, 'supabase', 'migrations', '093_message_template_header_text.sql'),
   'utf8'
@@ -25,7 +29,7 @@ describe('migration 092 — dashboard_overview KPIs + setup connectivity', () =>
     expect(migration092).not.toContain("status IN ('sending', 'sent')\n");
   });
 
-  it('derives setup.whatsappConnected per provider', () => {
+  it('defines the pre-removal provider-aware setup expression superseded by 094', () => {
     expect(migration092).toContain('LEFT JOIN whatsapp_sessions s');
     expect(migration092).toContain(
       "WHEN COALESCE(c.provider, 'cloud_api') = 'baileys'"
@@ -36,6 +40,23 @@ describe('migration 092 — dashboard_overview KPIs + setup connectivity', () =>
       'REVOKE ALL ON FUNCTION public.dashboard_overview(INTEGER, TEXT) FROM PUBLIC, anon;'
     );
     expect(migration092).toContain(
+      'GRANT EXECUTE ON FUNCTION public.dashboard_overview(INTEGER, TEXT) TO authenticated;'
+    );
+  });
+
+  it('094 replaces dashboard_overview so setup.whatsappConnected reads the Baileys session only', () => {
+    expect(migration094).toContain('CREATE OR REPLACE FUNCTION public.dashboard_overview');
+    expect(migration094).toContain("LEFT JOIN whatsapp_sessions s ON s.account_id = c.account_id");
+    expect(migration094).toContain("s.status = 'connected'");
+    const dashboardFn = migration094.slice(
+      migration094.indexOf('CREATE OR REPLACE FUNCTION public.dashboard_overview')
+    );
+    expect(dashboardFn).not.toContain('cloud_api');
+    expect(dashboardFn).not.toContain('.provider');
+    expect(migration094).toContain(
+      'REVOKE ALL ON FUNCTION public.dashboard_overview(INTEGER, TEXT) FROM PUBLIC, anon;'
+    );
+    expect(migration094).toContain(
       'GRANT EXECUTE ON FUNCTION public.dashboard_overview(INTEGER, TEXT) TO authenticated;'
     );
   });

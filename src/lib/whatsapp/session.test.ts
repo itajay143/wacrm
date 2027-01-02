@@ -25,7 +25,6 @@ describe('emptySessionSnapshot', () => {
   it('returns a disconnected snapshot with no QR', () => {
     expect(emptySessionSnapshot('acc-1', 1_700_000_000_000)).toEqual({
       accountId: 'acc-1',
-      provider: 'baileys',
       status: 'disconnected',
       qr: null,
       meJid: null,
@@ -51,7 +50,6 @@ describe('sessionSnapshotFromRow', () => {
   it('maps stored columns into a safe snapshot without QR', () => {
     const snapshot = sessionSnapshotFromRow('acc-1', {
       account_id: 'acc-1',
-      provider: 'baileys',
       status: 'connected',
       me_jid: '15551230000:12@s.whatsapp.net',
       me_lid: '998877665544@lid',
@@ -66,7 +64,6 @@ describe('sessionSnapshotFromRow', () => {
     })
     expect(snapshot).toEqual({
       accountId: 'acc-1',
-      provider: 'baileys',
       status: 'connected',
       qr: null,
       meJid: '15551230000:12@s.whatsapp.net',

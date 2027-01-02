@@ -87,7 +87,6 @@ function sleep(ms: number) {
 }
 
 interface QueueStatusResponse {
-  provider?: 'baileys';
   broadcast: {
     status: string;
     total_recipients: number;

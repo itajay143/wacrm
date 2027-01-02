@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { jsonResponse, renderWithIntl, screen, waitFor } from '@/test/dom'
 import {
   createSupabaseMock,
-  findOp,
   type QueryCall,
 } from '@/test/supabase-mock'
 import { SettingsOverview } from './settings-overview'
@@ -21,7 +20,7 @@ vi.mock('@/hooks/use-theme', () => ({
 }))
 
 interface OverviewFixture {
-  whatsappRow?: { provider?: string | null; phone_number_id?: string | null } | null
+  whatsappRow?: { account_id?: string } | null
   configResponse?: Record<string, unknown>
   canManageMembers?: boolean
 }
@@ -87,12 +86,11 @@ afterEach(() => {
 })
 
 describe('SettingsOverview', () => {
-  it('shows a connected Baileys account as Connected even without a phone_number_id', async () => {
+  it('shows a connected Baileys account as Connected', async () => {
     setup({
-      whatsappRow: { provider: 'baileys', phone_number_id: null },
+      whatsappRow: { account_id: 'acct-1' },
       configResponse: {
         connected: true,
-        provider: 'baileys',
         session: { status: 'connected', phone_e164: '+15551234567', push_name: 'Sweta' },
       },
     })
@@ -108,10 +106,9 @@ describe('SettingsOverview', () => {
 
   it('shows Not paired for an unpaired Baileys config row', async () => {
     setup({
-      whatsappRow: { provider: 'baileys', phone_number_id: null },
+      whatsappRow: { account_id: 'acct-1' },
       configResponse: {
         connected: false,
-        provider: 'baileys',
         session: { status: 'pairing', phone_e164: null, push_name: null },
       },
     })
@@ -123,10 +120,9 @@ describe('SettingsOverview', () => {
 
   it('shows Needs reconnecting when the Baileys session dropped', async () => {
     setup({
-      whatsappRow: { provider: 'baileys', phone_number_id: null },
+      whatsappRow: { account_id: 'acct-1' },
       configResponse: {
         connected: false,
-        provider: 'baileys',
         session: { status: 'reconnecting', phone_e164: '+15551234567', push_name: 'Sweta' },
       },
     })
@@ -135,26 +131,25 @@ describe('SettingsOverview', () => {
     await waitFor(() => expect(screen.getByText('Needs reconnecting')).toBeTruthy())
   })
 
-  it('surfaces the Cloud API removal message for a legacy config row', async () => {
+  it('surfaces a config status message from the config endpoint', async () => {
     setup({
-      whatsappRow: { provider: 'cloud_api', phone_number_id: null },
+      whatsappRow: { account_id: 'acct-1' },
       configResponse: {
         connected: false,
-        provider: 'cloud_api',
-        message: 'WhatsApp Cloud API is no longer supported. Connect your WhatsApp number via WhatsApp Web in Settings → WhatsApp.',
+        message: 'WhatsApp Web session is not connected yet.',
       },
     })
     renderWithIntl(<SettingsOverview onSelect={vi.fn()} />)
 
     await waitFor(() =>
-      expect(screen.getByText(/WhatsApp Cloud API is no longer supported/)).toBeTruthy(),
+      expect(screen.getByText(/WhatsApp Web session is not connected yet/)).toBeTruthy(),
     )
   })
 
   it('shows Not set up yet when no config row exists', async () => {
     setup({
       whatsappRow: null,
-      configResponse: { connected: false, provider: 'cloud_api' },
+      configResponse: { connected: false },
     })
     renderWithIntl(<SettingsOverview onSelect={vi.fn()} />)
 

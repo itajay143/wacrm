@@ -9,9 +9,9 @@ broadcasts — without going through the dashboard UI.
 > outbound event [webhooks](#webhooks) all ship now.
 >
 > **Provider:** WhatsApp Web (Baileys) through the self-hosted worker is
-> the only supported provider (`provider = 'baileys'`). The Meta Cloud
-> API provider has been removed — see
-> [Cloud API removal](./whatsapp-web-baileys-cloud-api-removal.md).
+> the only supported provider. The Meta Cloud API provider has been
+> removed — see
+> [Cloud API removal notes](./whatsapp-web-baileys-cloud-api-removal.md).
 > Endpoints, field names, envelopes and webhook events keep the same
 > contract — see [Providers](#providers).
 
@@ -231,23 +231,19 @@ Response (201):
 ```
 
 `whatsapp_message_id` is the **opaque provider id**: a WhatsApp Web
-message-key id for Baileys accounts (historical Cloud API rows may still
-carry a Meta `wamid.…`). Don't parse it or assume a prefix — use it only
-as the correlation id for status updates, replies and webhooks.
+message-key id. Don't parse it or assume a prefix — use it only as the
+correlation id for status updates, replies and webhooks.
 
 Domain error codes beyond the table above: `whatsapp_not_configured`
-(400 — includes accounts still marked `cloud_api`, which must run the
-data migration and reconnect via WhatsApp Web), `window_expired` (403 —
-the account enforces the 24-hour guardrail and the conversation's
-customer-service window has expired; send a `template` instead),
-`meta_error` (502 — legacy code retained for compatibility; current
-WhatsApp Web sends use `baileys_error`), `whatsapp_provider_unavailable`
-(503 — the worker for a WhatsApp Web account is down or unreachable),
-`whatsapp_not_connected` (503 — the WhatsApp Web session is not
-connected), `baileys_error` (400/409/502 — a WhatsApp Web send failed;
-409 when another worker holds the session lock), `baileys_unsupported`
-(501 — reserved for a message type not available over WhatsApp Web;
-currently no message type returns it),
+(400 — the account has no WhatsApp config or paired session),
+`window_expired` (403 — the account enforces the 24-hour guardrail and
+the conversation's customer-service window has expired; send a
+`template` instead), `whatsapp_provider_unavailable` (503 — the worker
+is down or unreachable), `whatsapp_not_connected` (503 — the WhatsApp
+Web session is not connected), `baileys_error` (400/409/502 — a
+WhatsApp Web send failed; 409 when another worker holds the session
+lock), `baileys_unsupported` (501 — reserved for a message type not
+available over WhatsApp Web; currently no message type returns it),
 `template_malformed` (500 — the local template row is corrupt),
 `db_error` (500 — the message reached the provider but the local row
 could not be saved).
@@ -279,10 +275,10 @@ or phone) and `?tag=<tagId>`.
 ```
 
 `referral_source` is the contact's first-touch lead source: the
-`referral` object attached to the first inbound message that came from a
-Click-to-WhatsApp ad or a post on historical Cloud API accounts (WhatsApp Web
-accounts have no referral data). Only the first one is kept, so
-later referrals never overwrite it. Possible keys are `source_type`
+`referral` object attached to the first inbound message that carried
+referral metadata (Click-to-WhatsApp ad or post; WhatsApp Web accounts
+currently have no referral data). Only the first one is kept, so later
+referrals never overwrite it. Possible keys are `source_type`
 (`ad` or `post`), `source_id`, `source_url`, `headline`, `body`,
 `media_type`, `image_url`, `video_url`, `thumbnail_url` and `ctwa_clid`;
 absent ones are omitted. `referral_received_at` is when that message
@@ -436,17 +432,16 @@ broadcast; `409 not_cancellable` for a `sent` / `failed` broadcast.
 ## Providers
 
 WhatsApp Web (Baileys) through the self-hosted worker is the only
-supported provider (`whatsapp_config.provider = 'baileys'`, the
-default). The Meta Cloud API provider has been removed; a lingering
-`cloud_api` row fails closed with `whatsapp_not_configured` until the
-data migration runs and the account is paired by QR in Settings →
-WhatsApp. See [Cloud API removal](./whatsapp-web-baileys-cloud-api-removal.md).
+supported provider. The Meta Cloud API provider has been removed — its
+columns, routes, environment variables and tooling are gone (migration
+094 drops the provider/source discriminators). Pair the account by QR
+in Settings → WhatsApp. See
+[Cloud API removal notes](./whatsapp-web-baileys-cloud-api-removal.md).
 
 - **Opaque message ids.** `whatsapp_message_id` is the provider's own
-  id — a WhatsApp Web message-key id for Baileys sends (historical
-  Cloud API rows may still carry a Meta `wamid.…`). It is stable per
-  message and never changes. Treat it as an opaque string; don't parse
-  it or match on a prefix.
+  id — a WhatsApp Web message-key id. It is stable per message and
+  never changes. Treat it as an opaque string; don't parse it or match
+  on a prefix.
 - **Templates.** `type: "template"` and `POST /api/v1/broadcasts`
   resolve `template_name` / `template_language` against the account's
   locally stored template library — no Meta approval step, active as
@@ -577,10 +572,9 @@ delivery uuid you can dedupe on, and `data` varies by `event`:
 
 `whatsapp_message_id` in every payload is the same opaque provider id
 returned by `POST /api/v1/messages` and listed by
-`GET /api/v1/conversations/{id}/messages` (a WhatsApp Web key id;
-historical rows may carry a Meta `wamid.…`). Events come from the
-shared inbound pipeline — including WhatsApp Web receipts/status
-updates normalized by `baileys-status.ts`.
+`GET /api/v1/conversations/{id}/messages` (a WhatsApp Web key id).
+Events come from the shared inbound pipeline — including WhatsApp Web
+receipts/status updates normalized by `baileys-status.ts`.
 
 Headers: `X-Wacrm-Event`, `X-Wacrm-Webhook-Id`, and `X-Wacrm-Signature`.
 

@@ -1,26 +1,23 @@
 /**
- * Provider-neutral outbound WhatsApp transport.
+ * Outbound WhatsApp transport.
  *
  * Every shared send path — the inbox composer, API v1, reactions,
  * broadcasts, automations, flows and AI auto-reply — goes through a
  * `WhatsAppTransport` resolved from the account's WhatsApp config.
- * WhatsApp Web (Baileys) is the only transport since the Cloud API was
- * removed: the adapter talks to the worker over its authenticated
- * internal RPC.
+ * WhatsApp Web (Baileys) is the only transport: the adapter talks to the
+ * worker over its authenticated internal RPC.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { MessageTemplate } from '@/types'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { createBaileysTransport, resolveBaileysRecipient } from './transport-baileys'
-import { normalizeProvider } from './provider'
-import type { ProviderMessageKey, WhatsAppProvider } from './events'
+import type { ProviderMessageKey } from './events'
 import type { ProviderSendPartResult } from './send-result'
 import type { InteractiveButton, InteractiveListSection } from './interactive'
 import type { SendTimeParams } from './send-time-params'
 
-export type { ProviderMessageKey, WhatsAppProvider } from './events'
-export { normalizeProvider } from './provider'
+export type { ProviderMessageKey } from './events'
 export type { ProviderSendPartResult } from './send-result'
 
 export type TransportMediaKind = 'image' | 'video' | 'document' | 'audio'
@@ -103,7 +100,6 @@ export interface SendTypingInput {
 }
 
 export interface WhatsAppTransport {
-  readonly provider: WhatsAppProvider
   sendText(input: SendTextInput): Promise<ProviderSendResult>
   sendMedia(input: SendMediaInput): Promise<ProviderSendResult>
   sendTemplate(input: SendTemplateInput): Promise<ProviderSendResult>
@@ -124,9 +120,7 @@ export class WhatsAppNotConfiguredError extends Error {
 }
 
 /** The subset of a `whatsapp_config` row the transport needs. */
-export interface WhatsAppConfigLike {
-  provider?: string | null
-}
+export type WhatsAppConfigLike = Record<string, unknown>
 
 export interface GetTransportOptions {
   /** The account's `whatsapp_config` row, if the caller already loaded
@@ -136,43 +130,34 @@ export interface GetTransportOptions {
   db?: SupabaseClient
 }
 
-async function loadWhatsAppConfig(
+async function assertWhatsAppConfigured(
   accountId: string,
   db?: SupabaseClient
-): Promise<WhatsAppConfigLike> {
+): Promise<void> {
   const client = db ?? supabaseAdmin()
   const { data, error } = await client
     .from('whatsapp_config')
-    .select('*')
+    .select('account_id')
     .eq('account_id', accountId)
-    .single()
+    .maybeSingle()
   if (error || !data) {
     throw new WhatsAppNotConfiguredError()
   }
-  return data as WhatsAppConfigLike
 }
 
 /**
  * Resolve the account's outbound transport.
  *
- * Provider comes from `whatsapp_config.provider` (default `baileys`).
  * Callers that already hold the config row can pass it in; otherwise
- * the row is loaded from `whatsapp_config`.
+ * the row is loaded from `whatsapp_config` to confirm the account is
+ * configured.
  */
 export async function getTransport(
   accountId: string,
   options: GetTransportOptions = {}
 ): Promise<WhatsAppTransport> {
-  const config = options.config ?? (await loadWhatsAppConfig(accountId, options.db))
-  const provider = normalizeProvider(config?.provider)
-
-  if (provider !== 'baileys') {
-    // A row still marked `cloud_api` is an unmigrated account: Cloud API
-    // was removed, so fail closed with an actionable message instead of
-    // silently routing through WhatsApp Web.
-    throw new WhatsAppNotConfiguredError(
-      'WhatsApp Cloud API is no longer supported. Connect your WhatsApp number via WhatsApp Web in Settings → WhatsApp.'
-    )
+  if (!options.config) {
+    await assertWhatsAppConfigured(accountId, options.db)
   }
 
   return createBaileysTransport({

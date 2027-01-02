@@ -308,7 +308,7 @@ export const DEFAULT_FALLBACK_POLICY: FlowFallbackPolicy = {
 
 /**
  * Normalised view of an inbound message that the runner needs. The
- * webhook lifts this out of the raw Meta payload before invoking the
+ * inbound pipeline lifts this out of the raw event before invoking the
  * runner; keeps the runner free of any WhatsApp-API specifics.
  */
 export type ParsedInbound =
@@ -316,14 +316,8 @@ export type ParsedInbound =
       kind: "text";
       /** The user's typed message body. */
       text: string;
-      /**
-       * Provider message id used for idempotency. `meta_message_id` is
-       * the legacy Cloud API name still carried by older callers and
-       * `flow_run_events.payload` rows; `provider_message_id` is the
-       * provider-neutral key (preferred when present).
-       */
-      meta_message_id: string;
-      provider_message_id?: string;
+      /** Provider message id used for idempotency. */
+      provider_message_id: string;
     }
   | {
       kind: "interactive_reply";
@@ -331,8 +325,7 @@ export type ParsedInbound =
       reply_id: string;
       /** The visible title of the tapped option (for logging). */
       reply_title: string;
-      meta_message_id: string;
-      provider_message_id?: string;
+      provider_message_id: string;
     };
 
 export interface DispatchInboundInput {

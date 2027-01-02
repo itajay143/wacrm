@@ -101,7 +101,6 @@ function baileysPlan() {
   return {
     broadcastId: 'bc-1',
     accountId: 'acct-1',
-    provider: 'baileys',
     templateName: 'promo',
     templateLanguage: 'en_US',
     phoneNumberId: '',

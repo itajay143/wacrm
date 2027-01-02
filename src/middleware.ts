@@ -79,8 +79,7 @@ export async function middleware(request: NextRequest) {
     return withRefreshedCookies(NextResponse.redirect(url))
   }
 
-  // API routes under /api/whatsapp/ all require auth (the Meta webhook
-  // route was removed with the Cloud API provider).
+  // API routes under /api/whatsapp/ all require auth.
   if (!user && request.nextUrl.pathname.startsWith('/api/whatsapp/')) {
     return withRefreshedCookies(
       NextResponse.json({ error: 'Unauthorized' }, { status: 401 })

@@ -174,7 +174,7 @@ vi.mock('@/lib/whatsapp/transport', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./transport')>();
   return {
     ...actual,
-    getTransport: vi.fn(async () => ({ provider: 'baileys', ...h })),
+    getTransport: vi.fn(async () => h),
   };
 });
 
@@ -193,7 +193,6 @@ vi.mock('@/lib/flows/admin-client', () => ({
           ? {
               data: {
                 id: 'cfg-1',
-                provider: 'baileys',
                 ...(adminConfig.enforce24hWindow !== undefined
                   ? { enforce_24h_window: adminConfig.enforce24hWindow }
                   : {}),
@@ -239,7 +238,6 @@ function sendPathDb(
   };
   const config = {
     id: 'cfg-1',
-    provider: 'baileys',
     ...configOverrides,
   };
 
@@ -286,7 +284,6 @@ const TEMPLATE_ROW = {
   category: 'Utility',
   language: 'en',
   body_text: 'Your order {{1}} ships on {{2}}',
-  source: 'local',
   created_at: '2026-01-01T00:00:00Z',
 };
 

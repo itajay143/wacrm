@@ -299,7 +299,6 @@ describe('BaileysSession lifecycle', () => {
     expect(events).toHaveLength(1)
     expect(events[0]).toMatchObject({
       kind: 'message',
-      provider: 'baileys',
       accountId: 'acc-1',
       providerMessageId: 'IN-7',
       contentText: 'Hi there',
@@ -895,7 +894,6 @@ describe('BaileysSession inbound Phase 3/4 events', () => {
     const reaction = (ctx.publishEvents.mock.calls[0][0] as Array<Record<string, unknown>>)[0]
     expect(reaction).toMatchObject({
       kind: 'reaction',
-      provider: 'baileys',
       accountId: 'acc-1',
       targetProviderMessageId: 'IN-1',
       emoji: '👍',

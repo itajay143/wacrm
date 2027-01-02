@@ -121,7 +121,6 @@ export function TemplatePicker({
         .from("message_templates")
         .select("*")
         .eq("status", "APPROVED")
-        .eq("source", "local")
         .order("created_at", { ascending: false });
 
       if (cancelled) return;

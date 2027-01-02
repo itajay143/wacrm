@@ -4,7 +4,7 @@ import { ForbiddenError, UnauthorizedError } from '@/lib/auth/account'
 import type { WorkerSessionSnapshot } from '@/lib/whatsapp/worker-protocol'
 
 const requireRoleMock = vi.hoisted(() => vi.fn())
-const loadAccountProviderMock = vi.hoisted(() => vi.fn())
+const loadAccountConfigMock = vi.hoisted(() => vi.fn())
 const enqueueMock = vi.hoisted(() => vi.fn())
 const upsertMock = vi.hoisted(() => vi.fn())
 const adminDb = vi.hoisted(() => ({
@@ -26,7 +26,7 @@ vi.mock('@/lib/whatsapp/session-commands', async (importOriginal) => {
     await importOriginal<typeof import('@/lib/whatsapp/session-commands')>()
   return {
     ...actual,
-    loadAccountProvider: loadAccountProviderMock,
+    loadAccountConfig: loadAccountConfigMock,
     enqueueAndDispatchSessionCommand: enqueueMock,
   }
 })
@@ -39,7 +39,6 @@ import { POST as restart } from './restart/route'
 
 const SNAPSHOT: WorkerSessionSnapshot = {
   accountId: 'acct-1',
-  provider: 'baileys',
   status: 'pairing',
   qr: { value: '2@qr', expiresAt: '2027-01-01T00:01:00.000Z' },
   meJid: null,
@@ -62,10 +61,9 @@ beforeEach(() => {
     userId: 'user-1',
     role: 'admin',
   })
-  loadAccountProviderMock.mockReset()
-  loadAccountProviderMock.mockResolvedValue({
-    provider: 'baileys',
-    ownerUserId: 'user-1',
+  loadAccountConfigMock.mockReset()
+  loadAccountConfigMock.mockResolvedValue({
+      ownerUserId: 'user-1',
   })
   upsertMock.mockReset()
   upsertMock.mockResolvedValue({ error: null })
@@ -96,7 +94,7 @@ describe('WhatsApp session action routes', () => {
       type,
       requestedBy: 'user-1',
     })
-    expect(loadAccountProviderMock).toHaveBeenCalledWith(adminDb, 'acct-1')
+    expect(loadAccountConfigMock).toHaveBeenCalledWith(adminDb, 'acct-1')
   })
 
   it('refuses non-admin roles before touching the account config', async () => {
@@ -104,7 +102,7 @@ describe('WhatsApp session action routes', () => {
     const res = await connect()
     expect(res.status).toBe(403)
     expect(await res.json()).toEqual({ error: 'Admin role required' })
-    expect(loadAccountProviderMock).not.toHaveBeenCalled()
+    expect(loadAccountConfigMock).not.toHaveBeenCalled()
     expect(enqueueMock).not.toHaveBeenCalled()
   })
 
@@ -115,20 +113,9 @@ describe('WhatsApp session action routes', () => {
     expect(enqueueMock).not.toHaveBeenCalled()
   })
 
-  it('rejects accounts that are not on the baileys provider', async () => {
-    loadAccountProviderMock.mockResolvedValue({
-      provider: 'cloud_api',
-      ownerUserId: 'user-1',
-    })
-    const res = await connect()
-    expect(res.status).toBe(400)
-    expect((await res.json()).error).toBeTruthy()
-    expect(enqueueMock).not.toHaveBeenCalled()
-  })
-
   it('returns 500 when the config lookup fails', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    loadAccountProviderMock.mockResolvedValue(null)
+    loadAccountConfigMock.mockResolvedValue(null)
     const res = await disconnect()
     expect(res.status).toBe(500)
     expect(enqueueMock).not.toHaveBeenCalled()
@@ -136,8 +123,7 @@ describe('WhatsApp session action routes', () => {
   })
 
   it('provisions a config row for a fresh account before enqueueing the command', async () => {
-    loadAccountProviderMock.mockResolvedValue({
-      provider: 'baileys',
+    loadAccountConfigMock.mockResolvedValue({
       ownerUserId: '',
     })
     const res = await connect()
@@ -146,7 +132,6 @@ describe('WhatsApp session action routes', () => {
       {
         account_id: 'acct-1',
         user_id: 'user-1',
-        provider: 'baileys',
         status: 'disconnected',
       },
       { onConflict: 'account_id', ignoreDuplicates: true },
@@ -160,8 +145,7 @@ describe('WhatsApp session action routes', () => {
 
   it('returns 500 when provisioning the config row fails', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    loadAccountProviderMock.mockResolvedValue({
-      provider: 'baileys',
+    loadAccountConfigMock.mockResolvedValue({
       ownerUserId: '',
     })
     upsertMock.mockResolvedValue({ error: { message: 'db down' } })

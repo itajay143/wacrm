@@ -1,14 +1,13 @@
 # WhatsApp connection troubleshooting
 
 WhatsApp Web (Baileys) through the self-hosted worker is the only
-supported provider. The Meta Cloud API connect flow, webhook and
-template approval lifecycle were removed — see
-[Cloud API removal and data migration](./whatsapp-web-baileys-cloud-api-removal.md)
-for migrating an existing Cloud API account.
+supported provider. The Meta Cloud API connect flow, webhook, template
+approval lifecycle and compatibility routes were removed — see the
+[Cloud API removal notes](./whatsapp-web-baileys-cloud-api-removal.md).
 
 Settings → WhatsApp shows the session status and a QR code while
-pairing; the session is owned by the worker process. See
-[WhatsApp Web (Baileys) provider](./whatsapp-web-baileys.md) for the
+pairing; the session is owned by the worker process. See the
+[WhatsApp Web (Baileys) provider guide](./whatsapp-web-baileys.md) for
 architecture, deployment and risk notes.
 
 ## Only admins can connect or disconnect
@@ -18,13 +17,12 @@ admin-only: agents and viewers cannot read the session status or start
 pairing, disconnect, log out or restart it. If the connect panel is
 missing, check your role under Settings → Members.
 
-## Legacy Cloud API account shows "no longer supported"
+## Cloud API account after upgrading
 
-An account whose `whatsapp_config.provider` is still `cloud_api` fails
-closed with an actionable error. Run the data migration
-(`npm run migrate:cloud-api-data -- --apply`) and pair the number by QR
-in Settings → WhatsApp. See
-[Cloud API removal and data migration](./whatsapp-web-baileys-cloud-api-removal.md).
+The Cloud API provider has been removed and its columns/routes are gone.
+Pair the account by QR in Settings → WhatsApp; there is no data
+migration or provider switch. See the
+[Cloud API removal notes](./whatsapp-web-baileys-cloud-api-removal.md).
 
 ## QR code does not appear or keeps expiring
 
@@ -80,8 +78,8 @@ error. Do not keep retrying: the worker stops the session on 403.
 - `baileys_unsupported` (501) means the worker reported `unsupported`
   for that message type. Text, media, templates, interactive
   buttons/lists, outbound reactions and typing are all wired over
-  WhatsApp Web through the worker RPC (see the
-  [wiring status](./whatsapp-web-baileys.md#wiring-status-phases-16-complete));
+  WhatsApp Web through the worker RPC (see
+  [wiring status](./whatsapp-web-baileys.md#wiring-status-complete));
   501 is reserved for message kinds the Baileys transport cannot send.
 - Broadcast sends are paced per account (rate limit + randomized delay
   + retry/backoff); a large broadcast draining slowly is expected. Poll
@@ -101,13 +99,8 @@ audio or document arrives as a stored `/api/media/...` file. A failed
 download (expired keys, oversize, unsupported type) is stored as a
 placeholder with the reason — check the worker logs for the message id.
 Files over the 16 MB bucket cap are not stored. See the
-[wiring status](./whatsapp-web-baileys.md#wiring-status-phases-16-complete).
-
-Historical Cloud API messages may still point at
-`/api/whatsapp/media/<mediaId>`. Those load through the read-only compat
-proxy only while the account still has a Meta access token; run
-`npm run migrate:legacy-media -- --apply` to copy still-reachable files
-into `chat-media`.
+[wiring status](./whatsapp-web-baileys.md#wiring-status-complete).
+Legacy `/api/whatsapp/media/<mediaId>` links are no longer served.
 
 ## Where the Baileys mapping lives
 
@@ -119,4 +112,4 @@ into `chat-media`.
 - `src/app/api/whatsapp/session/*` — admin-only session endpoints.
 - `docs/whatsapp-web-baileys.md` — full operator guide.
 - `docs/whatsapp-web-baileys-cloud-api-removal.md` — Cloud API removal
-  runbook and data migration.
+  notes and final schema.

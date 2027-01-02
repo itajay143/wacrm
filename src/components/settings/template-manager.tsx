@@ -439,9 +439,9 @@ export function TemplateManager() {
       ) : (
         <div className="grid gap-3 xl:grid-cols-2">
           {templates.map((template) => {
-            const statusKey = template.status || 'DRAFT';
+            const statusKey = template.status || 'APPROVED';
             const status = templateStatusConfig[statusKey];
-            const localActive = template.source === 'local' && statusKey === 'APPROVED';
+            const localActive = statusKey === 'APPROVED';
             return (
               <Card key={template.id}>
                 <CardContent className="flex items-start justify-between pt-4">

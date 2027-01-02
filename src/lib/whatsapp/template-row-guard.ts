@@ -12,9 +12,9 @@
  * actually requires (name + language + body_text — strings) and
  * fail fast with a specific message naming the row id.
  *
- * Per-property validators (buttons shape, sample_values shape) live
- * in template-validators.ts; this is just the "is it the right kind
- * of object at all" check.
+ * Per-property validators (buttons shape, header shape) live in
+ * template-validators.ts; this is just the "is it the right kind of
+ * object at all" check.
  */
 
 import type { MessageTemplate } from '@/types';

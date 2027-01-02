@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { fireEvent, jsonResponse, renderWithIntl, screen, waitFor } from '@/test/dom'
+import { fireEvent, renderWithIntl, screen, waitFor } from '@/test/dom'
 import {
   createSupabaseMock,
   hasOp,
@@ -26,17 +26,10 @@ function template(overrides: Partial<MessageTemplate> = {}): MessageTemplate {
     header_type: null,
     header_content: null,
     header_media_url: null,
-    header_handle: null,
     body_text: 'Hello there!',
     footer_text: null,
     buttons: null,
-    sample_values: null,
     status: 'APPROVED',
-    source: 'local',
-    meta_template_id: null,
-    rejection_reason: null,
-    submission_error: null,
-    quality_score: null,
     created_at: '2027-01-01T10:00:00.000Z',
     updated_at: '2027-01-01T10:00:00.000Z',
     user_id: 'user-1',
@@ -46,8 +39,6 @@ function template(overrides: Partial<MessageTemplate> = {}): MessageTemplate {
 
 interface SetupOptions {
   templates?: MessageTemplate[]
-  localTemplates?: boolean
-  providerFails?: boolean
   user?: { id: string } | null
   queryError?: { message: string } | null
   queryPending?: boolean
@@ -69,27 +60,13 @@ function setup(options: SetupOptions = {}) {
     supabase.client.from = vi.fn(() => ({
       select: () => ({
         eq: () => ({
-          eq: () => ({
-            order: () => new Promise(() => {}),
-          }),
+          order: () => new Promise(() => {}),
         }),
       }),
     })) as never
   }
   mocks.createClient.mockReturnValue(supabase.client)
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-    if (String(input) === '/api/whatsapp/provider') {
-      if (options.providerFails) return jsonResponse({ error: 'down' }, 500)
-      return jsonResponse({
-        provider: options.localTemplates === false ? 'cloud_api' : 'baileys',
-        local_templates: options.localTemplates !== false,
-        enforce_24h_window: true,
-      })
-    }
-    return jsonResponse({})
-  })
-  vi.stubGlobal('fetch', fetchMock)
-  return { supabase, fetchMock }
+  return { supabase }
 }
 
 function renderPicker(props: {
@@ -116,8 +93,7 @@ afterEach(() => {
 describe('TemplatePicker', () => {
   it('filters local templates for Baileys accounts and sends variable-free templates immediately', async () => {
     const { supabase } = setup({
-      templates: [template({ id: 'local-1', name: 'promo_local', source: 'local' })],
-      localTemplates: true,
+      templates: [template({ id: 'local-1', name: 'promo_local' })],
     })
     const { onSelect, onOpenChange } = renderPicker()
 
@@ -125,7 +101,6 @@ describe('TemplatePicker', () => {
     const listCall = supabase.calls.find((call) => call.table === 'message_templates')
     expect(listCall).toBeTruthy()
     expect(hasOp(listCall!, 'eq', 'status', 'APPROVED')).toBe(true)
-    expect(hasOp(listCall!, 'eq', 'source', 'local')).toBe(true)
 
     fireEvent.click(screen.getByText('promo_local'))
     expect(onSelect).toHaveBeenCalledWith(
@@ -136,7 +111,7 @@ describe('TemplatePicker', () => {
   })
 
   it('shows the local empty state for Baileys accounts', async () => {
-    setup({ templates: [], localTemplates: true })
+    setup({ templates: [] })
     renderPicker()
 
     await waitFor(() => expect(screen.getByText('No active templates yet')).toBeTruthy())
@@ -159,7 +134,7 @@ describe('TemplatePicker', () => {
         { type: 'URL', text: 'Track', url: 'https://example.test/{{1}}' },
       ],
     })
-    setup({ templates: [withVars], localTemplates: true })
+    setup({ templates: [withVars] })
     const { onSelect, onOpenChange } = renderPicker()
 
     await waitFor(() => expect(screen.getByText('order_ready')).toBeTruthy())
@@ -204,10 +179,8 @@ describe('TemplatePicker', () => {
           id: 'tpl-local-vars',
           name: 'local_vars',
           body_text: 'Hi {{1}}',
-          source: 'local',
-        }),
+                  }),
       ],
-      localTemplates: true,
     })
     renderPicker()
 

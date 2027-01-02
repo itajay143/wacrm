@@ -19,24 +19,17 @@ function template(): MessageTemplate {
     header_type: null,
     header_content: null,
     header_media_url: null,
-    header_handle: null,
     body_text: 'Summer sale!',
     footer_text: null,
     buttons: null,
-    sample_values: null,
     status: 'APPROVED',
-    source: 'local',
-    meta_template_id: null,
-    rejection_reason: null,
-    submission_error: null,
-    quality_score: null,
     created_at: '2027-01-01T10:00:00.000Z',
     updated_at: '2027-01-01T10:00:00.000Z',
     user_id: 'user-1',
   } as unknown as MessageTemplate
 }
 
-function setup(options: { provider?: string; reachCount?: number } = {}) {
+function setup(options: { reachCount?: number } = {}) {
   const supabase = createSupabaseMock({
     resolve: (call: QueryCall) => {
       if (call.table === 'contacts') {
@@ -50,16 +43,7 @@ function setup(options: { provider?: string; reachCount?: number } = {}) {
   mocks.createClient.mockReturnValue(supabase.client)
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === '/api/whatsapp/provider') {
-        return jsonResponse({
-          provider: options.provider ?? 'baileys',
-          local_templates: (options.provider ?? 'baileys') === 'baileys',
-          enforce_24h_window: true,
-        })
-      }
-      return jsonResponse({})
-    }),
+    vi.fn(async () => jsonResponse({})),
   )
   return supabase
 }
@@ -104,7 +88,7 @@ afterEach(() => {
 
 describe('Step4ScheduleSend', () => {
   it('shows the Baileys pacing note and broadcast summary with estimated reach', async () => {
-    setup({ provider: 'baileys', reachCount: 42 })
+    setup({ reachCount: 42 })
     renderStep()
 
     await waitFor(() =>
@@ -119,15 +103,13 @@ describe('Step4ScheduleSend', () => {
     expect(screen.getByDisplayValue('Summer blast')).toBeTruthy()
   })
 
-  it('always shows the pacing note and does not fetch the provider', async () => {
+  it('always shows the pacing note without fetching a provider config', async () => {
     setup()
     renderStep()
 
     await screen.findByText('summer_promo')
     expect(screen.getByText('Messages are queued and sent in the background')).toBeTruthy()
-    expect(
-      vi.mocked(fetch).mock.calls.some(([url]) => String(url) === '/api/whatsapp/provider'),
-    ).toBe(false)
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled()
   })
 
   it('wires the name input, back, save draft and send confirmation dialog', async () => {

@@ -46,7 +46,6 @@ describe('normalizeBaileysMessage', () => {
     const event = normalizeBaileysMessage(message(), CONTEXT)
     expect(event).toMatchObject({
       kind: 'message',
-      provider: 'baileys',
       accountId: 'acc-1',
       configOwnerUserId: 'owner-1',
       providerMessageId: 'MSG-1',
@@ -404,7 +403,6 @@ describe('normalizeReactionEvents', () => {
     expect(events).toHaveLength(2)
     expect(events[0]).toMatchObject({
       kind: 'reaction',
-      provider: 'baileys',
       targetProviderMessageId: 'T1',
       emoji: '👍',
       timestamp: 1_700_000_100,
@@ -448,7 +446,6 @@ describe('normalizeStatusEvents', () => {
     expect(events).toHaveLength(3)
     expect(events[0]).toMatchObject({
       kind: 'status',
-      provider: 'baileys',
       accountId: 'acc-1',
       providerMessageId: 'OUT-1',
       status: 'delivered',

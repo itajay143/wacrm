@@ -30,13 +30,11 @@ export function Step1ChooseTemplate({ selectedTemplate, onSelect, onNext, onBack
     async function fetchTemplates() {
       try {
         const supabase = createClient();
-        // Local templates are stored APPROVED when saved; archived or
-        // disabled rows are excluded.
+        // Local templates are stored APPROVED when saved.
         const { data, error: fetchError } = await supabase
           .from('message_templates')
           .select('*')
           .eq('status', 'APPROVED')
-          .eq('source', 'local')
           .order('created_at', { ascending: false });
 
         if (fetchError) throw fetchError;

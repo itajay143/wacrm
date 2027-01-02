@@ -521,7 +521,7 @@ function dispatch(message: ParsedInbound) {
 }
 
 function text(t: string): ParsedInbound {
-  return { kind: "text", text: t, meta_message_id: `m-${t}` };
+  return { kind: "text", text: t, provider_message_id: `m-${t}` };
 }
 
 describe("send_buttons / send_list interpolate {{vars.*}} (#553)", () => {

@@ -60,8 +60,8 @@ function normalizeErrorCode(code: string | null | undefined): string | null {
 
 /**
  * Map a stored provider failure `{ code, title, details }` to the active
- * locale when the numeric code is one we know; unknown codes (for
- * example Meta Cloud API errors) pass through untouched.
+ * locale when the numeric code is one we know; unknown codes pass
+ * through untouched.
  */
 export function localizeWorkerFailure(
   failure: WorkerFailure | null | undefined,

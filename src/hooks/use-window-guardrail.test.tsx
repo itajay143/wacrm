@@ -14,8 +14,6 @@ describe('useWindowGuardrail', () => {
       'fetch',
       vi.fn(async () =>
         jsonResponse({
-          provider: 'baileys',
-          local_templates: true,
           enforce_24h_window: false,
         }),
       ),
@@ -26,7 +24,7 @@ describe('useWindowGuardrail', () => {
     await waitFor(() =>
       expect(result.current).toEqual({ loaded: true, enforced: false }),
     )
-    expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/whatsapp/provider', {
+    expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/whatsapp/config', {
       cache: 'no-store',
     })
   })
@@ -36,8 +34,6 @@ describe('useWindowGuardrail', () => {
       'fetch',
       vi.fn(async () =>
         jsonResponse({
-          provider: 'baileys',
-          local_templates: true,
           enforce_24h_window: true,
         }),
       ),

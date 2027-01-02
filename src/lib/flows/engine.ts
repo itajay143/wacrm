@@ -21,10 +21,9 @@
  *   - Type definitions — `types.ts`.
  *
  * Concurrency model:
- *   - Idempotency on the inbound provider message id (`provider_message_id`,
- *     falling back to the legacy `meta_message_id` key): the runner refuses
- *     to advance an active run twice for the same message — protects
- *     against provider retries.
+ *   - Idempotency on the inbound provider message id (`provider_message_id`):
+ *     the runner refuses to advance an active run twice for the same
+ *     message — protects against provider retries.
  *   - Optimistic UPDATE with `current_node_key` precondition: two
  *     simultaneous taps for the same run collide at the DB layer; the
  *     second is a no-op.
@@ -315,24 +314,18 @@ async function logEvent(
 }
 
 /**
- * Idempotency check — has a `reply_received` event with this Meta
- * message_id already been recorded for any of the contact's flow
- * runs? If yes, the inbound is a duplicate (Meta retry) and we
- * exit without re-advancing.
+ * Idempotency check — has a `reply_received` event with this inbound
+ * provider message id already been recorded for any of the contact's
+ * flow runs? If yes, the inbound is a duplicate retry and we exit
+ * without re-advancing.
  *
  * Implementation note: scoped to runs belonging to this user/contact
  * so the lookup is cheap (the index on flow_run_events(flow_run_id,
  * event_type) plus the small set of runs per contact).
  */
-/** Provider-neutral inbound message id, falling back to the legacy key. */
-function inboundMessageId(message: ParsedInbound): string {
-  return message.provider_message_id ?? message.meta_message_id;
-}
-
 async function countReplyEventsByMessageId(
   db: AdminClient,
   runIds: string[],
-  key: "meta_message_id" | "provider_message_id",
   messageId: string,
 ): Promise<number> {
   const { count } = await db
@@ -340,7 +333,7 @@ async function countReplyEventsByMessageId(
     .select("id", { count: "exact", head: true })
     .in("flow_run_id", runIds)
     .eq("event_type", "reply_received")
-    .filter(`payload->>${key}`, "eq", messageId);
+    .filter("payload->>provider_message_id", "eq", messageId);
   return count ?? 0;
 }
 
@@ -361,14 +354,7 @@ async function isDuplicateInbound(
   if (!runs?.length) return false;
   const runIds = runs.map((r) => (r as { id: string }).id);
 
-  // Dual-read: rows written before the provider-neutral key carry only
-  // `meta_message_id`; new rows carry both keys.
-  if ((await countReplyEventsByMessageId(db, runIds, "meta_message_id", messageId)) > 0) {
-    return true;
-  }
-  return (
-    (await countReplyEventsByMessageId(db, runIds, "provider_message_id", messageId)) > 0
-  );
+  return (await countReplyEventsByMessageId(db, runIds, messageId)) > 0;
 }
 
 async function findEntryFlow(
@@ -1044,7 +1030,7 @@ export async function dispatchInboundToFlows(
         db,
         input.accountId,
         input.contactId,
-        inboundMessageId(input.message),
+        input.message.provider_message_id,
       );
       if (dupe) {
         return {
@@ -1118,8 +1104,7 @@ async function handleReplyForActiveRun(
   // for the captured value itself, the `node_entered` event already
   // records `captured_key` + `captured_length` after the var is stored.
   await logEvent(db, run.id, "reply_received", run.current_node_key, {
-    meta_message_id: message.meta_message_id,
-    provider_message_id: inboundMessageId(message),
+    provider_message_id: message.provider_message_id,
     reply_kind: message.kind,
     reply_id: message.kind === "interactive_reply" ? message.reply_id : null,
     text_length: message.kind === "text" ? message.text.length : null,
@@ -1336,8 +1321,7 @@ async function startNewRun(
   await logEvent(db, run.id, "started", flow.entry_node_id, {
     flow_id: flow.id,
     trigger_type: flow.trigger_type,
-    meta_message_id: input.message.meta_message_id,
-    provider_message_id: inboundMessageId(input.message),
+    provider_message_id: input.message.provider_message_id,
   });
   // Bump the flow's execution counter — used by the builder UI to
   // surface "X runs since activation" on the flow card.

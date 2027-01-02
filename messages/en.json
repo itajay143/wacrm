@@ -1144,8 +1144,7 @@
       "fetchRecipientsFailed": "Failed to fetch broadcast recipients",
       "apiRequestFailed": "Broadcast API request failed",
       "noPhoneOnContact": "No phone number on contact",
-      "unknownError": "Unknown error",
-      "providerLookupFailed": "Could not determine the WhatsApp provider. Check your connection and try again."
+      "unknownError": "Unknown error"
     }
   },
   "Automations": {
@@ -1894,7 +1893,6 @@
     "whatsapp": {
       "title": "WhatsApp connection",
       "description": "Connect your WhatsApp number by scanning a QR code. Session status and settings live here.",
-      "providerAdminOnly": "Only account admins can change WhatsApp settings.",
       "web": {
         "title": "WhatsApp Web session",
         "description": "Pair a phone number by scanning a QR code from WhatsApp on your phone. The session runs in the WhatsApp worker and reconnects automatically after restarts.",
@@ -1945,13 +1943,13 @@
         "updatedAt": "Last update",
         "workerUnreachableTitle": "WhatsApp worker unreachable",
         "workerUnreachable": "The worker service is not reachable. Check that the worker container is running and WHATSAPP_WORKER_URL / WHATSAPP_WORKER_SECRET are configured.",
-        "workerNotConfiguredTitle": "WhatsApp worker not configured",
-        "cloudApiRemovedTitle": "WhatsApp Cloud API was removed"
+        "workerNotConfiguredTitle": "WhatsApp worker not configured"
       },
       "guardrailTitle": "Enforce the 24-hour reply window",
       "guardrailDesc": "Only allow free-form replies within 24 hours of the customer's last message. After that, replies need a template. Turn off to let agents reply at any time.",
       "guardrailUpdated": "Reply window setting updated",
-      "guardrailUpdateFailed": "Could not update the reply window setting"
+      "guardrailUpdateFailed": "Could not update the reply window setting",
+      "adminOnly": "Only account admins can change WhatsApp settings."
     },
     "sections": {
       "overview": "Overview",
@@ -2474,14 +2472,7 @@
     "COP": "Colombian Peso"
   },
   "TemplateStatus": {
-    "DRAFT": "Draft",
-    "PENDING": "Pending",
-    "APPROVED": "Approved",
-    "REJECTED": "Rejected",
-    "PAUSED": "Paused",
-    "DISABLED": "Disabled",
-    "IN_APPEAL": "In Appeal",
-    "PENDING_DELETION": "Pending Deletion"
+    "APPROVED": "Approved"
   },
   "StarterAutomations": {
     "welcome_message": {
@@ -3003,13 +2994,11 @@
       "noConfig": "No WhatsApp configuration saved yet. Connect your WhatsApp number to get started.",
       "saveFailed": "Failed to save configuration",
       "deleteFailed": "Failed to delete configuration",
-      "cloudApiRemoved": "WhatsApp Cloud API is no longer supported. Connect your WhatsApp number via WhatsApp Web in Settings → WhatsApp."
+      "invalidGuardrailBody": "Invalid request body — expected enforce_24h_window to be true or false.",
+      "guardrailUpdateFailed": "Failed to update the reply window setting."
     },
     "media": {
-      "idRequired": "Media ID is required",
-      "fetchFailed": "Failed to fetch media",
-      "notFound": "Media not found",
-      "legacyUnavailable": "This legacy Meta media link is only available for Cloud API accounts — WhatsApp Web (Baileys) media is served from /api/media."
+      "notFound": "Media not found"
     },
     "react": {
       "idEmojiRequired": "message_id and emoji are required",
@@ -3039,14 +3028,8 @@
       "submitFailed": "Failed to submit template."
     },
     "whatsappSession": {
-      "notBaileys": "This account still uses the removed WhatsApp Cloud API provider. Run npm run migrate:cloud-api-data -- --apply, then re-pair this account by QR in Settings → WhatsApp.",
       "notConnected": "The WhatsApp Web session is not connected yet.",
-      "invalidBody": "Request body must be valid JSON.",
-      "invalidProvider": "provider must be baileys."
-    },
-    "provider": {
-      "invalidBody": "Invalid request body — expected enforce_24h_window to be true or false.",
-      "updateFailed": "Failed to update WhatsApp provider settings."
+      "invalidBody": "Request body must be valid JSON."
     }
   }
 }

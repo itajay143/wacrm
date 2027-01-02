@@ -9,13 +9,10 @@ import {
   jsonResponse,
   renderWithIntl,
   screen,
-  waitFor as rtlWaitFor,
+  waitFor,
 } from '@/test/dom'
 import type { WorkerSessionSnapshot } from '@/lib/whatsapp/worker-protocol'
 import { WhatsAppConnect } from './whatsapp-connect'
-
-const waitFor: typeof rtlWaitFor = (callback, options) =>
-  rtlWaitFor(callback, { timeout: 3000, ...options })
 
 vi.mock('qrcode', () => ({
   default: {
@@ -345,6 +342,41 @@ describe('WhatsAppConnect', () => {
     renderWithIntl(<WhatsAppConnect isAdmin />)
     await waitFor(() => expect(screen.getByText('WhatsApp worker unreachable')).toBeTruthy())
     expect(screen.getByText('connect ECONNREFUSED')).toBeTruthy()
+  })
+
+  it('counts down the QR TTL and flips to the expired state when it lapses', async () => {
+    vi.useFakeTimers()
+    try {
+      const base = Date.parse('2027-01-02T10:00:00.000Z')
+      vi.setSystemTime(base)
+      stubFetch(
+        snapshot({
+          status: 'pairing',
+          qr: { value: 'qr-ttl', expiresAt: new Date(base + 3_000).toISOString() },
+        }),
+      )
+      renderWithIntl(<WhatsAppConnect isAdmin />)
+
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(screen.getByText('QR expires in 3s')).toBeTruthy()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000)
+      })
+      expect(screen.getByText('QR expires in 2s')).toBeTruthy()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_500)
+      })
+      expect(screen.getByText('QR code expired — click Refresh QR code.')).toBeTruthy()
+      expect(screen.queryByText(/QR expires in/)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('polls again after the idle interval and speeds up while pairing', async () => {

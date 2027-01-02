@@ -13,20 +13,24 @@
  */
 
 import type { NormalizedInboundEvent } from '../src/lib/whatsapp/events'
+import type { WorkerEventSpoolStats } from '../src/lib/whatsapp/worker-protocol'
 import type { WorkerLogger } from './logger'
 
 export interface EventSink {
   /**
    * Queue events for delivery. Durable sinks return a promise that
-   * resolves after the persist attempt (write-ahead); callers may await
-   * it before continuing so a crash after a successful persist cannot
-   * lose the event. A failed persist keeps the batch queued in memory
-   * for the sink's retry timer (a crash before that retry loses it).
+   * resolves after the events are durably stored (local spool append +
+   * persist attempt); callers may await it before continuing so a crash
+   * after a successful enqueue cannot lose the event. A failed persist
+   * keeps the batch in the local spool (Phase 22.1) and memory for the
+   * sink's retry timer.
    */
   enqueue(events: NormalizedInboundEvent[]): void | Promise<void>
   flush(): Promise<void>
   /** Flush queued events (bounded by the sink's stop deadline), then stop. */
   stop(): Promise<void> | void
+  /** Optional inbound-event durability stats for worker /health. */
+  stats?(): WorkerEventSpoolStats
 }
 
 export interface HttpEventSinkOptions {

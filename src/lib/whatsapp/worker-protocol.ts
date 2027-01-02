@@ -194,6 +194,17 @@ export interface WorkerQueueStats {
   oldestQueuedAgeMs: number | null
 }
 
+/** Local inbound event spool depth for worker /health (Phase 22.1). */
+export interface WorkerEventSpoolStats {
+  /** Events waiting in memory for the next database persist attempt. */
+  unpersisted: number
+  /** Records currently held in the local durable spool. */
+  spoolEvents: number
+  spoolBytes: number
+  spoolMaxEvents: number
+  spoolMaxBytes: number
+}
+
 export interface WorkerSessionStatusResponse {
   ok: true
   session: WorkerSessionSnapshot

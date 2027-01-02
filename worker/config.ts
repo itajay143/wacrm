@@ -9,6 +9,7 @@
 import { randomBytes } from 'node:crypto'
 import { hostname } from 'node:os'
 
+import { defaultEventSpoolDir } from './event-spool'
 import type { LogLevel } from './logger'
 
 export class WorkerConfigError extends Error {
@@ -43,6 +44,19 @@ export interface WorkerConfig {
   messageCacheCleanupIntervalMs: number
   mediaConcurrency: number
   pendingReactionSweepIntervalMs: number
+  eventSpoolDir: string
+  eventSpoolMaxBytes: number
+  eventSpoolMaxEvents: number
+  eventSpoolMaxAgeHours: number
+  eventSpoolFullWaitMs: number
+  eventPollIntervalMs: number
+  eventLeaseSeconds: number
+  eventRetryBaseMs: number
+  eventRetryMaxMs: number
+  eventBatchSize: number
+  eventCleanupIntervalMs: number
+  eventProcessedRetentionHours: number
+  eventDeadLetterRetentionHours: number
   logLevel: LogLevel
 }
 
@@ -252,6 +266,91 @@ export function loadWorkerConfig(
       60_000,
       5000,
       3_600_000
+    ),
+    eventSpoolDir: env.WHATSAPP_EVENT_SPOOL_DIR?.trim() || defaultEventSpoolDir(),
+    eventSpoolMaxBytes: parseInteger(
+      env.WHATSAPP_EVENT_SPOOL_MAX_BYTES,
+      'WHATSAPP_EVENT_SPOOL_MAX_BYTES',
+      64 * 1024 * 1024,
+      1024,
+      1024 * 1024 * 1024
+    ),
+    eventSpoolMaxEvents: parseInteger(
+      env.WHATSAPP_EVENT_SPOOL_MAX_EVENTS,
+      'WHATSAPP_EVENT_SPOOL_MAX_EVENTS',
+      10_000,
+      1,
+      1_000_000
+    ),
+    eventSpoolMaxAgeHours: parseInteger(
+      env.WHATSAPP_EVENT_SPOOL_MAX_AGE_HOURS,
+      'WHATSAPP_EVENT_SPOOL_MAX_AGE_HOURS',
+      168,
+      1,
+      2160
+    ),
+    eventSpoolFullWaitMs: parseInteger(
+      env.WHATSAPP_EVENT_SPOOL_FULL_WAIT_MS,
+      'WHATSAPP_EVENT_SPOOL_FULL_WAIT_MS',
+      30_000,
+      0,
+      300_000
+    ),
+    eventPollIntervalMs: parseInteger(
+      env.WHATSAPP_EVENT_POLL_MS,
+      'WHATSAPP_EVENT_POLL_MS',
+      2000,
+      250,
+      60_000
+    ),
+    eventLeaseSeconds: parseInteger(
+      env.WHATSAPP_EVENT_LEASE_SECONDS,
+      'WHATSAPP_EVENT_LEASE_SECONDS',
+      60,
+      10,
+      3600
+    ),
+    eventRetryBaseMs: parseInteger(
+      env.WHATSAPP_EVENT_RETRY_BASE_MS,
+      'WHATSAPP_EVENT_RETRY_BASE_MS',
+      1000,
+      100,
+      60_000
+    ),
+    eventRetryMaxMs: parseInteger(
+      env.WHATSAPP_EVENT_RETRY_MAX_MS,
+      'WHATSAPP_EVENT_RETRY_MAX_MS',
+      30_000,
+      1000,
+      600_000
+    ),
+    eventBatchSize: parseInteger(
+      env.WHATSAPP_EVENT_BATCH_SIZE,
+      'WHATSAPP_EVENT_BATCH_SIZE',
+      20,
+      1,
+      200
+    ),
+    eventCleanupIntervalMs: parseInteger(
+      env.WHATSAPP_EVENT_CLEANUP_INTERVAL_MS,
+      'WHATSAPP_EVENT_CLEANUP_INTERVAL_MS',
+      300_000,
+      10_000,
+      86_400_000
+    ),
+    eventProcessedRetentionHours: parseInteger(
+      env.WHATSAPP_EVENT_PROCESSED_RETENTION_HOURS,
+      'WHATSAPP_EVENT_PROCESSED_RETENTION_HOURS',
+      168,
+      1,
+      8760
+    ),
+    eventDeadLetterRetentionHours: parseInteger(
+      env.WHATSAPP_EVENT_DEAD_LETTER_RETENTION_HOURS,
+      'WHATSAPP_EVENT_DEAD_LETTER_RETENTION_HOURS',
+      720,
+      1,
+      8760
     ),
     logLevel,
   }

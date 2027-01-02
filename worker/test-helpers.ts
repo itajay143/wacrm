@@ -1,3 +1,6 @@
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
 import { vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
@@ -258,6 +261,19 @@ export function makeTestConfig(overrides: Partial<WorkerConfig> = {}): WorkerCon
     messageCacheCleanupIntervalMs: 300_000,
     mediaConcurrency: 3,
     pendingReactionSweepIntervalMs: 60_000,
+    eventSpoolDir: path.join(tmpdir(), 'wacrm-inbound-spool-test'),
+    eventSpoolMaxBytes: 64 * 1024 * 1024,
+    eventSpoolMaxEvents: 10_000,
+    eventSpoolMaxAgeHours: 168,
+    eventSpoolFullWaitMs: 30_000,
+    eventPollIntervalMs: 2000,
+    eventLeaseSeconds: 60,
+    eventRetryBaseMs: 1000,
+    eventRetryMaxMs: 30_000,
+    eventBatchSize: 20,
+    eventCleanupIntervalMs: 300_000,
+    eventProcessedRetentionHours: 168,
+    eventDeadLetterRetentionHours: 720,
     logLevel: 'debug',
     ...overrides,
   }

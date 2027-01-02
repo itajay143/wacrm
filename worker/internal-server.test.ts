@@ -157,6 +157,7 @@ describe('internal server endpoints', () => {
       sessions: 2,
       sessionSummaries: [],
       queue: null,
+      eventSpool: null,
       uptimeSeconds: 60,
     })
     expect(res.headers.get('cache-control')).toBe('no-store')
@@ -221,6 +222,45 @@ describe('internal server endpoints', () => {
     })
     expect(res.status).toBe(200)
     expect(res.json).toMatchObject({ ok: true, sessions: 2, queue: null })
+  })
+
+  it('reports inbound event spool depth on /health', async () => {
+    const { base } = await startServer({
+      eventStats: () => ({
+        unpersisted: 2,
+        spoolEvents: 2,
+        spoolBytes: 4096,
+        spoolMaxEvents: 10_000,
+        spoolMaxBytes: 64 * 1024 * 1024,
+      }),
+    })
+    const res = await call(base, '/health', {
+      headers: { authorization: `Bearer ${SECRET}` },
+    })
+    expect(res.status).toBe(200)
+    expect(res.json).toMatchObject({
+      ok: true,
+      eventSpool: {
+        unpersisted: 2,
+        spoolEvents: 2,
+        spoolBytes: 4096,
+        spoolMaxEvents: 10_000,
+        spoolMaxBytes: 64 * 1024 * 1024,
+      },
+    })
+  })
+
+  it('keeps /health answering when event spool stats fail', async () => {
+    const { base } = await startServer({
+      eventStats: () => {
+        throw new Error('spool unavailable')
+      },
+    })
+    const res = await call(base, '/health', {
+      headers: { authorization: `Bearer ${SECRET}` },
+    })
+    expect(res.status).toBe(200)
+    expect(res.json).toMatchObject({ ok: true, eventSpool: null })
   })
 
   it('serves GET /internal/session/status', async () => {

@@ -40,6 +40,26 @@ vi.mock('@/components/interactive/interactive-builder', () => ({
   }),
 }))
 
+const recorderMock = vi.hoisted(() => {
+  interface FakeRecorderInstance {
+    ondataavailable: ((bytes: Uint8Array) => void) | null
+    start: ReturnType<typeof vi.fn>
+    stop: ReturnType<typeof vi.fn>
+  }
+  const instances: FakeRecorderInstance[] = []
+  class FakeRecorder implements FakeRecorderInstance {
+    ondataavailable: ((bytes: Uint8Array) => void) | null = null
+    start = vi.fn(async () => {})
+    stop = vi.fn(async () => {})
+    constructor() {
+      instances.push(this)
+    }
+  }
+  return { instances, FakeRecorder }
+})
+
+vi.mock('opus-recorder', () => ({ default: recorderMock.FakeRecorder }))
+
 const quickReplyState = vi.hoisted(() => ({ payload: null as unknown }))
 
 vi.mock('./quick-reply-picker', () => ({
@@ -356,4 +376,144 @@ describe('MessageComposer', () => {
       expect(deleteAccountMedia).toHaveBeenCalledWith('chat-media', 'chat-media/file.png'),
     )
   })
+
+describe('MessageComposer voice recording timer', () => {
+  const originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
+
+  beforeEach(() => {
+    recorderMock.instances.length = 0
+    vi.stubGlobal('AudioContext', class AudioContextStub {})
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: vi.fn() }] })) },
+    })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    if (originalMediaDevices) {
+      Object.defineProperty(navigator, 'mediaDevices', originalMediaDevices)
+    } else {
+      delete (navigator as unknown as { mediaDevices?: unknown }).mediaDevices
+    }
+  })
+
+  async function beginRecording() {
+    const { view } = renderComposer()
+    fireEvent.click(screen.getByTitle('Attach media'))
+    const item = await screen.findByText('Voice note')
+    vi.useFakeTimers()
+    fireEvent.click(item)
+    // Flush the lazy opus-recorder import and recorder.start().
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    return view
+  }
+
+  it('ticks the elapsed recording time once per second', async () => {
+    const view = await beginRecording()
+    expect(recorderMock.instances).toHaveLength(1)
+    expect(recorderMock.instances[0].start).toHaveBeenCalled()
+    expect(screen.getByText('Recording… 0:00 / 5:00')).toBeTruthy()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(999)
+    })
+    expect(screen.getByText('Recording… 0:00 / 5:00')).toBeTruthy()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(screen.getByText('Recording… 0:01 / 5:00')).toBeTruthy()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    expect(screen.getByText('Recording… 0:03 / 5:00')).toBeTruthy()
+    view.unmount()
+  })
+
+  it('clears the timer and stops the recorder when recording is cancelled', async () => {
+    await beginRecording()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    expect(screen.getByText('Recording… 0:02 / 5:00')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(recorderMock.instances[0].stop).toHaveBeenCalled()
+    expect(screen.queryByText(/Recording…/)).toBeNull()
+    expect(screen.getByPlaceholderText(/Type a message/)).toBeTruthy()
+
+    // The interval was cleared: nothing ticks and no stray state updates land.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(screen.queryByText(/Recording…/)).toBeNull()
+    expect(recorderMock.instances[0].stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('auto-stops at the five-minute cap', async () => {
+    await beginRecording()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(299_000)
+    })
+    expect(screen.getByText('Recording… 4:59 / 5:00')).toBeTruthy()
+    expect(recorderMock.instances[0].stop).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(recorderMock.instances[0].stop).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(/Recording…/)).toBeNull()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(recorderMock.instances[0].stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops the recorder and clears the timer on unmount', async () => {
+    const view = await beginRecording()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(screen.getByText('Recording… 0:01 / 5:00')).toBeTruthy()
+
+    view.unmount()
+    expect(recorderMock.instances[0].stop).toHaveBeenCalled()
+    // The interval is cleared — advancing time produces no work.
+    expect(vi.getTimerCount()).toBe(0)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(recorderMock.instances[0].stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops, uploads the encoded bytes and stages an audio draft', async () => {
+    const view = await beginRecording()
+    const recorder = recorderMock.instances[0]
+    recorder.stop.mockImplementationOnce(async () => {
+      recorder.ondataavailable?.(new Uint8Array([1, 2, 3, 4]))
+    })
+
+    fireEvent.click(screen.getByTitle('Stop and attach'))
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(recorder.stop).toHaveBeenCalled()
+    expect(vi.mocked(uploadAccountMedia)).toHaveBeenCalledWith(
+      'chat-media',
+      expect.objectContaining({ type: 'audio/ogg' }),
+    )
+    const audio = view.container.querySelector('audio')
+    expect(audio?.getAttribute('src')).toBe('https://cdn.example.test/file.png')
+    expect(screen.queryByText(/Recording…/)).toBeNull()
+  })
+})
 })

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { fetchAllPages } from '@/lib/supabase/paged-query';
@@ -137,6 +137,11 @@ interface BroadcastQueuePoll {
   stale?: boolean;
 }
 
+/** Poll cadence while the worker is still delivering this broadcast. */
+const POLL_INTERVAL_MS = 3000;
+/** Cap for the exponential backoff after consecutive poll failures. */
+const POLL_MAX_BACKOFF_MS = 30000;
+
 const RECIPIENT_STATUSES: readonly RecipientStatus[] = [
   'pending',
   'sent',
@@ -192,19 +197,24 @@ export default function BroadcastDetailPage() {
     'pending' | 'failed' | null
   >(null);
 
-  const refreshQueueStatus = useCallback(async () => {
+  const loadedRef = useRef(false);
+  const fetchSeqRef = useRef(0);
+
+  const fetchQueueStatus = useCallback(async (): Promise<BroadcastQueuePoll | null> => {
     try {
       const res = await fetch(`/api/whatsapp/broadcast/${broadcastId}/queue`, {
         cache: 'no-store',
       });
-      if (!res.ok) return;
-      setQueueStatus((await res.json()) as BroadcastQueuePoll);
+      if (!res.ok) return null;
+      return (await res.json()) as BroadcastQueuePoll;
     } catch {
       // Best-effort — the detail page still works off recipient rows.
+      return null;
     }
   }, [broadcastId]);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (): Promise<boolean> => {
+    const seq = ++fetchSeqRef.current;
     try {
       const supabase = createClient();
 
@@ -215,10 +225,8 @@ export default function BroadcastDetailPage() {
         .single();
 
       if (bcError) throw bcError;
-      setBroadcast(bc);
-      setDeliveryInFlight(await isBroadcastDeliveryInFlight(supabase, broadcastId));
-      await refreshQueueStatus();
-
+      const deliveryInFlight = await isBroadcastDeliveryInFlight(supabase, broadcastId);
+      const queue = await fetchQueueStatus();
       const recs = await fetchAllPages<BroadcastRecipient>((from, to) =>
         supabase
           .from('broadcast_recipients')
@@ -228,16 +236,32 @@ export default function BroadcastDetailPage() {
           .order('id')
           .range(from, to),
       );
+      // A newer fetch already started (e.g. the user hit Resume while a
+      // poll was in flight) — drop this response so the UI never flips
+      // back to a staler snapshot.
+      if (seq !== fetchSeqRef.current) return true;
+      setBroadcast(bc);
+      setDeliveryInFlight(deliveryInFlight);
+      if (queue) setQueueStatus(queue);
       setRecipients(recs);
+      loadedRef.current = true;
+      setError(null);
+      return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('notFound'));
+      // A transient background poll failure keeps the already-loaded
+      // broadcast on screen; only a failure before any data arrived
+      // takes over the page with the not-found/error state.
+      if (seq === fetchSeqRef.current && !loadedRef.current) {
+        setError(err instanceof Error ? err.message : t('notFound'));
+      }
+      return false;
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
-  }, [broadcastId, t, refreshQueueStatus]);
+  }, [broadcastId, t, fetchQueueStatus]);
 
   useEffect(() => {
-    fetchData();
+    void fetchData();
   }, [fetchData]);
 
   const queueActive =
@@ -245,16 +269,71 @@ export default function BroadcastDetailPage() {
     (queueStatus?.queue?.processing ?? 0) > 0;
   const queueStalled = queueActive && queueStatus?.stale === true;
 
+  const pollActive = broadcast?.status === 'sending' || queueActive;
+
   // The worker queue sends in the background; keep the stats, recipient
   // table and Resume banner live while anything is still in flight.
+  // Polling is a sequential chain (the next poll is scheduled only after
+  // the previous fetch settles), so slow responses never stack up; it
+  // pauses while the tab is hidden, refreshes immediately when the tab
+  // returns, and backs off exponentially when fetches start failing.
   useEffect(() => {
-    if (!broadcast) return;
-    if (broadcast.status !== 'sending' && !queueActive) return;
-    const timer = setInterval(() => {
-      void fetchData();
-    }, 3000);
-    return () => clearInterval(timer);
-  }, [broadcast, queueActive, fetchData]);
+    if (!pollActive) return;
+    let cancelled = false;
+    let inFlight = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let failures = 0;
+
+    const clearTimer = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+    const schedule = (delay: number) => {
+      if (cancelled) return;
+      clearTimer();
+      timer = setTimeout(() => {
+        void tick();
+      }, delay);
+    };
+    const tick = async () => {
+      timer = null;
+      if (cancelled || inFlight) return;
+      // Paused while hidden — the visibility handler resumes on return.
+      if (document.visibilityState === 'hidden') return;
+      inFlight = true;
+      try {
+        const ok = await fetchData();
+        if (cancelled) return;
+        failures = ok ? 0 : failures + 1;
+        schedule(
+          ok
+            ? POLL_INTERVAL_MS
+            : Math.min(POLL_INTERVAL_MS * 2 ** failures, POLL_MAX_BACKOFF_MS),
+        );
+      } finally {
+        inFlight = false;
+      }
+    };
+    const onVisibilityChange = () => {
+      if (cancelled) return;
+      if (document.visibilityState === 'hidden') {
+        clearTimer();
+      } else if (timer === null && !inFlight) {
+        // Back in view: refresh now instead of waiting out the timer.
+        void tick();
+      }
+    };
+
+    if (document.visibilityState !== 'hidden') schedule(POLL_INTERVAL_MS);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      cancelled = true;
+      clearTimer();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [pollActive, fetchData]);
 
   const filteredRecipients = useMemo(
     () =>

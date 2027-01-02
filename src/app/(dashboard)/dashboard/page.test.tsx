@@ -371,4 +371,156 @@ describe('DashboardPage', () => {
     expect(mocks.loadOverview).toHaveBeenCalledTimes(3)
     expect(mocks.loadActivity).toHaveBeenCalledTimes(3)
   })
+
+  it('skips the poll tick while the tab is hidden and resumes when it becomes visible', async () => {
+    vi.useFakeTimers()
+    let visibility: DocumentVisibilityState = 'visible'
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => visibility,
+    })
+    try {
+      await act(async () => {
+        renderWithIntl(<DashboardPage />)
+        await Promise.resolve()
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(mocks.loadOverview).toHaveBeenCalledTimes(1)
+      expect(mocks.loadActivity).toHaveBeenCalledTimes(1)
+
+      visibility = 'hidden'
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000)
+      })
+      expect(mocks.loadOverview).toHaveBeenCalledTimes(1)
+      expect(mocks.loadActivity).toHaveBeenCalledTimes(1)
+
+      visibility = 'visible'
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000)
+      })
+      expect(mocks.loadOverview).toHaveBeenCalledTimes(2)
+      expect(mocks.loadActivity).toHaveBeenCalledTimes(2)
+    } finally {
+      delete (document as unknown as { visibilityState?: unknown }).visibilityState
+    }
+  })
+
+  it('clears the poll interval and the pending realtime debounce on unmount', async () => {
+    vi.useFakeTimers()
+    let view: ReturnType<typeof renderWithIntl> | null = null
+    await act(async () => {
+      view = renderWithIntl(<DashboardPage />)
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(mocks.loadOverview).toHaveBeenCalledTimes(1)
+    const onMessageEvent = mocks.realtimeOptions?.onMessageEvent as () => void
+    act(() => {
+      onMessageEvent()
+    })
+    view!.unmount()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000)
+    })
+    expect(mocks.loadOverview).toHaveBeenCalledTimes(1)
+    expect(mocks.loadActivity).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops a stale overview response that resolves after a newer refresh', async () => {
+    vi.useFakeTimers()
+    let resolveFirst!: (value: DashboardOverview) => void
+    let resolveSecond!: (value: DashboardOverview) => void
+    mocks.loadOverview
+      .mockImplementationOnce(() => new Promise<DashboardOverview>((resolve) => { resolveFirst = resolve }))
+      .mockImplementationOnce(() => new Promise<DashboardOverview>((resolve) => { resolveSecond = resolve }))
+    const base = overview()
+    const makeOverview = (online: number) =>
+      overview({
+        replies: {
+          ...base.replies,
+          team: base.replies.team.map((member, index) =>
+            index < online
+              ? { ...member, presence: 'online' as const, lastSeenAt: new Date().toISOString() }
+              : { ...member, presence: null, lastSeenAt: null },
+          ),
+        },
+      })
+
+    await act(async () => {
+      renderWithIntl(<DashboardPage />)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(mocks.loadOverview).toHaveBeenCalledTimes(1)
+
+    const onMessageEvent = mocks.realtimeOptions?.onMessageEvent as () => void
+    act(() => {
+      onMessageEvent()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    expect(mocks.loadOverview).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      resolveSecond(makeOverview(1))
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(screen.getByText('attention data=yes online=1')).toBeTruthy()
+
+    // The older request resolving late must not flip the UI back.
+    await act(async () => {
+      resolveFirst(makeOverview(2))
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(screen.getByText('attention data=yes online=1')).toBeTruthy()
+  })
+
+  it('drops a stale activity response that resolves after a newer refresh', async () => {
+    vi.useFakeTimers()
+    let resolveFirst!: (value: ActivityItem[]) => void
+    let resolveSecond!: (value: ActivityItem[]) => void
+    mocks.loadActivity
+      .mockImplementationOnce(() => new Promise<ActivityItem[]>((resolve) => { resolveFirst = resolve }))
+      .mockImplementationOnce(() => new Promise<ActivityItem[]>((resolve) => { resolveSecond = resolve }))
+
+    await act(async () => {
+      renderWithIntl(<DashboardPage />)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(mocks.loadActivity).toHaveBeenCalledTimes(1)
+
+    const onMessageEvent = mocks.realtimeOptions?.onMessageEvent as () => void
+    act(() => {
+      onMessageEvent()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    expect(mocks.loadActivity).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      resolveSecond(activityItems)
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(screen.getByText('activity items=2 loading=false error=false')).toBeTruthy()
+
+    await act(async () => {
+      resolveFirst([activityItems[0]])
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(screen.getByText('activity items=2 loading=false error=false')).toBeTruthy()
+  })
 })

@@ -270,4 +270,152 @@ describe('useWhatsAppSession', () => {
     expect(fetchMock.mock.calls.length).toBe(before + 1)
     unmount()
   })
+
+  it('pauses polling while the tab is hidden and refreshes immediately on return', async () => {
+    vi.useFakeTimers()
+    let visibility: DocumentVisibilityState = 'visible'
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => visibility,
+    })
+    try {
+      const fetchMock = vi.fn(async () =>
+        jsonResponse(statusPayload(snapshot({ status: 'disconnected' }))),
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      const { unmount } = renderHook(() => useWhatsAppSession(true))
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+
+      visibility = 'hidden'
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000)
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+
+      visibility = 'visible'
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000)
+        await Promise.resolve()
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+      unmount()
+    } finally {
+      delete (document as unknown as { visibilityState?: unknown }).visibilityState
+    }
+  })
+
+  it('stops polling after unmount', async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(statusPayload(snapshot({ status: 'disconnected' }))),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const { unmount } = renderHook(() => useWhatsAppSession(true))
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    unmount()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits for a slow status fetch before scheduling the next poll', async () => {
+    vi.useFakeTimers()
+    let release: (() => void) | null = null
+    const fetchMock = vi.fn(async () => {
+      if (fetchMock.mock.calls.length === 2) {
+        await new Promise<void>((resolve) => {
+          release = resolve
+        })
+      }
+      return jsonResponse(statusPayload(snapshot({ status: 'disconnected' })))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const { unmount } = renderHook(() => useWhatsAppSession(true))
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000)
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(release).not.toBeNull()
+
+    // In flight: no second poll may start on top of it.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    release!()
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_999)
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+      await Promise.resolve()
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    unmount()
+  })
+
+  it('keeps polling after a status error and clears the error once a poll succeeds', async () => {
+    vi.useFakeTimers()
+    let fail = true
+    const fetchMock = vi.fn(async () =>
+      fail
+        ? jsonResponse({ error: 'worker down' }, 503)
+        : jsonResponse(statusPayload(snapshot({ status: 'connected' }))),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const { result, unmount } = renderHook(() => useWhatsAppSession(true))
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(result.current.error).toBe('worker down')
+    expect(result.current.loading).toBe(false)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_999)
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    fail = false
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(result.current.error).toBeNull()
+    expect(result.current.session?.status).toBe('connected')
+    unmount()
+  })
 })

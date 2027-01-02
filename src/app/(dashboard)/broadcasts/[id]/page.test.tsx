@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  act,
   fireEvent,
   jsonResponse,
   renderWithIntl,
@@ -110,6 +111,7 @@ interface SetupOptions {
 function setup(options: SetupOptions = {}) {
   const state = {
     broadcast: options.broadcast ?? broadcast(),
+    broadcastError: options.broadcastError ?? null,
     recipients: options.recipients ?? defaultRecipients,
     queue: options.queue ?? idleQueue,
     resumeResponse: options.resumeResponse ?? { resuming: 1, remaining: 0 },
@@ -126,7 +128,7 @@ function setup(options: SetupOptions = {}) {
     resolve: (call: QueryCall) => {
       if (call.table === 'broadcasts') {
         if (hasOp(call, 'delete')) return { error: options.deleteError ?? null }
-        return { data: state.broadcast, error: options.broadcastError ?? null }
+        return { data: state.broadcast, error: state.broadcastError }
       }
       if (call.table === 'broadcast_recipients') {
         const range = findOp(call, 'range')
@@ -566,5 +568,250 @@ describe('BroadcastDetailPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /All statuses/ }))
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Cancelled' }))
     expect(await screen.findByText('Recipients (1 of 2)')).toBeTruthy()
+  })
+})
+
+describe('BroadcastDetailPage polling', () => {
+  const activeQueue = {
+    queue: { queued: 1, processing: 1, sent: 0, failed: 0, cancelled: 0, total: 2 },
+    pending_recipients: 1,
+    done: false,
+    stale: false,
+  }
+
+  let visibility: DocumentVisibilityState = 'visible'
+
+  function setVisibility(next: DocumentVisibilityState) {
+    visibility = next
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => visibility,
+    })
+  }
+
+  async function flush(ms = 0) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+    })
+  }
+
+  beforeEach(() => {
+    visibility = 'visible'
+    setVisibility('visible')
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    delete (document as unknown as { visibilityState?: unknown }).visibilityState
+  })
+
+  it('polls every 3 s while sending, reflects fresh rows, and stops once the broadcast finishes', async () => {
+    const { state } = setup({
+      broadcast: broadcast({
+        status: 'sending',
+        sent_count: 0,
+        delivered_count: 0,
+        read_count: 0,
+        failed_count: 0,
+        total_recipients: 2,
+      }),
+      queue: activeQueue,
+    })
+    renderWithIntl(<BroadcastDetailPage />)
+    await flush()
+    await flush()
+    expect(screen.getByText('Sending in the background')).toBeTruthy()
+    expect(state.queueGets).toBe(1)
+
+    await flush(2999)
+    expect(state.queueGets).toBe(1)
+    await flush(1)
+    expect(state.queueGets).toBe(2)
+
+    state.broadcast = broadcast({
+      status: 'sent',
+      sent_count: 2,
+      delivered_count: 1,
+      read_count: 1,
+      failed_count: 0,
+      total_recipients: 2,
+    })
+    state.queue = idleQueue
+    state.recipients = [
+      ...defaultRecipients,
+      recipient({
+        id: 'r3',
+        contact_id: 'c3',
+        status: 'sent',
+        contact: {
+          id: 'c3',
+          name: 'Grace Hopper',
+          phone: '+15550002222',
+          wa_username: null,
+        } as unknown as BroadcastRecipient['contact'],
+      }),
+    ]
+    await flush(3000)
+    expect(state.queueGets).toBe(3)
+    expect(screen.queryByText('Sending in the background')).toBeNull()
+    expect(screen.getByText('Grace Hopper')).toBeTruthy()
+    expect(screen.getByText('Recipients (3)')).toBeTruthy()
+
+    // Once nothing is sending or queued the poll stops for good.
+    await flush(30000)
+    expect(state.queueGets).toBe(3)
+  })
+
+  it('never overlaps polls: a slow response delays the next poll instead of stacking', async () => {
+    const { state } = setup({
+      broadcast: broadcast({ status: 'sending' }),
+      queue: activeQueue,
+    })
+    const baseFetch = globalThis.fetch as typeof fetch
+    let releaseSlowQueue: (() => void) | null = null
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url === '/api/whatsapp/broadcast/bc-1/queue' && state.queueGets >= 1) {
+          state.queueGets++
+          await new Promise<void>((resolve) => {
+            releaseSlowQueue = resolve
+          })
+          return jsonResponse(state.queue)
+        }
+        return baseFetch(input, init)
+      }),
+    )
+
+    renderWithIntl(<BroadcastDetailPage />)
+    await flush()
+    await flush()
+    expect(state.queueGets).toBe(1)
+
+    await flush(3000)
+    expect(state.queueGets).toBe(2)
+    expect(releaseSlowQueue).not.toBeNull()
+
+    // The slow poll is still in flight: no matter how much time passes, no
+    // second poll may start on top of it.
+    await flush(30000)
+    expect(state.queueGets).toBe(2)
+
+    releaseSlowQueue!()
+    await flush()
+    await flush()
+    // The next poll is scheduled 3 s after the slow one settled.
+    await flush(2999)
+    expect(state.queueGets).toBe(2)
+    await flush(1)
+    expect(state.queueGets).toBe(3)
+  })
+
+  it('pauses polling while the tab is hidden and refreshes immediately when it becomes visible', async () => {
+    const { state } = setup({
+      broadcast: broadcast({ status: 'sending' }),
+      queue: activeQueue,
+    })
+    renderWithIntl(<BroadcastDetailPage />)
+    await flush()
+    await flush()
+    expect(state.queueGets).toBe(1)
+
+    await flush(3000)
+    expect(state.queueGets).toBe(2)
+
+    setVisibility('hidden')
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await flush(15000)
+    expect(state.queueGets).toBe(2)
+
+    setVisibility('visible')
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await flush()
+    await flush()
+    expect(state.queueGets).toBe(3)
+
+    await flush(3000)
+    expect(state.queueGets).toBe(4)
+  })
+
+  it('backs off exponentially on failing polls, keeps the loaded page, and recovers on success', async () => {
+    const { supabase, state } = setup({
+      broadcast: broadcast({ status: 'sending' }),
+      queue: activeQueue,
+    })
+    renderWithIntl(<BroadcastDetailPage />)
+    await flush()
+    await flush()
+    expect(screen.getByText('Summer Promo')).toBeTruthy()
+    const bcQueries = () =>
+      supabase.calls.filter(
+        (call) => call.table === 'broadcasts' && call.ops.some((op) => op.method === 'select'),
+      ).length
+    expect(bcQueries()).toBe(1)
+
+    state.broadcastError = { message: 'network down' }
+    await flush(3000) // failure 1 -> next in 6 s
+    expect(bcQueries()).toBe(2)
+    // The transient failure must not replace the loaded broadcast with the
+    // error screen.
+    expect(screen.getByText('Summer Promo')).toBeTruthy()
+    expect(screen.queryByText('Broadcast not found')).toBeNull()
+
+    await flush(5999)
+    expect(bcQueries()).toBe(2)
+    await flush(1) // failure 2 -> 12 s
+    expect(bcQueries()).toBe(3)
+
+    await flush(11999)
+    expect(bcQueries()).toBe(3)
+    await flush(1) // failure 3 -> 24 s
+    expect(bcQueries()).toBe(4)
+
+    await flush(23999)
+    expect(bcQueries()).toBe(4)
+    await flush(1) // failure 4 -> capped at 30 s
+    expect(bcQueries()).toBe(5)
+
+    await flush(29999)
+    expect(bcQueries()).toBe(5)
+    await flush(1) // failure 5 -> 30 s
+    expect(bcQueries()).toBe(6)
+
+    state.broadcastError = null
+    await flush(30000) // success resets the cadence to 3 s
+    expect(bcQueries()).toBe(7)
+    expect(state.queueGets).toBe(2)
+
+    await flush(3000)
+    expect(bcQueries()).toBe(8)
+  })
+
+  it('clears the poll timer and visibility listener on unmount', async () => {
+    const { state } = setup({
+      broadcast: broadcast({ status: 'sending' }),
+      queue: activeQueue,
+    })
+    const view = renderWithIntl(<BroadcastDetailPage />)
+    await flush()
+    await flush()
+    expect(state.queueGets).toBe(1)
+
+    view.unmount()
+    await flush(30000)
+    expect(state.queueGets).toBe(1)
+
+    setVisibility('visible')
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await flush()
+    expect(state.queueGets).toBe(1)
   })
 })

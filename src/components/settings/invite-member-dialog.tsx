@@ -202,6 +202,7 @@ export function InviteMemberDialog({
               <div className="flex gap-2">
                 <Input
                   readOnly
+                  aria-label={t('inviteLink')}
                   value={result.url}
                   className="bg-muted border-border text-foreground font-mono text-xs"
                   onFocus={(e) => e.currentTarget.select()}
@@ -273,7 +274,10 @@ export function InviteMemberDialog({
                   value={role}
                   onValueChange={(v) => v && setRole(v as InviteRole)}
                 >
-                  <SelectTrigger className="w-full bg-muted border-border text-foreground">
+                  <SelectTrigger
+                    aria-label={t('roleLabel')}
+                    className="w-full bg-muted border-border text-foreground"
+                  >
                     <SelectValue>{tRoles(role)}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
@@ -293,7 +297,10 @@ export function InviteMemberDialog({
                   value={expiry}
                   onValueChange={(v) => v && setExpiry(v)}
                 >
-                  <SelectTrigger className="w-full bg-muted border-border text-foreground">
+                  <SelectTrigger
+                    aria-label={t('validForLabel')}
+                    className="w-full bg-muted border-border text-foreground"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -312,6 +319,7 @@ export function InviteMemberDialog({
                   <span className="text-xs text-muted-foreground">{t('optional')}</span>
                 </Label>
                 <Input
+                  aria-label={t('labelTitle')}
                   placeholder={t('labelPlaceholder')}
                   value={label}
                   onChange={(e) => setLabel(e.target.value)}

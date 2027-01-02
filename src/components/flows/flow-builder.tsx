@@ -242,6 +242,7 @@ function KeywordsInput({
 
   return (
     <Input
+      aria-label={t('keywordsLabel')}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
@@ -291,7 +292,7 @@ function TriggerPanel({
               }))
             }
           >
-            <SelectTrigger className="bg-muted">
+            <SelectTrigger aria-label={t('whenLabel')} className="bg-muted">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -555,6 +556,7 @@ function NodeConfigWithAdvanced({
                 {t('nodeKeyLabel')}
               </label>
               <Input
+                aria-label={t('nodeKeyLabel')}
                 value={node.node_key}
                 onChange={(e) =>
                   onUpdate({ node_key: slugify(e.target.value, node.node_key) })

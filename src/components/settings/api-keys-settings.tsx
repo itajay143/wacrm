@@ -372,6 +372,7 @@ function CreateKeyDialog({
               <div className="flex gap-2">
                 <Input
                   readOnly
+                  aria-label={t('apiKeyLabel')}
                   value={createdKey}
                   className="font-mono text-xs"
                   onFocus={(e) => e.currentTarget.select()}

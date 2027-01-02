@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { MessageTemplate } from "@/types";
 import { Button } from "@/components/ui/button";
@@ -86,6 +86,7 @@ export function TemplatePicker({
   onSelect,
 }: TemplatePickerProps) {
   const t = useTranslations("Inbox.templatePicker");
+  const fieldId = useId();
 
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [loading, setLoading] = useState(true);
@@ -271,10 +272,14 @@ export function TemplatePicker({
             </div>
             {slots?.headerVar && (
               <div className="space-y-1">
-                <Label className="text-xs text-popover-foreground">
+                <Label
+                  htmlFor={`${fieldId}-header`}
+                  className="text-xs text-popover-foreground"
+                >
                   {t("headerVarLabel", { var: `{{${slots.headerVar}}}` })}
                 </Label>
                 <Input
+                  id={`${fieldId}-header`}
                   value={headerText}
                   onChange={(e) => setHeaderText(e.target.value)}
                   placeholder={t("headerValuePlaceholder")}
@@ -284,8 +289,12 @@ export function TemplatePicker({
             )}
             {slots?.bodyVars.map((v, i) => (
               <div key={v} className="space-y-1">
-                <Label className="text-xs text-popover-foreground">{t("bodyVarLabel", { var: `{{${v}}}` })}</Label>
+                <Label
+                  htmlFor={`${fieldId}-body-${i}`}
+                  className="text-xs text-popover-foreground"
+                >{t("bodyVarLabel", { var: `{{${v}}}` })}</Label>
                 <Input
+                  id={`${fieldId}-body-${i}`}
                   value={params[i] ?? ""}
                   onChange={(e) => {
                     const next = [...params];
@@ -299,10 +308,14 @@ export function TemplatePicker({
             ))}
             {slots?.urlButtonSlots.map((slot) => (
               <div key={slot.index} className="space-y-1">
-                <Label className="text-xs text-popover-foreground">
+                <Label
+                  htmlFor={`${fieldId}-url-${slot.index}`}
+                  className="text-xs text-popover-foreground"
+                >
                   {t("urlButtonVarLabel", { text: slot.text, var: "{{1}}" })}
                 </Label>
                 <Input
+                  id={`${fieldId}-url-${slot.index}`}
                   value={buttonParams[slot.index] ?? ""}
                   onChange={(e) =>
                     setButtonParams((prev) => ({

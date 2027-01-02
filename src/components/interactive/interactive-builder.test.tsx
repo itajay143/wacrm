@@ -223,4 +223,43 @@ describe('InteractiveBuilder', () => {
     expect(screen.getAllByText('Tap a button').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('Start').length).toBeGreaterThanOrEqual(1)
   })
+
+  it('exposes accessible names and pressed state for builder controls', () => {
+    renderWithIntl(<Harness initial={blankButtonsPayload()} />)
+
+    const replyKind = screen.getByRole('button', { name: 'Reply buttons' })
+    const listKind = screen.getByRole('button', { name: 'List' })
+    expect(replyKind.getAttribute('aria-pressed')).toBe('true')
+    expect(listKind.getAttribute('aria-pressed')).toBe('false')
+
+    // Field labels are tied to their controls.
+    expect(screen.getByLabelText('Body')).toBe(bodyField())
+    expect(screen.getByLabelText('Header (optional)')).toBeTruthy()
+    expect(screen.getByLabelText('Footer (optional)')).toBeTruthy()
+    expect(screen.getByLabelText('Button 1 label')).toBe(
+      screen.getByPlaceholderText('Button label'),
+    )
+    expect(screen.queryByRole('button', { name: 'Remove button' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Add button/ }))
+    expect(screen.getAllByRole('button', { name: 'Remove button' })).toHaveLength(2)
+
+    fireEvent.click(listKind)
+    expect(
+      screen.getByRole('button', { name: 'List' }).getAttribute('aria-pressed'),
+    ).toBe('true')
+    expect(
+      screen.getByRole('button', { name: 'Reply buttons' }).getAttribute('aria-pressed'),
+    ).toBe('false')
+    expect(screen.getByLabelText('List button label')).toBeTruthy()
+    expect(screen.getByLabelText('Section 1 title')).toBeTruthy()
+    expect(screen.getByLabelText('Row 1 title')).toBeTruthy()
+    expect(screen.getByLabelText('Row 1 description')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Remove row' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Remove section' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /Add row/ }))
+    expect(screen.getAllByRole('button', { name: 'Remove row' })).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: /Add section/ }))
+    expect(screen.getAllByRole('button', { name: 'Remove section' })).toHaveLength(2)
+  })
 })

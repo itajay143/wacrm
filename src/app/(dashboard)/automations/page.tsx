@@ -141,7 +141,7 @@ export default function AutomationsPage() {
   if (error) {
     return (
       <div className="flex h-64 flex-col items-center justify-center gap-2">
-        <p className="text-sm text-red-400">{error}</p>
+        <p role="alert" className="text-sm text-red-400">{error}</p>
         <Button variant="outline" onClick={() => window.location.reload()}>
           {t("retry")}
         </Button>
@@ -151,8 +151,12 @@ export default function AutomationsPage() {
 
   if (automations === null) {
     return (
-      <div className="flex h-64 items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+      <div
+        className="flex h-64 items-center justify-center"
+        role="status"
+        aria-label={t("loading")}
+      >
+        <Loader2 className="h-6 w-6 animate-spin text-primary" aria-hidden="true" />
       </div>
     )
   }

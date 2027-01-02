@@ -163,6 +163,7 @@ describe('ConversationList', () => {
     await screen.findByText('Ada Lovelace')
 
     const search = screen.getByPlaceholderText('Search conversations...')
+    expect(screen.getByLabelText('Search conversations...')).toBe(search)
     fireEvent.change(search, { target: { value: 'ada_wa' } })
     expect(screen.getByText('Ada Lovelace')).toBeTruthy()
     expect(screen.queryByText('Grace Hopper')).toBeNull()

@@ -187,4 +187,44 @@ describe('NodeConfigForm — tag pickers', () => {
     fireEvent.change(tagSelect, { target: { value: 'tag-2' } })
     expect(onUpdateConfig).toHaveBeenLastCalledWith({ tag_id: 'tag-2' })
   })
+
+describe('NodeConfigForm — accessibility', () => {
+  it('associates TextRow labels with their controls', () => {
+    renderWithIntl(
+      <NodeConfigForm
+        node={node('collect_input', { prompt_text: 'Your name?', var_key: 'name' })}
+        allNodes={[]}
+        showAdvanced={false}
+        onUpdateConfig={vi.fn()}
+      />
+    )
+
+    expect(
+      (screen.getByLabelText('Prompt sent to the customer') as HTMLTextAreaElement).value,
+    ).toBe('Your name?')
+    expect((screen.getByLabelText(/Variable key/) as HTMLInputElement).value).toBe('name')
+  })
+
+  it('names repeated option inputs and delete controls', () => {
+    renderWithIntl(
+      <NodeConfigForm
+        node={node('send_buttons', {
+          text: 'Pick one',
+          buttons: [
+            { reply_id: 'yes', title: 'Yes', next_node_key: '' },
+            { reply_id: 'no', title: 'No', next_node_key: '' },
+          ],
+        })}
+        allNodes={[]}
+        showAdvanced
+        onUpdateConfig={vi.fn()}
+      />
+    )
+
+    expect((screen.getByLabelText('Option 1 reply ID') as HTMLInputElement).value).toBe('yes')
+    expect((screen.getByLabelText('Option 2 title') as HTMLInputElement).value).toBe('No')
+    expect(screen.getAllByRole('button', { name: 'Remove button' })).toHaveLength(2)
+    expect(screen.getByLabelText('Body text')).toBeTruthy()
+  })
+})
 })

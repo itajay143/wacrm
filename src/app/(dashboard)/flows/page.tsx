@@ -194,8 +194,12 @@ export default function FlowsPage() {
 
   if (loading) {
     return (
-      <div className="flex h-full items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      <div
+        className="flex h-full items-center justify-center"
+        role="status"
+        aria-label={t("loading")}
+      >
+        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-hidden="true" />
       </div>
     );
   }
@@ -295,6 +299,7 @@ export default function FlowsPage() {
               {t("startBlank")}
             </p>
             <Input
+              aria-label={t("flowNameLabel")}
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder={t("placeholderName")}

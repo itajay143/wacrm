@@ -123,6 +123,10 @@ const LegendItem = ({
   activeLegend,
 }: LegendItemProps) => {
   const hasOnValueChange = !!onClick
+  const toggle = (e: React.SyntheticEvent) => {
+    e.stopPropagation()
+    onClick?.(name, color)
+  }
   return (
     <li
       className={cx(
@@ -131,10 +135,20 @@ const LegendItem = ({
           ? "cursor-pointer hover:bg-muted"
           : "cursor-default",
       )}
-      onClick={(e) => {
-        e.stopPropagation()
-        onClick?.(name, color)
-      }}
+      onClick={toggle}
+      role={hasOnValueChange ? "button" : undefined}
+      tabIndex={hasOnValueChange ? 0 : undefined}
+      aria-pressed={hasOnValueChange ? activeLegend === name : undefined}
+      onKeyDown={
+        hasOnValueChange
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault()
+                toggle(e)
+              }
+            }
+          : undefined
+      }
     >
       <span
         className={cx(
@@ -163,9 +177,10 @@ interface ScrollButtonProps {
   icon: React.ElementType
   onClick?: () => void
   disabled?: boolean
+  "aria-label": string
 }
 
-const ScrollButton = ({ icon, onClick, disabled }: ScrollButtonProps) => {
+const ScrollButton = ({ icon, onClick, disabled, "aria-label": ariaLabel }: ScrollButtonProps) => {
   const Icon = icon
   const [isPressed, setIsPressed] = React.useState(false)
   const intervalRef = React.useRef<NodeJS.Timeout | null>(null)
@@ -198,6 +213,7 @@ const ScrollButton = ({ icon, onClick, disabled }: ScrollButtonProps) => {
           : "cursor-pointer text-muted-foreground hover:bg-muted hover:text-foreground",
       )}
       disabled={disabled}
+      aria-label={ariaLabel}
       onClick={(e) => {
         e.stopPropagation()
         onClick?.()
@@ -363,6 +379,7 @@ const Legend = React.forwardRef<HTMLOListElement, LegendProps>((props, ref) => {
           >
             <ScrollButton
               icon={ChevronLeft}
+              aria-label="Scroll legend left"
               onClick={() => {
                 setIsKeyDowned(null)
                 scrollToTest("left")
@@ -371,6 +388,7 @@ const Legend = React.forwardRef<HTMLOListElement, LegendProps>((props, ref) => {
             />
             <ScrollButton
               icon={ChevronRight}
+              aria-label="Scroll legend right"
               onClick={() => {
                 setIsKeyDowned(null)
                 scrollToTest("right")

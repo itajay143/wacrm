@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { Loader2, MessageSquare, Pencil, Plus, Trash2, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
@@ -50,6 +50,10 @@ export function QuickRepliesManager() {
   const [loadError, setLoadError] = useState(false);
   const [draft, setDraft] = useState<DraftState | null>(null);
   const [saving, setSaving] = useState(false);
+  const [nameInvalid, setNameInvalid] = useState(false);
+  const nameId = useId();
+  const nameErrorId = useId();
+  const textId = useId();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -71,8 +75,12 @@ export function QuickRepliesManager() {
     void load();
   }, [load]);
 
-  const openCreate = () => setDraft(emptyDraft());
-  const openEdit = (qr: QuickReply) =>
+  const openCreate = () => {
+    setNameInvalid(false);
+    setDraft(emptyDraft());
+  };
+  const openEdit = (qr: QuickReply) => {
+    setNameInvalid(false);
     setDraft({
       id: qr.id,
       title: qr.title,
@@ -81,13 +89,16 @@ export function QuickRepliesManager() {
       interactive_payload:
         qr.interactive_payload ?? blankButtonsPayload(),
     });
+  };
 
   const save = useCallback(async () => {
     if (!draft) return;
     if (!draft.title.trim()) {
+      setNameInvalid(true);
       toast.error(t("nameRequired"));
       return;
     }
+    setNameInvalid(false);
     const payload =
       draft.kind === "interactive"
         ? { title: draft.title, kind: "interactive", interactive_payload: draft.interactive_payload }
@@ -149,12 +160,13 @@ export function QuickRepliesManager() {
       />
 
       {loading ? (
-        <div className="flex justify-center py-10">
-          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+        <div className="flex justify-center py-10" role="status">
+          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-hidden="true" />
+          <span className="sr-only">{t("loading")}</span>
         </div>
       ) : loadError ? (
         <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border py-10 text-center">
-          <p className="text-sm text-muted-foreground">{t("loadError")}</p>
+          <p role="alert" className="text-sm text-muted-foreground">{t("loadError")}</p>
           <Button variant="outline" size="sm" onClick={() => void load()}>
             {t("retry")}
           </Button>
@@ -184,16 +196,22 @@ export function QuickRepliesManager() {
                 </p>
               </div>
               <div className="flex shrink-0 gap-1">
-                <Button variant="ghost" size="icon-sm" onClick={() => openEdit(qr)}>
-                  <Pencil className="h-4 w-4" />
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => openEdit(qr)}
+                  aria-label={t("editAria", { title: qr.title })}
+                >
+                  <Pencil className="h-4 w-4" aria-hidden="true" />
                 </Button>
                 <Button
                   variant="ghost"
                   size="icon-sm"
                   onClick={() => remove(qr.id)}
+                  aria-label={t("deleteAria", { title: qr.title })}
                   className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
                 </Button>
               </div>
             </li>
@@ -209,13 +227,30 @@ export function QuickRepliesManager() {
           {draft && (
             <div className="max-h-[70vh] space-y-3 overflow-y-auto">
               <div>
-                <label className="mb-1 block text-xs text-muted-foreground">{t("nameLabel")}</label>
+                <label
+                  htmlFor={nameId}
+                  className="mb-1 block text-xs text-muted-foreground"
+                >
+                  {t("nameLabel")}
+                </label>
                 <Input
+                  id={nameId}
                   value={draft.title}
-                  onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                  onChange={(e) => {
+                    const title = e.target.value;
+                    if (nameInvalid && title.trim()) setNameInvalid(false);
+                    setDraft({ ...draft, title });
+                  }}
                   placeholder={t("namePlaceholder")}
+                  aria-invalid={nameInvalid || undefined}
+                  aria-describedby={nameInvalid ? nameErrorId : undefined}
                   className="bg-muted text-foreground"
                 />
+                {nameInvalid && (
+                  <p id={nameErrorId} role="alert" className="mt-1 text-xs text-red-400">
+                    {t("nameRequired")}
+                  </p>
+                )}
               </div>
               <div className="flex gap-2">
                 <KindTab
@@ -230,12 +265,18 @@ export function QuickRepliesManager() {
                 />
               </div>
               {draft.kind === "text" ? (
-                <Textarea
-                  value={draft.content_text}
-                  onChange={(e) => setDraft({ ...draft, content_text: e.target.value })}
-                  placeholder={t("textPlaceholder")}
-                  className="min-h-28 bg-muted text-foreground"
-                />
+                <>
+                  <label htmlFor={textId} className="sr-only">
+                    {t("textPlaceholder")}
+                  </label>
+                  <Textarea
+                    id={textId}
+                    value={draft.content_text}
+                    onChange={(e) => setDraft({ ...draft, content_text: e.target.value })}
+                    placeholder={t("textPlaceholder")}
+                    className="min-h-28 bg-muted text-foreground"
+                  />
+                </>
               ) : (
                 <InteractiveBuilder
                   value={draft.interactive_payload}
@@ -272,6 +313,7 @@ function KindTab({
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={active}
       className={
         active
           ? "flex-1 rounded-md border border-primary bg-primary/10 px-3 py-1.5 text-sm font-medium text-primary"

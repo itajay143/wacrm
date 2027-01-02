@@ -54,6 +54,7 @@ interface HarnessOptions {
   contactError?: unknown
   updateError?: unknown
   retryContact?: Contact | null
+  notes?: unknown[]
 }
 
 function setup(options: HarnessOptions = {}) {
@@ -82,7 +83,7 @@ function setup(options: HarnessOptions = {}) {
       if (call.table === 'tags' || call.table === 'contact_tags') {
         return { data: [], error: null }
       }
-      if (call.table === 'contact_notes') return { data: [], error: null }
+      if (call.table === 'contact_notes') return { data: options.notes ?? [], error: null }
       if (call.table === 'custom_fields' || call.table === 'contact_custom_values') {
         return { data: [], error: null }
       }
@@ -122,6 +123,34 @@ afterEach(() => {
 })
 
 describe('ContactDetailView', () => {
+  it('associates detail labels and exposes accessible names for note controls', async () => {
+    setup({
+      notes: [
+        {
+          id: 'note-1',
+          contact_id: 'contact-1',
+          account_id: 'acct-1',
+          user_id: 'user-1',
+          note_text: 'Prefers morning calls',
+          created_at: '2027-01-01T10:00:00.000Z',
+        },
+      ],
+    })
+    renderDetail()
+    await waitFor(() => expect(screen.getByDisplayValue('Ada Lovelace')).toBeTruthy())
+
+    expect(screen.getByLabelText('Name')).toBe(screen.getByDisplayValue('Ada Lovelace'))
+    expect(screen.getByLabelText(/Phone/)).toBe(screen.getByDisplayValue('+15551234567'))
+    expect(screen.getByLabelText('Email')).toBeTruthy()
+    expect(screen.getByLabelText('Company')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Notes' }))
+    expect(await screen.findByLabelText('Write a note...')).toBeTruthy()
+    expect(await screen.findByText('Prefers morning calls')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Delete note' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Add Note' })).toBeTruthy()
+  })
+
   it('renders a LID-only contact safely and allows saving without a phone', async () => {
     const supabase = setup({
       contact: makeContact({

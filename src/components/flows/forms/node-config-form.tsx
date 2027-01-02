@@ -146,6 +146,7 @@ export function NodeConfigForm({
               {t("varKeyLabel")}
             </label>
             <Input
+              aria-label={t("varKeyLabel")}
               value={(cfg as { var_key?: string }).var_key ?? ""}
               onChange={(e) =>
                 onUpdateConfig({
@@ -382,6 +383,7 @@ function SendButtonsForm({
             >
               {showAdvanced && (
                 <Input
+                  aria-label={t("replyIdAria", { n: i + 1 })}
                   value={b.reply_id}
                   onChange={(e) =>
                     updateButton(i, {
@@ -393,6 +395,7 @@ function SendButtonsForm({
                 />
               )}
               <Input
+                aria-label={t("optionTitleAria", { n: i + 1 })}
                 value={b.title}
                 onChange={(e) => updateButton(i, { title: e.target.value })}
                 placeholder={t("optionTitlePlaceholder")}
@@ -410,9 +413,10 @@ function SendButtonsForm({
                 variant="ghost"
                 size="sm"
                 onClick={() => removeButton(i)}
+                aria-label={t("removeButton")}
                 className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             </div>
           ))}
@@ -563,9 +567,9 @@ function SendListForm({
       </div>
 
       <div className="mt-2">
-        <label className="mb-2 block text-xs text-muted-foreground">
+        <p className="mb-2 block text-xs text-muted-foreground">
           {t("rowsHelp")}
-        </label>
+        </p>
         {sections.map((section, sIdx) => (
           <div
             key={sIdx}
@@ -573,6 +577,7 @@ function SendListForm({
           >
             <div className="mb-2 flex items-center gap-2">
               <Input
+                aria-label={t("sectionTitleAria", { n: sIdx + 1 })}
                 value={section.title ?? ""}
                 onChange={(e) =>
                   updateSection(sIdx, { title: e.target.value })
@@ -604,6 +609,7 @@ function SendListForm({
               >
                 {showAdvanced && (
                   <Input
+                    aria-label={t("rowReplyIdAria", { n: rIdx + 1 })}
                     value={row.reply_id}
                     onChange={(e) =>
                       updateRow(sIdx, rIdx, {
@@ -618,6 +624,7 @@ function SendListForm({
                   />
                 )}
                 <Input
+                  aria-label={t("rowTitleAria", { n: rIdx + 1 })}
                   value={row.title}
                   onChange={(e) =>
                     updateRow(sIdx, rIdx, { title: e.target.value })
@@ -639,9 +646,10 @@ function SendListForm({
                   variant="ghost"
                   size="sm"
                   onClick={() => removeRow(sIdx, rIdx)}
+                  aria-label={t("removeRow")}
                   className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
               </div>
             ))}
@@ -723,7 +731,7 @@ function ConditionForm({
               onUpdateConfig({ subject: v as ConditionCfg["subject"] })
             }
           >
-            <SelectTrigger className="bg-muted">
+            <SelectTrigger aria-label={t("ifLabel")} className="bg-muted">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -746,7 +754,7 @@ function ConditionForm({
               value={cfg.subject_key ?? ""}
               onValueChange={(v) => onUpdateConfig({ subject_key: v })}
             >
-              <SelectTrigger className="bg-muted">
+              <SelectTrigger aria-label={t("tagLabel")} className="bg-muted">
                 <SelectValue placeholder={t("pickTag")} />
               </SelectTrigger>
               <SelectContent>
@@ -762,7 +770,7 @@ function ConditionForm({
               value={cfg.subject_key ?? ""}
               onValueChange={(v) => onUpdateConfig({ subject_key: v })}
             >
-              <SelectTrigger className="bg-muted">
+              <SelectTrigger aria-label={t("fieldLabel")} className="bg-muted">
                 <SelectValue placeholder={t("pickField")} />
               </SelectTrigger>
               <SelectContent>
@@ -774,6 +782,13 @@ function ConditionForm({
             </Select>
           ) : (
             <Input
+              aria-label={
+                subject === "var"
+                  ? t("varName")
+                  : subject === "tag"
+                    ? t("tagLabel")
+                    : t("fieldLabel")
+              }
               value={cfg.subject_key ?? ""}
               onChange={(e) =>
                 onUpdateConfig({ subject_key: e.target.value })
@@ -799,7 +814,7 @@ function ConditionForm({
               onUpdateConfig({ operator: v as ConditionCfg["operator"] })
             }
           >
-            <SelectTrigger className="bg-muted">
+            <SelectTrigger aria-label={t("operatorLabel")} className="bg-muted">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -814,6 +829,7 @@ function ConditionForm({
           <div>
             <label className="mb-1 block text-xs text-muted-foreground">{t("valueLabel")}</label>
             <Input
+              aria-label={t("valueLabel")}
               value={cfg.value ?? ""}
               onChange={(e) => onUpdateConfig({ value: e.target.value })}
               className="bg-muted"
@@ -878,7 +894,7 @@ function SetTagForm({
               onUpdateConfig({ mode: v as SetTagCfg["mode"] })
             }
           >
-            <SelectTrigger className="bg-muted">
+            <SelectTrigger aria-label={t("actionLabel")} className="bg-muted">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -894,7 +910,7 @@ function SetTagForm({
               value={cfg.tag_id ?? ""}
               onValueChange={(v) => onUpdateConfig({ tag_id: v })}
             >
-              <SelectTrigger className="bg-muted">
+              <SelectTrigger aria-label={t("tagLabel")} className="bg-muted">
                 <SelectValue placeholder={t("pickTag")} />
               </SelectTrigger>
               <SelectContent>
@@ -907,6 +923,7 @@ function SetTagForm({
             </Select>
           ) : (
             <Input
+              aria-label={t("tagLabel")}
               value={cfg.tag_id ?? ""}
               onChange={(e) => onUpdateConfig({ tag_id: e.target.value })}
               placeholder={t("tagUuidPlaceholder")}
@@ -1134,6 +1151,7 @@ function SendMediaForm({
             {t("filenameLabel")}
           </label>
           <Input
+            aria-label={t("filenameLabel")}
             value={cfg.filename ?? ""}
             onChange={(e) => onUpdateConfig({ filename: e.target.value })}
             placeholder={t("filenamePlaceholder")}

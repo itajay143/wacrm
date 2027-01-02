@@ -301,7 +301,7 @@ export default function PipelinesPage() {
 
   if (loading) {
     return (
-      <div className="space-y-6">
+      <div className="space-y-6" role="status" aria-label={t("loading")}>
         <div className="flex items-center justify-between">
           <div className="h-8 w-48 animate-pulse rounded bg-muted" />
           <div className="h-9 w-28 animate-pulse rounded-lg bg-muted" />
@@ -434,6 +434,7 @@ export default function PipelinesPage() {
           <div className="py-2">
             <Label className="text-muted-foreground">{t("pipelineName")}</Label>
             <Input
+              aria-label={t("pipelineName")}
               value={newPipelineName}
               onChange={(e) => setNewPipelineName(e.target.value)}
               placeholder={t("pipelineNamePlaceholder")}

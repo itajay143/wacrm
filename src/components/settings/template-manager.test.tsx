@@ -230,6 +230,37 @@ describe('TemplateManager', () => {
     await waitFor(() => expect(screen.queryByText('promo_local')).toBeNull())
   })
 
+  it('exposes accessible names for template form controls and button removal', async () => {
+    setup()
+    renderWithIntl(<TemplateManager />)
+    await waitFor(() => expect(screen.getByText('promo_local')).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: /New Template/ }))
+    await waitFor(() =>
+      expect(
+        screen.getByText('Create a template that is ready to send right away.'),
+      ).toBeTruthy(),
+    )
+
+    expect(screen.getByLabelText('Template Name')).toBe(
+      screen.getByPlaceholderText('e.g. order_confirmation'),
+    )
+    expect(screen.getByLabelText('Category')).toBeTruthy()
+    expect(screen.getByLabelText('Language')).toBeTruthy()
+    expect(screen.getByLabelText('Header')).toBeTruthy()
+    expect(screen.getByLabelText('Body Text')).toBe(
+      screen.getByPlaceholderText('Hello {{1}}, your order {{2}} is confirmed.'),
+    )
+    expect(screen.getByLabelText('Footer (optional)')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add Button' }))
+    expect(screen.getByLabelText('Button type')).toBeTruthy()
+    expect(screen.getByLabelText('Button label')).toBe(
+      screen.getByPlaceholderText('Button label'),
+    )
+    expect(screen.getByRole('button', { name: 'Remove button' })).toBeTruthy()
+  })
+
   it('toasts when loading templates fails', async () => {
     setup({ templatesError: { message: 'db down' } })
     renderWithIntl(<TemplateManager />)

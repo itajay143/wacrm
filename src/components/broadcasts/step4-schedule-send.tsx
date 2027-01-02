@@ -91,6 +91,7 @@ export function Step4ScheduleSend({
       <div>
         <label className="mb-1.5 block text-sm font-medium text-foreground">{t('scheduleSend.broadcastName')}</label>
         <Input
+          aria-label={t('scheduleSend.broadcastName')}
           value={name}
           onChange={(e) => onNameChange(e.target.value)}
           placeholder={t('scheduleSend.broadcastNamePlaceholder')}

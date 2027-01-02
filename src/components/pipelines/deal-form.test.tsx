@@ -129,6 +129,31 @@ afterEach(() => {
 })
 
 describe('DealForm', () => {
+  it('exposes accessible names for every form field', async () => {
+    setup()
+    renderWithIntl(
+      <DealForm
+        open
+        onOpenChange={vi.fn()}
+        pipelineId="p1"
+        stages={stages}
+        onSaved={vi.fn()}
+      />,
+    )
+    expect(await screen.findByText('New Deal')).toBeTruthy()
+    expect(await screen.findByRole('option', { name: 'Ada Lovelace' })).toBeTruthy()
+
+    expect(screen.getByLabelText('Title')).toBe(screen.getByPlaceholderText('Deal title'))
+    expect(screen.getByLabelText('Search contacts by name or phone')).toBeTruthy()
+    expect(screen.getByLabelText('Contact')).toBeTruthy()
+    expect(screen.getByLabelText('Value')).toBe(screen.getByPlaceholderText('0'))
+    expect(screen.getByLabelText('Currency')).toBeTruthy()
+    expect(screen.getByLabelText('Expected Close Date')).toBeTruthy()
+    expect(screen.getByLabelText('Stage')).toBeTruthy()
+    expect(screen.getByLabelText('Assigned To')).toBeTruthy()
+    expect(screen.getByLabelText('Notes')).toBe(screen.getByPlaceholderText('Add notes...'))
+  })
+
   it('creates a deal with display-safe contact options and profile assignees', async () => {
     const supabase = setup()
     const onOpenChange = vi.fn()

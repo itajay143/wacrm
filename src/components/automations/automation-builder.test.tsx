@@ -406,8 +406,39 @@ describe('AutomationBuilder', () => {
     expect((state.saves[1].body as Record<string, unknown>).trigger_type).toBe(
       'time_based',
     )
-    expect((state.saves[1].body as Record<string, unknown>).trigger_config).toMatchObject({
+    expect((state.saves[1].body as Record<string, unknown>).trigger_config).toEqual({
       schedule: '0 9 * * 1-5',
+    })
+  })
+
+  it('clears stale trigger_config keys when the trigger type changes', async () => {
+    const { state } = setup()
+    await renderBuilder()
+
+    fireEvent.click(screen.getByRole('button', { name: /New Message Received/ }))
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'keyword_match' } })
+    const keywords = screen.getByPlaceholderText(
+      'Comma-separated list (e.g. hello, help, buy)',
+    )
+    fireEvent.change(keywords, { target: { value: 'hello' } })
+    fireEvent.blur(keywords)
+    fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+    await waitFor(() => expect(state.saves).toHaveLength(1))
+    expect((state.saves[0].body as Record<string, unknown>).trigger_config).toEqual({
+      keywords: ['hello'],
+      match_type: 'contains',
+    })
+
+    // Switching type drops keywords/match_type instead of carrying them over.
+    fireEvent.change(screen.getAllByRole('combobox')[0], {
+      target: { value: 'tag_added' },
+    })
+    fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 't1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }))
+    await waitFor(() => expect(state.saves).toHaveLength(2))
+    expect((state.saves[1].body as Record<string, unknown>).trigger_type).toBe('tag_added')
+    expect((state.saves[1].body as Record<string, unknown>).trigger_config).toEqual({
+      tag_id: 't1',
     })
   })
 

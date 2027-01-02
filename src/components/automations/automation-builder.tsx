@@ -894,7 +894,14 @@ export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
             <TriggerCard
               type={state.trigger_type}
               config={state.trigger_config}
-              onTypeChange={(tVal) => patchTop("trigger_type", tVal)}
+              onTypeChange={(tVal) => {
+                if (tVal === state.trigger_type) return
+                // Each trigger type owns a different config shape — drop
+                // the previous type's keys so stale values never reach
+                // the saved automation.
+                patchTop("trigger_type", tVal)
+                patchTop("trigger_config", {})
+              }}
               onConfigChange={(c) => patchTop("trigger_config", c)}
               t={t}
             />

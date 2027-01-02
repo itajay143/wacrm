@@ -6,9 +6,9 @@ import type { Message } from "@/types";
  *
  * Only images and videos qualify: an audio bubble has nothing to look at,
  * and a document is handed to the OS rather than rendered. Rows with no
- * `media_url` are skipped — that's either media Meta refused to verify
- * (`verifyAndBuildUrl` returns null in the webhook) or media whose bytes
- * Meta has since expired, and both render as "unavailable" in the bubble.
+ * `media_url` are skipped — that's either media the platform refused to
+ * verify (`verifyAndBuildUrl` returns null in the pipeline) or media whose
+ * bytes have since expired, and both render as "unavailable" in the bubble.
  */
 
 export type MediaGalleryKind = "image" | "video";

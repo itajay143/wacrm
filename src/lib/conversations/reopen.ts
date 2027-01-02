@@ -36,7 +36,7 @@ export async function reopenClosedConversation(
 
   if (error) {
     // Best-effort, same as the conversation update this follows: a failed
-    // re-open must not abort inbound processing (and make Meta redeliver).
+    // re-open must not abort inbound processing (and make the worker retry the delivery).
     console.error('Error re-opening conversation:', error)
     return false
   }

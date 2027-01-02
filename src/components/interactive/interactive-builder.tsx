@@ -63,7 +63,7 @@ interface InteractiveBuilderProps {
 
 /**
  * Controlled builder for a WhatsApp interactive message (reply buttons
- * or list). Enforces Meta's char limits inline (maxLength + counters)
+ * or list). Enforces WhatsApp's char limits inline (maxLength + counters)
  * and surfaces a single validation error via `validateInteractivePayload`
  * — the same check the server runs before sending. Shared by the inbox
  * composer, the automation Send node, and the quick-replies manager.

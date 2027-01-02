@@ -30,7 +30,7 @@ export interface StartNodeConfig {
 export interface SendMessageNodeConfig {
   /** Plain text sent to the customer; can interpolate {{vars.X}}. */
   text: string;
-  /** Auto-advance target after the message lands at Meta. */
+  /** Auto-advance target after the message is sent. */
   next_node_key: string;
 }
 
@@ -72,10 +72,10 @@ export interface SendListNodeConfig {
  * Sends a single image / video / document via WhatsApp, then
  * auto-advances. The media file is uploaded to the `flow-media`
  * Supabase Storage bucket by the builder; `media_url` is the public
- * URL Meta fetches at send time.
+ * URL the transport fetches at send time.
  *
  * Why one node with a `media_type` discriminator (rather than three
- * separate node types): Meta's send-side payload differs only in the
+ * separate node types): the send-side payload differs only in the
  * top-level key (`image` / `video` / `document`) and the
  * filename-on-document quirk. Modeling three node types would triple
  * the builder forms, engine cases, and add-menu entries for no
@@ -85,15 +85,15 @@ export interface SendMediaNodeConfig {
   media_type: "image" | "video" | "document";
   /** Uploaded via the builder's file picker. */
   media_url: string;
-  /** Optional caption shown under the media (Meta caps at 1024 chars). */
+  /** Optional caption shown under the media (WhatsApp caps at 1024 chars). */
   caption?: string;
   /**
-   * Filename shown in the recipient's chat. Documents only — Meta
+   * Filename shown in the recipient's chat. Documents only — WhatsApp
    * ignores it for image/video. Defaults to the file's original name
    * at upload time; the user can edit it.
    */
   filename?: string;
-  /** Auto-advance target after the send lands at Meta. */
+  /** Auto-advance target after the send completes. */
   next_node_key: string;
 }
 
@@ -146,7 +146,7 @@ export type ConditionSubject = "var" | "tag" | "contact_field";
 
 /**
  * Routes the run based on a predicate over the contact's tags,
- * profile fields, or stored vars. Always auto-advances — no Meta
+ * profile fields, or stored vars. Always auto-advances — no send
  * call, no customer-side input.
  */
 export interface ConditionNodeConfig {

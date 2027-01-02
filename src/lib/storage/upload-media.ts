@@ -47,9 +47,9 @@ export const MEDIA_MAX_BYTES_BY_KIND = {
  *
  * `now = null` omits the timestamp prefix entirely. That's for callers
  * whose name is already unique AND who need the path to be *stable*
- * across repeated calls — the inbound mirror (`@/lib/whatsapp/
- * mirror-inbound-media`) keys on Meta's media id so a redelivered
- * webhook rewrites one object instead of orphaning a second copy.
+ * across repeated calls — the inbound media path keys on the provider
+ * media id so a redelivered event rewrites one object instead of
+ * orphaning a second copy.
  *
  * `subfolder` inserts one level below `account-<id>`. The bucket's RLS
  * write policies only match the FIRST path segment (migrations 020/023),

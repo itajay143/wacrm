@@ -158,7 +158,7 @@ export const RATE_LIMITS = {
    *  past the first ~50 recipients came back 429 and was recorded as a
    *  failed recipient (issue #472). 60/min per user carries the wizard's
    *  pacing with headroom while still bounding a script in a loop;
-   *  Meta's own per-number limits remain the real throughput ceiling. */
+   *  WhatsApp's own per-number limits remain the real throughput ceiling. */
   broadcast: { limit: 60, windowMs: 60_000 },
   /** Reaction add/swap/remove. More permissive than send — users
    *  fidget with reactions and a single "swap" is actually two calls

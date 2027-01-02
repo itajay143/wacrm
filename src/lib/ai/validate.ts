@@ -7,7 +7,7 @@ import type { AiConfig } from './types'
  * (invalid_key / rate_limited / network / timeout) on failure, resolves
  * on success. Used by the settings "Test key" button and before
  * persisting a config — the same "verify before save" discipline the
- * WhatsApp config uses with Meta.
+ * AI settings form uses.
  */
 export async function validateAiCredentials(config: AiConfig): Promise<void> {
   await generateReply({

@@ -18,13 +18,13 @@ import type { ContentType } from "@/types";
  *      inbound media mirrored into the same bucket.
  *   3. A synthesised `whatsapp-<kind>-<timestamp>.<ext>`. The extension comes
  *      from `media_type` when the row has one (migration 039 — the webhook
- *      used to discard Meta's MIME type), falling back to whatever the
+ *      used to discard the platform's MIME type), falling back to whatever the
  *      browser reported for the fetched bytes.
  */
 
 /**
  * Extension per MIME type. Covers the `chat-media` bucket's allow-list
- * (migration 023) plus the inbound-only types Meta can hand us (notably
+ * (migration 023) plus the inbound-only types WhatsApp can hand us (notably
  * `image/webp` stickers and `audio/ogg` voice notes).
  */
 const EXTENSION_BY_MIME: Record<string, string> = {
@@ -69,7 +69,7 @@ export function extensionForMime(mimeType?: string | null): string {
 
 /**
  * Strip anything that would make the name unsafe to hand to a download:
- * path separators (a `../` in a Meta-supplied filename must not escape the
+ * path separators (a `../` in a sender-supplied filename must not escape the
  * downloads folder), control characters, and the characters Windows
  * rejects outright. Returns "" when nothing usable survives, so callers
  * can fall through to the next source.
@@ -104,7 +104,7 @@ function hasExtension(name: string): boolean {
  * Basename of a URL's path, query and fragment dropped, percent-decoded,
  * and with `buildMediaPath`'s `<epoch-ms>-` prefix removed. Returns "" when
  * the URL has no filename-looking last segment (e.g. a proxy URL, whose
- * last segment is a bare Meta media-id).
+ * last segment is a bare media id).
  */
 export function basenameFromUrl(url: string): string {
   let path = url;
@@ -132,7 +132,7 @@ export interface MediaFilenameInput {
   content_type: ContentType;
   content_text?: string;
   media_url?: string;
-  /** Meta's MIME type for inbound media (migration 039); null on older rows. */
+  /** The platform's MIME type for inbound media (migration 039); null on older rows. */
   media_type?: string | null;
   created_at: string;
 }
@@ -144,7 +144,7 @@ export interface MediaFilenameInput {
  * The row's own `media_type` takes precedence over it: a `Blob` minted
  * from a response with no usable `Content-Type` has `type === ""`, and
  * some servers answer `application/octet-stream` for everything, both of
- * which resolve to a useless `.bin`. `media_type` is what Meta said the
+ * which resolve to a useless `.bin`. `media_type` is what the platform said the
  * file actually is.
  */
 export function mediaFilename(

@@ -10,12 +10,12 @@
 export type MediaHeaderKind = 'image' | 'video' | 'document'
 
 export interface MediaHeaderSpec {
-  /** Meta's accepted MIME types. The first entry is the fallback when a
+  /** WhatsApp's accepted MIME types. The first entry is the fallback when a
    *  fetched sample carries no Content-Type. */
   mimeTypes: readonly string[]
   /** File extension per MIME type — names the Resumable Upload. */
   extensions: Readonly<Record<string, string>>
-  /** Meta's per-sample ceiling for this header type, in bytes. */
+  /** The platform's per-sample ceiling for this header type, in bytes. */
   maxBytes: number
   /** Human label of the accepted formats, for error messages. */
   formats: string

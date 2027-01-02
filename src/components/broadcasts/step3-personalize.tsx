@@ -135,7 +135,7 @@ export function Step3Personalize({
   );
 
   // Templates with an IMAGE/VIDEO/DOCUMENT header need a media URL at
-  // send time — Meta requires the media component on every delivery and
+  // send time — WhatsApp requires the media component on every delivery and
   // rejects the broadcast without it. The field is hidden for text-only
   // headers.
   const mediaHeaderType = isMediaHeaderType(template.header_type)
@@ -154,7 +154,7 @@ export function Step3Personalize({
   }, [mediaHeaderType, template.header_media_url]);
 
   // Text-header variable + URL/COPY_CODE button values the template
-  // requires at send time. Without these the send fails (Meta) or the
+  // requires at send time. Without these the send fails (the transport) or the
   // local renderer throws / ships literal placeholders (Baileys).
   const sendRequirements = useMemo(
     () => templateSendRequirements(template),

@@ -92,7 +92,7 @@ replica only** (with a startup warning and a DB lease).
   `esbuild` (`npm run worker:build` → `dist/worker/index.mjs`, npm
   packages external).
 - **Schema** — final Baileys-only schema (migrations `001`–`089` plus
-  `092`–`098`, 94 files). The WhatsApp-specific migrations are:
+  `092`–`099`, 95 files). The WhatsApp-specific migrations are:
   - `075`–`081` — sessions, auth-state stores, command/outbound queues,
     local template guardrail, Baileys message keys and contact
     `wa_jid`/`wa_lid`.
@@ -109,7 +109,7 @@ replica only** (with a startup warning and a DB lease).
     checks; sets `message_templates.status` DEFAULT `APPROVED`; and
     recreates `dashboard_overview` so `setup.whatsappConnected` reads
     `whatsapp_sessions.status = 'connected'`. Idempotent; fresh
-    databases replay `001` → `098`.
+    databases replay `001` → `099`.
   - `095_broadcast_inbox_messages.sql` — broadcast messages in the
     Inbox: `messages.broadcast_id` / `broadcast_recipient_id` links
     (unique per recipient), a same-account link trigger, and the
@@ -129,6 +129,10 @@ replica only** (with a startup warning and a DB lease).
     composite indexes for messages, conversations, contacts and
     broadcasts, and drops three superseded indexes. Idempotent; see
     [performance.md](./performance.md).
+  - `099_outbound_queue_legacy_kinds_cleanup.sql` — Phase 30: removes
+    historical terminal `media`/`interactive` queue rows and validates
+    the narrowed `whatsapp_outbound_queue_kind_check` on every database.
+    Idempotent.
   All migrations are verified by replaying every file on a clean
   Postgres 16 database and by the `supabase/ci/*.sql` checks.
 - **Shared inbound pipeline** — `src/lib/whatsapp/inbound-pipeline.ts`
@@ -227,8 +231,12 @@ replica only** (with a startup warning and a DB lease).
     receipts/status ladder, interactive replies + numbered fallback,
     quotes, PN/LID identities; ignores `fromMe`, groups, broadcasts,
     newsletters.
-  - `event-forwarder.ts` — retrying HTTP sink to the app; embedded mode
-    uses a direct pipeline sink.
+  - `event-forwarder.ts` — shared `EventSink` contract and
+    `parseFailedEntries` for partial acks. Production delivery lives in
+    `durable-event-sink.ts`: write-ahead local spool +
+    `whatsapp_inbound_events` outbox + authenticated HTTP delivery
+    (`createHttpDeliverer`), or the direct pipeline deliverer
+    (`createDirectDeliverer`) in embedded mode.
   - `command-consumer.ts` — claims `whatsapp_session_commands` rows
     atomically and executes them; also used by the internal RPC so a
     command runs at most once.
@@ -237,8 +245,9 @@ replica only** (with a startup warning and a DB lease).
     reaction and template rows (template rows render via
     `template-render.ts`, record the broadcast message row in the
     contact's conversation via `broadcast-message.ts`, update
-    `broadcast_recipients` and finalize the broadcast), marks
-    `media`/`interactive` queue rows failed as unsupported, requeues
+    `broadcast_recipients` and finalize the broadcast), fails any
+    unexpected kind as unsupported (migrations 087/099 restrict the
+    column to `text`/`template`/`reaction`), requeues
     retryable failures with exponential backoff, penalizes the pacer on
     rate limits and fails terminal errors/exhausted attempts. A row that
     cannot send because the session is disconnected (`not_connected`) is
@@ -269,9 +278,9 @@ replica only** (with a startup warning and a DB lease).
 
 Apply every pending file in `supabase/migrations/` in numeric order
 before restarting on this version (the full set is `001`–`089` plus
-`092`–`098`; see the [quick-start](./whatsapp-web-baileys-quickstart.md)
+`092`–`099`; see the [quick-start](./whatsapp-web-baileys-quickstart.md)
 for the checklist). All files are idempotent. A fresh database can
-replay `001` → `098` directly; there are no Cloud API data-migration or
+replay `001` → `099` directly; there are no Cloud API data-migration or
 media-backfill scripts.
 
 ## Worker deployment
@@ -877,7 +886,7 @@ lists the exact prerequisites, commands and expected harness output.
   with `npm run bench` / `npm run bench:db`.
 - **Live verification harness:** `npm run verify:whatsapp-web` checks
   app/worker health, endpoint guards, final schema facts for migrations
-  `075`–`098` (39 feature schema probes, including the `095` broadcast
+  `075`–`099` (39 feature schema probes, including the `095` broadcast
   inbox links, `096` cache metadata/caps, `097` BSUID removal and `098`
   pagination indexes), recovery state, per-account session status and an
   optional guarded API v1 smoke send. See

@@ -50,7 +50,7 @@ export function validateTemplateName(name: string): void {
 }
 
 /**
- * Meta requires contiguous, 1-indexed variables. `{{1}} {{3}}` is
+ * WhatsApp templates require contiguous, 1-indexed variables. `{{1}} {{3}}` is
  * invalid — it must be `{{1}} {{2}}`.
  */
 function assertBodyContiguous(indices: number[]): void {

@@ -137,13 +137,6 @@ export interface CustomField {
   created_at: string;
 }
 
-export interface ContactCustomValue {
-  id: string;
-  contact_id: string;
-  custom_field_id: string;
-  value?: string;
-}
-
 export interface ContactNote {
   id: string;
   contact_id: string;
@@ -227,7 +220,7 @@ export interface Message {
   content_text?: string;
   media_url?: string;
   /**
-   * MIME type of `media_url`'s content, as Meta reported it. Inbound
+   * MIME type of `media_url`'s content, as the platform reported it. Inbound
    * media only — outbound URLs already carry a filename and extension.
    * Null on every row written before migration 039.
    */
@@ -269,8 +262,8 @@ export interface Message {
    */
   ai_generated?: boolean;
   /**
-   * Meta's reason for a failed send, from the `failed` status webhook's
-   * `errors[0]` (code / title / error_data.details). Only set when
+   * The platform's reason for a failed send, from the `failed` status
+   * event's `errors[0]` (code / title / error_data.details). Only set when
    * `status === 'failed'`; never cleared by a later status. Migration 042.
    */
   error_code?: number | null;
@@ -413,7 +406,7 @@ export interface BroadcastRecipient {
   replied_at?: string;
   error_message?: string;
   /**
-   * Meta's message id, persisted when the broadcast send succeeds so
+   * Provider message id, persisted when the broadcast send succeeds so
    * the webhook can mirror status updates back onto the recipient row.
    * Added in migration 003.
    */
@@ -513,8 +506,8 @@ export interface SendMessageStepConfig {
  *
  * `wait_for_reply` parks the run after the send until the contact's
  * next inbound message, which then becomes `message_text` for the
- * steps after it (migration 045). Not part of the Meta payload — the
- * send path picks payload fields explicitly, so it never reaches Meta.
+ * steps after it (migration 045). Not part of the send payload — the
+ * send path picks payload fields explicitly, so it is never transmitted.
  */
 export interface InteractiveStepOptions {
   wait_for_reply?: boolean;

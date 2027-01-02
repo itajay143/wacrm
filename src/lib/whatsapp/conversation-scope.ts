@@ -18,8 +18,8 @@ const t = getT('LibErrors')
 // run, so `context.conversation_id` is caller-controlled, and a known
 // foreign UUID wrote a message row into another tenant's thread.
 //
-// Callers check here before the Meta call rather than after: once Meta
-// has the message it is delivered, and there is nothing left to undo.
+// Callers check here before the send rather than after: once the message
+// has left the device it is delivered, and there is nothing left to undo.
 // ------------------------------------------------------------
 
 /**

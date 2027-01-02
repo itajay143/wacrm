@@ -168,9 +168,9 @@ export function ContactForm({
 
     // A number typed here must carry its country code (leading `+`):
     // "4155551212" reads as a US number to the person typing it but is
-    // delivered to +41 (Switzerland) by Meta (issue #586). Only checked
+    // delivered to +41 (Switzerland) by WhatsApp (issue #586). Only checked
     // when the number actually changed — contacts created by the inbound
-    // webhook store Meta's digits-only form, and editing their name must
+    // inbound webhook stores the digits-only form, and editing their name must
     // not be blocked by a phone the user never touched.
     const phoneChanged = !isEdit || phone.trim() !== (contact?.phone ?? '');
     if (phone.trim() && phoneChanged && !parseInternationalPhone(phone)) {

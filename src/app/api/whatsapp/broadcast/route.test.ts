@@ -165,6 +165,18 @@ describe('POST /api/whatsapp/broadcast — Baileys queue path', () => {
     expect(h.enqueueBroadcastRecipients).not.toHaveBeenCalled();
   });
 
+  it('rejects the removed legacy phone_numbers input shape', async () => {
+    const res = await post({
+      broadcast_id: 'bc-1',
+      template_name: 'promo',
+      template_language: 'en_US',
+      phone_numbers: ['+14155550123'],
+      template_params: ['Ada'],
+    });
+    expect(res.status).toBe(400);
+    expect(h.enqueueBroadcastRecipients).not.toHaveBeenCalled();
+  });
+
   it('enqueues valid recipients and reports invalid phones as failed', async () => {
     const res = await post({
       broadcast_id: 'bc-1',

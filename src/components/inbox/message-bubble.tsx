@@ -58,7 +58,7 @@ interface MessageBubbleProps {
 
 /**
  * "[title] — [details]" for a failed message, or null when the row
- * predates migration 042 / Meta sent no reason. Shared by the status
+ * predates migration 042 / the platform sent no reason. Shared by the status
  * icon's tooltip and the line under the bubble.
  */
 /** InteractivePreview with the empty-state labels in the UI language. */
@@ -148,7 +148,7 @@ function StatusIcon({
   title,
 }: {
   status: Message["status"];
-  /** Tooltip for the failed state — Meta's reason, when we have one. */
+  /** Tooltip for the failed state — the platform's reason, when we have one. */
   title?: string | null;
 }) {
   switch (status) {

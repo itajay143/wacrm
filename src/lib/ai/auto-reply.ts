@@ -29,10 +29,10 @@ interface DispatchArgs {
 /**
  * AI auto-reply for a freshly-arrived inbound message.
  *
- * Invoked from the WhatsApp webhook's `after()` block, only when no
+ * Invoked from the inbound pipeline's `after()` hook, only when no
  * deterministic flow consumed the message (flows win). Mirrors the flow
  * runner's contract: it owns its try/catch and NEVER throws — a failing
- * or slow LLM call must not affect the webhook's 200 to Meta.
+ * or slow LLM call must not affect the inbound request's acknowledgement.
  *
  * Eligibility gates (any → silent no-op):
  *   - AI off / auto-reply disabled for the account
@@ -116,11 +116,11 @@ export async function dispatchInboundToAiReply(
     }
 
     // Every gate has passed — we're committed to attempting a reply, so
-    // show the customer "typing…" (and mark their message read on Cloud
-    // API) while the retrieval + LLM round trips run. Meta clears the
-    // indicator after 25 s or when our reply lands; the Baileys
-    // transport sends a composing presence update instead. Either way
-    // there's nothing to undo on the handoff / no-text path. Strictly
+    // show the customer "typing…" (and mark their message read) while
+    // the retrieval + LLM round trips run. The indicator clears after
+    // 25 s or when our reply lands; the Baileys transport sends a
+    // composing presence update. Either way there's nothing to undo on
+    // the handoff / no-text path. Strictly
     // best-effort: a failed indicator must never cost us the reply.
     if (inboundMessageId) {
       await showTypingIndicator(db, accountId, inboundMessageId)

@@ -40,7 +40,7 @@ function names.
 
 | Metric | Before 23.4 | After 23.4 |
 | --- | --- | --- |
-| Bundle size (unminified → minified) | 299,766 B | **218,646 B** (−27.1%) |
+| Bundle size (unminified → minified) | 299,766 B | **218,646 B** (−27.1%; 218,618 B after the Phase 30 cleanup) |
 | Modules | 46 | 46 |
 | Parse cost (`node --check` minus empty-module baseline, median of 5) | ~6.0 ms | **~2.6–4.2 ms** |
 | Cold start to config-error exit (median of 5) | ~1.56–1.6 s | **~0.49–0.56 s** |

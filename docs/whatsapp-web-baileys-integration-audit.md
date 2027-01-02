@@ -53,7 +53,7 @@ flowchart TB
 ## 2. Static integration checks (final main)
 
 Run against the non-test source tree and a clean PostgreSQL 16 replay of
-all 94 migrations (`001`–`089` plus `092`–`098`):
+all 95 migrations (`001`–`089` plus `092`–`099`):
 
 | Check | Result |
 | --- | --- |
@@ -64,8 +64,8 @@ all 94 migrations (`001`–`089` plus `092`–`098`):
 | `graph.facebook.com` / Meta transport / `cloud_api` runtime branch | 0 hits in runtime source (only migration `094` name and its verification hint) |
 | `META_*` / `WHATSAPP_TEMPLATES_DRY_RUN` env vars in `.env.example`, Docker, Compose, CI | 0 hits |
 | Meta-only columns dropped by `094` (`phone_number_id`, `waba_id`, `access_token`, `verify_token`, `app_secret_binding`, `registered_at`, `subscribed_apps_at`, `last_registration_error`, `mirror_inbound_media`, `meta_template_id`, `quality_score`, `rejection_reason`, `submission_error`, `header_handle`, `sample_values`, `last_submitted_at`) | 0 runtime references |
-| Migration replay | 94 migrations + 7 `supabase/ci/*.sql` suites + new-project-grants + idempotent rerun of `094`–`098` passed |
-| Automated suite at this head | 307 files / 3,354 tests passed; `tsc` clean; ESLint 0 errors / 0 warnings; production build ok; worker bundle 218,646 B |
+| Migration replay | 95 migrations + 7 `supabase/ci/*.sql` suites + new-project-grants + idempotent rerun of `094`–`099` passed |
+| Automated suite at this head | 309 files / 3,362 tests passed; `tsc` clean; ESLint 0 errors / 0 warnings; production build ok; worker bundle 218,618 B |
 
 ### Route authentication summary
 
@@ -137,7 +137,7 @@ Docker host/real number; static checks and tests only.
 | 38 | Cron/background jobs (automations cron, flows cron, internal events route) | `automations/cron/route.ts`, `flows/cron/route.ts`, `internal/whatsapp/events/route.ts`; secret-authenticated | Verified — `automations/cron/route.test.ts`, `flows/cron/route.test.ts`, `internal/whatsapp/events/route.test.ts` |
 | 39 | Embedded worker mode (`ENABLE_EMBEDDED_WHATSAPP_WORKER`) | `src/instrumentation.ts` → `worker/embedded.ts` → `worker/runtime.ts`; direct deliverer into `inbound-pipeline.ts`; durable sink + spool | Verified — `embedded.test.ts`, `runtime.test.ts`, `integration.test.ts` |
 | 40 | Docker / Compose deployment (app + worker, profile, healthchecks) | `Dockerfile`, `docker-compose.yml`, `scripts/deploy-config.test.ts`, `docs/docker.md` | Blocked (live) — static `deploy-config.test.ts` passes; no Docker daemon on the audit host |
-| 41 | Migrations + CI SQL checks | `supabase/migrations/*.sql` (94 files), `supabase/ci/*.sql` (7 suites + new-project-grants pair), `scripts/verify-schema` assertions | Verified — clean PG16 replay, checks before/after `094`–`098` idempotent rerun |
+| 41 | Migrations + CI SQL checks | `supabase/migrations/*.sql` (95 files), `supabase/ci/*.sql` (7 suites + new-project-grants pair), `scripts/verify-schema` assertions | Verified — clean PG16 replay, checks before/after `094`–`099` idempotent rerun |
 | 42 | Live verification harness (`npm run verify:whatsapp-web`) | `scripts/verify-whatsapp-web.mjs`, `scripts/verify-whatsapp-web.test.ts` | Verified (tests); live run blocked — harness expectations updated for the final architecture in Phase 29 |
 | 43 | 24-hour guardrail | `session-window.ts`, `whatsapp_config.enforce_24h_window`, `WHATSAPP_ENFORCE_24H_WINDOW` kill switch; checked in `send-message.ts`, flows/automations sends; inbox timer/template gate | Verified — `session-window.test.ts`, `send-message.test.ts`, `engine-send.baileys.test.ts`, `use-window-guardrail.test.tsx`, `whatsapp-config.test.tsx` |
 | 44 | Secret rotation (`secrets:reencrypt`, keyring, auth-state tables) | `scripts/reencrypt-secrets.mts`, `src/lib/whatsapp/secret-rotation.ts`, `encryption.ts`; `supabase/ci/secret-columns-checks.sql` | Verified — `secret-rotation.test.ts`, `encryption.test.ts`, CI SQL check |
@@ -229,7 +229,7 @@ section and the verification doc's S1–S45 checklist:
 2. Replay `supabase/migrations/*.sql` on a clean PostgreSQL 16 database
    and run every `supabase/ci/*.sql` check (plus the
    `new-project-grants-before` → `064` → `new-project-grants-after`
-   sequence), then re-run `094`–`098` for idempotency.
+   sequence), then re-run `094`–`099` for idempotency.
 3. Re-run the static checks of §2 against the tree: compare `.rpc()` and
    `.from()` names with the replayed schema, `/api/...` literals with
    `src/app/**/route.ts`, and grep for the removed routes, Meta hosts,

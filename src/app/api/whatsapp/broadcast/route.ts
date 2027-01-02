@@ -26,26 +26,14 @@ interface BroadcastResult {
 }
 
 /**
- * Two input shapes are accepted:
+ * Input shape (per-recipient variable substitution):
+ *   {
+ *     recipients: Array<{ phone: string; params?: string[]; messageParams?: object; recipient_id?: string }>,
+ *     template_name, template_language, broadcast_id?
+ *   }
  *
- *   NEW (preferred — supports per-recipient variable substitution):
- *     {
- *       recipients: Array<{ phone: string; params: string[] }>,
- *       template_name, template_language
- *     }
- *
- *   LEGACY (all phones receive the same params — kept so existing
- *   callers don't break):
- *     {
- *       phone_numbers: string[],
- *       template_params: string[],
- *       template_name, template_language
- *     }
- *
- * Previous implementation only supported the legacy shape, and the
- * sending hook was forced to ship every batch with `templateParams[0]`
- * — meaning every recipient got contact-0's personalization. The new
- * shape is what actually fixes that.
+ * The old shared `phone_numbers` / `template_params` shape was removed in
+ * Phase 30: it could only give every recipient the same personalization.
  */
 interface NewRecipient {
   phone: string
@@ -86,26 +74,12 @@ export async function POST(request: Request) {
     const body = await request.json()
     const {
       recipients: newRecipients,
-      phone_numbers,
       template_name,
       template_language,
-      template_params,
       broadcast_id,
     } = body
 
-    // Normalize to a list of {phone, params} regardless of shape.
-    let recipients: NewRecipient[]
-    if (Array.isArray(newRecipients) && newRecipients.length > 0) {
-      recipients = newRecipients
-    } else if (Array.isArray(phone_numbers) && phone_numbers.length > 0) {
-      const shared: string[] = Array.isArray(template_params)
-        ? template_params
-        : []
-      recipients = phone_numbers.map((phone: string) => ({
-        phone,
-        params: shared,
-      }))
-    } else {
+    if (!Array.isArray(newRecipients) || newRecipients.length === 0) {
       return NextResponse.json(
         {
           error:
@@ -114,6 +88,7 @@ export async function POST(request: Request) {
         { status: 400 }
       )
     }
+    const recipients: NewRecipient[] = newRecipients
 
     if (!template_name) {
       return NextResponse.json(

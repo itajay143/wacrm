@@ -1551,7 +1551,7 @@ function StepEditor({
     case "send_buttons":
     case "send_list":
       // The whole step_config IS the interactive payload; the shared
-      // builder edits it in place (and enforces Meta's limits + preview).
+      // builder edits it in place (and enforces WhatsApp's limits + preview).
       // `wait_for_reply` rides on the step_config beside the payload. The
       // composer rebuilds the payload from scratch when switching between
       // buttons and list, so re-attach it on every change.

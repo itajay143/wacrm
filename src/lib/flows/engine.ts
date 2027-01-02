@@ -66,7 +66,7 @@ import {
 
 // ============================================================
 // Pure helpers — extracted so engine.test.ts can exercise them
-// without a Supabase / Meta mock.
+// without a Supabase / transport mock.
 // ============================================================
 
 /**

@@ -27,7 +27,7 @@ export async function downloadMediaMessage(message: Message): Promise<void> {
   try {
     blob = await loadMediaBlob(url);
   } catch (error) {
-    // A refused *response* is a real failure — inbound media Meta has
+    // A refused *response* is a real failure — inbound media the platform has
     // expired 401s here, and quietly opening a tab onto that error would
     // hide it. Let the caller toast instead.
     if (error instanceof MediaResponseError) throw error;
